@@ -34,16 +34,20 @@ public class GetNumberRangeGapReportNode(NodeDelegate next, IMeshEtlContext etlC
         // Session identity: config-selected, default Caller - a read of tenant business data, filtered like every
         // generic read.
         // The report counts only the documents this identity may read; as System it counts all of them. No
-        // transaction: the report is read-only and may scan a whole fiscal year.
-        var session = await etlContext.GetSessionForAsync(c.Identity);
+        // transaction: the report is read-only and may scan a whole fiscal year. The session is closed before the
+        // next node runs; nothing downstream shares it.
         NumberRangeGapReport? report;
-        try
+        using (var session = await etlContext.GetSessionForAsync(c.Identity))
         {
-            report = await etlContext.TenantRepository.GetNumberRangeGapReportAsync(session, numberRange, fiscalYear);
-        }
-        catch (ArgumentException e)
-        {
-            throw MeshAdapterPipelineExecutionException.NumberRangeGapReportRefused(nodeContext, e);
+            try
+            {
+                report = await etlContext.TenantRepository.GetNumberRangeGapReportAsync(session, numberRange,
+                    fiscalYear);
+            }
+            catch (ArgumentException e)
+            {
+                throw MeshAdapterPipelineExecutionException.NumberRangeGapReportRefused(nodeContext, e);
+            }
         }
 
         if (report == null)

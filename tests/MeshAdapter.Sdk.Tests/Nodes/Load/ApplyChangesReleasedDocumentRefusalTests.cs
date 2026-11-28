@@ -116,6 +116,24 @@ public class ApplyChangesReleasedDocumentRefusalTests : SessionNodeTestBase
         Assert.Contains(InvoiceId.ToString(), refused.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ApplyChangesV1_AFailingAbort_DoesNotReplaceTheRefusal()
+    {
+        var config = new ApplyChangesNodeConfiguration { Path = DataPath };
+        var (dataContext, nodeContext, next) = Prepare(config, Update());
+        var nextCalled = false;
+        GivenTheEngineRefusesV1(Locked("update"));
+        A.CallTo(() => Session.AbortTransactionAsync()).ThrowsAsync(new InvalidOperationException("abort failed"));
+        var node = new ApplyChangesNode((_, _) =>
+        {
+            nextCalled = true;
+            return next(dataContext, nodeContext);
+        }, EtlContext, ReplacedCreateTestSupport.LoadedCacheWithoutReplacedTypes());
+
+        await AssertNodeFailsAsync(() => node.ProcessObjectAsync(dataContext, nodeContext), () => nextCalled,
+            ReleasedDocumentLockedException.ErrorCode);
+    }
+
     [Theory]
     [InlineData(NodeExecutionIdentity.Caller, "update")]
     [InlineData(NodeExecutionIdentity.Caller, "delete")]

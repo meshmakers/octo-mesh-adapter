@@ -9,7 +9,9 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Common;
 ///     (it refuses every caller, system sessions included); the node only maps the refusal to its stable code, the
 ///     engine's <see cref="ErrorCode" />: <c>RELEASED_DOCUMENT_LOCKED</c> (a released document would change or be
 ///     deleted, message 168), <c>STORNO_REFUSED</c> (169 to 172) or <c>DOCUMENT_AUDIT_ENTRY_APPEND_ONLY</c> (173).
-///     The whole batch is refused and nothing of it is written. Safe to match on the code in a client.
+///     The whole batch of the transaction is refused and nothing of it is written; with <c>targetTenants</c> that is
+///     the batch of one target, whose entry of the cross-tenant failure carries the code. Safe to match on the code in
+///     a client.
 /// </summary>
 public sealed class ReleasedDocumentWriteRefusedException : PipelineExecutionException
 {

@@ -96,7 +96,8 @@ public class ApplyChangesNode(NodeDelegate next, IMeshEtlContext etlContext, ICk
                         catch (Exception e) when (e is SyncOriginWriteRefusedException
                                                       or ReleasedDocumentWriteRefusedException)
                         {
-                            await session.AbortTransactionAsync();
+                            // A failing abort must not replace the refusal: the batch is not committed either way.
+                            await TransactionAbort.QuietlyAsync(session, nodeContext);
                             throw;
                         }
                         if (operationResult.HasErrors || operationResult.HasFatalErrors)

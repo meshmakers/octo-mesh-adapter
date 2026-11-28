@@ -381,6 +381,37 @@ public class ApplyChangesSyncNodeTests : SessionNodeTestBase
     }
 
     [Fact]
+    public async Task AReleasedDocumentInOneTarget_FailsThatTargetWithTheEnginesCode_AndTheOtherTargetIsWritten()
+    {
+        var copyId = OctoObjectId.GenerateNewId();
+        var result = new OperationResult();
+        result.AddMessage(new Meshmakers.Octo.ConstructionKit.Contracts.Messages.OperationMessage(
+            Meshmakers.Octo.ConstructionKit.Contracts.Messages.MessageLevel.Error, $"{ContactType}@{copyId}",
+            Meshmakers.Octo.Runtime.Contracts.Repositories.ReleasedDocumentLockedException.MessageNumber,
+            "The released document cannot be changed."));
+        A.CallTo(() => _targets["companyb"].Repository.ApplyChangesAsync(A<IOctoSession>._,
+                A<IReadOnlyList<IEntityUpdateInfo<RtEntity>>>._, A<IReadOnlyList<AssociationUpdateInfo>>._,
+                A<OperationResult>._))
+            .ThrowsAsync(new Meshmakers.Octo.Runtime.Contracts.Repositories.ReleasedDocumentLockedException(result,
+            [
+                new Meshmakers.Octo.Runtime.Contracts.Repositories.ReleasedDocumentRefusal(
+                    new RtEntityId(ContactType, copyId), "Update", ["Name"], "Released", "InvoiceNumber")
+            ]));
+
+        var failed = await Assert.ThrowsAsync<CrossTenantWriteFailedException>(() =>
+            RunAsync(Sync(), Upsert(Contact(copyId, "A"))));
+
+        var failure = Assert.Single(failed.Failures);
+        Assert.Equal("companyb", failure.TenantId);
+        Assert.Equal(Meshmakers.Octo.Runtime.Contracts.Repositories.ReleasedDocumentLockedException.ErrorCode,
+            failure.ErrorCode);
+        Assert.IsType<ReleasedDocumentWriteRefusedException>(failure.Cause);
+        A.CallTo(() => _targets["companyb"].Session.AbortTransactionAsync()).MustHaveHappened();
+        A.CallTo(() => _targets["companyb"].Session.CommitTransactionAsync()).MustNotHaveHappened();
+        A.CallTo(() => _targets["companya"].Session.CommitTransactionAsync()).MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
     public async Task InADryRun_NothingIsWritten_AndTheIntentIsRecorded()
     {
         var (dataContext, nodeContext, next) = Prepare(Sync(),

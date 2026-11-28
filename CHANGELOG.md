@@ -19,14 +19,18 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   `ReleasedDocumentWriteRefusedException` and the engine's stable code - `RELEASED_DOCUMENT_LOCKED` (message 168),
   `STORNO_REFUSED` (169 to 172) or `DOCUMENT_AUDIT_ENTRY_APPEND_ONLY` (173) - in `ErrorCode` and in the message
   (`[<node path>]: <code>: ...`), for the system session of `@1` and every identity of `@2`; the transaction is aborted
-  explicitly (also in `@1`), nothing of the batch is written. No second lock: the nodes only map the engine's refusal.
-  Needs the engine packages of the same change. Tests: `ApplyChangesReleasedDocumentRefusalTests`,
-  `ReleasedDocumentLockPipelineTests`; the test CK model gains `ReleasedTestInvoice`. Docs: `docs/nodes-load.md`.
+  explicitly (also in `@1`; a failing abort never replaces the refusal), nothing of the batch is written. With
+  `targetTenants` each target is its own transaction: a refused target writes nothing and fails with the engine's code
+  in its entry of `CrossTenantWriteFailedException`, the other targets keep their committed writes. No second lock: the
+  nodes only map the engine's refusal. Needs the engine packages of the same change. Tests:
+  `ApplyChangesReleasedDocumentRefusalTests`, `ApplyChangesSyncNodeTests`, `ReleasedDocumentLockPipelineTests`; the
+  test CK model gains `ReleasedTestInvoice`. Docs: `docs/nodes-load.md`.
 - `GetNumberRangeGapReport@1` (AB#9763) writes the gap report of a number range for one fiscal year (missing numbers
   as intervals, duplicate numbers with every document, irregular numbers) to the target path. A thin mapping of the
   engine method `ITenantRepository.GetNumberRangeGapReportAsync`, read with the session of the node's identity (default
-  `Caller`; without a verified principal the service account or the system session, which sees every document of the
-  range). Needs the engine-mongodb packages of the same change. `SessionIdentityClassificationTests` classifies the new
+  `Caller`; without a verified principal the pipeline's service account, which sees only the documents its data
+  permissions allow, or without one the system session, which sees every document of the range); the session is closed
+  before the next node runs. Needs the engine-mongodb packages of the same change. `SessionIdentityClassificationTests` classifies the new
   site and accepts the marker `// Session identity:` besides the work item markers. Docs: `docs/nodes-extract.md`,
   `docs/developer-guide.md`. Tests: `GetNumberRangeGapReportNodeTests`.
 - `SftpList@1`, `SftpDownload@1`, `SftpUpload@1` and `SftpDelete@1` option `connectRetry` (AB#9569): `maxAttempts`

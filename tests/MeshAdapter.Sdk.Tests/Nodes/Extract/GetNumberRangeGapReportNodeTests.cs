@@ -162,5 +162,20 @@ public class GetNumberRangeGapReportNodeTests : NodeTestBase
 
         Assert.Contains("needs the fiscal year", exception.Message, StringComparison.Ordinal);
         VerifyNextNotCalled(next, dataContext, nodeContext);
+        A.CallTo(() => _session.Dispose()).MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task TheSession_IsClosedBeforeTheNextNodeRuns()
+    {
+        var config = new GetNumberRangeGapReportNodeConfiguration { NumberRange = "InvoiceNumber", TargetPath = "$.r" };
+        var (dataContext, nodeContext, next) = PrepareTest(config);
+        A.CallTo(() => _repository.GetNumberRangeGapReportAsync(_session, "InvoiceNumber", null,
+            A<CancellationToken>._)).Returns(Report());
+
+        await new GetNumberRangeGapReportNode(next, _etlContext).ProcessObjectAsync(dataContext, nodeContext);
+
+        A.CallTo(() => _session.Dispose()).MustHaveHappenedOnceExactly()
+            .Then(A.CallTo(() => next(dataContext, nodeContext)).MustHaveHappenedOnceExactly());
     }
 }

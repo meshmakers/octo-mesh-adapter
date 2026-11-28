@@ -176,7 +176,7 @@ public class ApplyChangesNode2(NodeDelegate next, IMeshEtlContext etlContext, IC
                         catch (Exception e) when (e is SyncOriginWriteRefusedException
                                                       or ReleasedDocumentWriteRefusedException)
                         {
-                            await AbortQuietlyAsync(session, nodeContext);
+                            await TransactionAbort.QuietlyAsync(session, nodeContext);
                             throw;
                         }
                         if (operationResult.HasErrors || operationResult.HasFatalErrors)
@@ -224,7 +224,7 @@ public class ApplyChangesNode2(NodeDelegate next, IMeshEtlContext etlContext, IC
                         // document is committed, so every attempt would fail the same way. The
                         // pipeline asked to hear about it rather than to fail, so roll back and
                         // hand it a flag - see DuplicateKeyHandling.Report.
-                        await AbortQuietlyAsync(session, nodeContext);
+                        await TransactionAbort.QuietlyAsync(session, nodeContext);
 
                         nodeContext.Warning(
                             $"A unique index refused the write, reporting it as configured: {DescribeDuplicates(e)}");
@@ -237,7 +237,7 @@ public class ApplyChangesNode2(NodeDelegate next, IMeshEtlContext etlContext, IC
                         // AB#9466: another transaction holds the same document or unique key - typically a second
                         // adapter replica that has not committed yet. The server has already aborted this
                         // transaction; abort it on our side too, so the next attempt starts clean.
-                        await AbortQuietlyAsync(session, nodeContext);
+                        await TransactionAbort.QuietlyAsync(session, nodeContext);
 
                         if (attempt < MaxWriteAttempts)
                         {
@@ -454,16 +454,20 @@ public class ApplyChangesNode2(NodeDelegate next, IMeshEtlContext etlContext, IC
 
                     if (isDryRun || plan.Count == 0)
                     {
-                        await AbortQuietlyAsync(session, nodeContext);
+                        await TransactionAbort.QuietlyAsync(session, nodeContext);
                         return plan;
                     }
 
                     var operationResult = new OperationResult();
-                    await SyncOriginRefusal.RunAsync(nodeContext.NodePath.ToString(), () =>
-                        access.Repository.ApplyChangesAsync(session, plan, [], operationResult));
+                    // The target's engine refuses a released document of the copies like any other write; the
+                    // target fails with the engine's code, its transaction is aborted, the other targets go on.
+                    var nodePath = nodeContext.NodePath.ToString();
+                    await ReleasedDocumentWriteRefusal.RunAsync(nodePath, () =>
+                        SyncOriginRefusal.RunAsync(nodePath, () =>
+                            access.Repository.ApplyChangesAsync(session, plan, [], operationResult)));
                     if (operationResult.HasErrors || operationResult.HasFatalErrors)
                     {
-                        await AbortQuietlyAsync(session, nodeContext);
+                        await TransactionAbort.QuietlyAsync(session, nodeContext);
                         nodeContext.Error("The sync into tenant '{0}' was refused by its validation: {1}",
                             access.TenantId, operationResult.GetMessages());
                         throw new CrossTenantSyncTargetRejectedException();
@@ -474,7 +478,7 @@ public class ApplyChangesNode2(NodeDelegate next, IMeshEtlContext etlContext, IC
                 }
                 catch (Exception e) when (IsWriteConflict(e) && attempt < MaxWriteAttempts)
                 {
-                    await AbortQuietlyAsync(session, nodeContext);
+                    await TransactionAbort.QuietlyAsync(session, nodeContext);
                     session?.Dispose();
                     session = null;
                     var delay = WriteConflictBackoff(attempt, Random.Shared);
@@ -492,7 +496,7 @@ public class ApplyChangesNode2(NodeDelegate next, IMeshEtlContext etlContext, IC
                 }
                 catch (Exception) when (session != null)
                 {
-                    await AbortQuietlyAsync(session, nodeContext);
+                    await TransactionAbort.QuietlyAsync(session, nodeContext);
                     throw;
                 }
                 finally
@@ -567,6 +571,7 @@ public class ApplyChangesNode2(NodeDelegate next, IMeshEtlContext etlContext, IC
     {
         CrossTenantAccessDeniedException denied => denied.ErrorCode,
         SyncOriginWriteRefusedException owned => owned.ErrorCode,
+        ReleasedDocumentWriteRefusedException refused => refused.ErrorCode,
         RtAttributeWriteRestrictedException => "ATTRIBUTE_WRITE_RESTRICTED",
         CrossTenantSyncTargetRejectedException => ValidationFailedCode,
         _ when IsWriteConflict(ex) => "WRITE_CONFLICT",
@@ -726,27 +731,6 @@ public class ApplyChangesNode2(NodeDelegate next, IMeshEtlContext etlContext, IC
         var exponent = Math.Clamp(attempt - 1, 0, 16);
         var ceiling = Math.Min(WriteConflictBackoffBaseMs * (1 << exponent), WriteConflictBackoffCapMs);
         return TimeSpan.FromMilliseconds(ceiling / 2.0 + random.NextDouble() * ceiling / 2.0);
-    }
-
-    /// <summary>
-    /// Rolls the transaction back after a refused write. The server may already have aborted it (a
-    /// WriteConflict does), and a failing abort must not hide the refusal the node is handling.
-    /// </summary>
-    private static async Task AbortQuietlyAsync(IOctoSession? session, INodeContext nodeContext)
-    {
-        if (session == null)
-        {
-            return;
-        }
-
-        try
-        {
-            await session.AbortTransactionAsync();
-        }
-        catch (Exception abortFailure)
-        {
-            nodeContext.Debug($"Aborting the refused transaction failed: {abortFailure.GetType().Name}");
-        }
     }
 
     /// <summary>

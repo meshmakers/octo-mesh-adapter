@@ -83,6 +83,48 @@ public record AnthropicAiQueryNodeConfiguration : SourceTargetPathNodeConfigurat
     public string[]? DataPaths { get; set; }
 
     /// <summary>
+    /// Optional data paths whose values are sent to the model as images or PDF documents, e.g.
+    /// <c>["$.Upload.Content"]</c>, so the model reads a photo or a scanned page itself when text recognition gives
+    /// no usable text. A value is base64 text (a <c>data:</c> URL is accepted too) or an array of such texts. The
+    /// type comes from the bytes, never from a file name: JPEG and PNG go as images, PDF as a native document
+    /// (text layer and page images, no rendering in the adapter); anything else fails the node, naming the path
+    /// and the detected type. A path without a value is skipped with a warning. Nothing is sent when a limit
+    /// (<see cref="MaxAttachments"/>, <see cref="MaxAttachmentBytes"/>, <see cref="MaxTotalAttachmentBytes"/>,
+    /// <see cref="MaxPdfPages"/>) is exceeded. Only path, type and size are logged, never the content.
+    /// </summary>
+    [PropertyGroup("Attachments", 0, "jsonpath")]
+    public string[]? AttachmentPaths { get; set; }
+
+    /// <summary>
+    /// The most attachments one query may send (default <see cref="LlmAttachmentDefaults.MaxAttachments"/>).
+    /// </summary>
+    [PropertyGroup("Attachments", 1)]
+    public int MaxAttachments { get; set; } = LlmAttachmentDefaults.MaxAttachments;
+
+    /// <summary>
+    /// The largest single attachment in bytes, after base64 decoding (default
+    /// <see cref="LlmAttachmentDefaults.MaxAttachmentBytes"/>, 3.75 MiB — 5 MiB as base64, the Messages API's image
+    /// limit).
+    /// </summary>
+    [PropertyGroup("Attachments", 2)]
+    public int MaxAttachmentBytes { get; set; } = LlmAttachmentDefaults.MaxAttachmentBytes;
+
+    /// <summary>
+    /// The sum of all attachments of one query in bytes, after base64 decoding (default
+    /// <see cref="LlmAttachmentDefaults.MaxTotalAttachmentBytes"/>, 20 MiB — base64 keeps the request below the
+    /// Messages API's 32 MB).
+    /// </summary>
+    [PropertyGroup("Attachments", 3)]
+    public int MaxTotalAttachmentBytes { get; set; } = LlmAttachmentDefaults.MaxTotalAttachmentBytes;
+
+    /// <summary>
+    /// The most PDF pages one query may send, all PDF attachments together (default
+    /// <see cref="LlmAttachmentDefaults.MaxPdfPages"/>; the Messages API limits the pages of a request).
+    /// </summary>
+    [PropertyGroup("Attachments", 4)]
+    public int MaxPdfPages { get; set; } = LlmAttachmentDefaults.MaxPdfPages;
+
+    /// <summary>
     ///     The system prompt used when neither the node nor a prompt template sets one — the text
     ///     this node has always defaulted to.
     /// </summary>

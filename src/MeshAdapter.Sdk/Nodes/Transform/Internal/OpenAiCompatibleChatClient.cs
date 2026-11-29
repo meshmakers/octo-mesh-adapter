@@ -178,10 +178,29 @@ internal sealed class OpenAiCompatibleChatClient(
     internal static IEnumerable<AIChatMessage> ToLibraryMessages(IEnumerable<AIChatMessage> messages)
     {
         return messages.Select(message =>
-            message.RawRepresentation == null && message.Contents.Count > 1 &&
-            message.Contents.All(content => content is TextContent)
-                ? new AIChatMessage(message.Role, string.Concat(message.Contents.Cast<TextContent>().Select(t => t.Text)))
-                : message);
+        {
+            if (message.RawRepresentation != null || message.Contents.Count <= 1)
+            {
+                return message;
+            }
+
+            if (message.Contents.All(content => content is TextContent))
+            {
+                return new AIChatMessage(message.Role,
+                    string.Concat(message.Contents.Cast<TextContent>().Select(t => t.Text)));
+            }
+
+            // Images: the image parts as they are (the library sends them as image_url parts with a data URL),
+            // then the text parts joined to one text part.
+            if (message.Contents.All(content => content is TextContent or DataContent))
+            {
+                var parts = new List<AIContent>(message.Contents.OfType<DataContent>());
+                parts.Add(new TextContent(string.Concat(message.Contents.OfType<TextContent>().Select(t => t.Text))));
+                return new AIChatMessage(message.Role, parts);
+            }
+
+            return message;
+        });
     }
 
     /// <summary>

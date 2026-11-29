@@ -1,3 +1,4 @@
+using Meshmakers.Octo.MeshAdapter.Nodes.Transform;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
@@ -50,6 +51,27 @@ internal sealed record LlmQueryOptions
 
     /// <summary>JSON paths whose values are added to the prompt as additional context.</summary>
     public string[]? DataPaths { get; init; }
+
+    /// <summary>JSON paths whose base64 values are sent as image or PDF attachments; none when empty.</summary>
+    public string[]? AttachmentPaths { get; init; }
+
+    /// <summary>The most attachments one query may send.</summary>
+    public int MaxAttachments { get; init; } = LlmAttachmentDefaults.MaxAttachments;
+
+    /// <summary>The largest single attachment in decoded bytes.</summary>
+    public int MaxAttachmentBytes { get; init; } = LlmAttachmentDefaults.MaxAttachmentBytes;
+
+    /// <summary>The sum of all attachments in decoded bytes.</summary>
+    public int MaxTotalAttachmentBytes { get; init; } = LlmAttachmentDefaults.MaxTotalAttachmentBytes;
+
+    /// <summary>The most pages one PDF attachment may have.</summary>
+    public int MaxPdfPages { get; init; } = LlmAttachmentDefaults.MaxPdfPages;
+
+    /// <summary>
+    ///     Whether the provider takes PDF documents. <c>false</c> (an OpenAI-compatible endpoint) fails a PDF
+    ///     attachment before the call instead of dropping it.
+    /// </summary>
+    public bool SupportsPdfAttachments { get; init; } = true;
 
     /// <summary>System prompt set on the node; an empty one sends no system prompt.</summary>
     public string? SystemPrompt { get; init; }

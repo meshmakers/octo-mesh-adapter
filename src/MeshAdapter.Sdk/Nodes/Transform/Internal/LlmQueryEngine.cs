@@ -117,7 +117,10 @@ internal sealed class LlmQueryEngine(
             // Get the main content from the configured path (optional when using MCP tools).
             var mainContent = LlmPromptBuilder.ResolveMainContent(dataContext, options.Path);
 
-            if (string.IsNullOrEmpty(mainContent) && string.IsNullOrEmpty(mcpServerUrl))
+            // Images and PDFs for the model, read and checked (type, limits) before any call.
+            var attachments = LlmAttachmentLoader.Load(options, dataContext, nodeContext);
+
+            if (string.IsNullOrEmpty(mainContent) && string.IsNullOrEmpty(mcpServerUrl) && attachments.Count == 0)
             {
                 nodeContext.Warning($"No content found at path: {options.Path}");
                 handedOver = true;
@@ -228,7 +231,9 @@ internal sealed class LlmQueryEngine(
             var (sourcePart, instructionPart) =
                 LlmPromptBuilder.BuildUserPromptParts(question, fullContext, options.ResponseFormat,
                     options.JsonFormatSample, jsonSchemaMode ? options.JsonSchema : null, cacheableContextLength);
-            var userMessage = options.CacheSource
+            var userMessage = attachments.Count > 0
+                ? BuildUserMessageWithAttachments(attachments, sourcePart, instructionPart, options.CacheSource)
+                : options.CacheSource
                 ? new ChatMessage(ChatRole.User,
                 [
                     new TextContent(sourcePart)
@@ -381,6 +386,32 @@ internal sealed class LlmQueryEngine(
         }
 
         await next(dataContext, nodeContext);
+    }
+
+    /// <summary>
+    ///     The user message with attachments: the images and PDFs first (the order the Messages API recommends),
+    ///     then the prompt text — split in source and instruction part with a cache breakpoint after the source
+    ///     when <paramref name="cacheSource" /> is set, so the cached prefix holds the attachments too.
+    /// </summary>
+    internal static ChatMessage BuildUserMessageWithAttachments(IReadOnlyList<DataContent> attachments,
+        string sourcePart, string instructionPart, bool cacheSource)
+    {
+        var contents = new List<AIContent>(attachments.Count + 2);
+        contents.AddRange(attachments);
+        if (cacheSource)
+        {
+            contents.Add(new TextContent(sourcePart)
+            {
+                AdditionalProperties = new AdditionalPropertiesDictionary { [CacheBreakpointProperty] = true }
+            });
+            contents.Add(new TextContent(instructionPart));
+        }
+        else
+        {
+            contents.Add(new TextContent(sourcePart + instructionPart));
+        }
+
+        return new ChatMessage(ChatRole.User, contents);
     }
 
     /// <summary>

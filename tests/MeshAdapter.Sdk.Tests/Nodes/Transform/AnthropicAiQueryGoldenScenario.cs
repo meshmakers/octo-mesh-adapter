@@ -244,7 +244,7 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
             }
         }.ToJsonString();
 
-    private static string AnthropicText(string text, int input, int output, int cacheRead = 0,
+    internal static string AnthropicText(string text, int input, int output, int cacheRead = 0,
         int cacheCreation = 0) =>
         new JsonObject
         {
@@ -276,6 +276,12 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
     private string? _finalData;
 
     public Dictionary<string, (string Json, string? Type)> Configuration { get; } = new();
+
+    /// <summary>The body of every request to the provider, in order.</summary>
+    public List<string> ProviderBodies { get; } = new();
+
+    /// <summary>The data context after the node, as JSON.</summary>
+    public string? FinalData => _finalData;
     public Queue<string> AnthropicAnswers { get; } = new();
     public Dictionary<string, Func<JsonNode, HttpResponseMessage>> McpAnswers { get; } = new();
     public VerifiedPrincipal? Principal { get; set; }
@@ -372,6 +378,11 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
             Question = config.Question,
             SystemPrompt = config.SystemPrompt,
             DataPaths = config.DataPaths,
+            AttachmentPaths = config.AttachmentPaths,
+            MaxAttachments = config.MaxAttachments,
+            MaxAttachmentBytes = config.MaxAttachmentBytes,
+            MaxTotalAttachmentBytes = config.MaxTotalAttachmentBytes,
+            MaxPdfPages = config.MaxPdfPages,
             ConversationHistoryPath = config.ConversationHistoryPath,
             MaxTokens = config.MaxTokens,
             Temperature = config.Temperature,
@@ -592,6 +603,7 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
 
             if (request.RequestUri!.Host == scenario.ProviderHost)
             {
+                scenario.ProviderBodies.Add(body);
                 return Json(scenario.AnthropicAnswers.Dequeue());
             }
 

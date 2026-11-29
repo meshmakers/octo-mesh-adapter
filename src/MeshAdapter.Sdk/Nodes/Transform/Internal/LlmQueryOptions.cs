@@ -64,7 +64,7 @@ internal sealed record LlmQueryOptions
     /// <summary>The sum of all attachments in decoded bytes.</summary>
     public int MaxTotalAttachmentBytes { get; init; } = LlmAttachmentDefaults.MaxTotalAttachmentBytes;
 
-    /// <summary>The most pages one PDF attachment may have.</summary>
+    /// <summary>The most PDF pages one query may send, all PDF attachments together.</summary>
     public int MaxPdfPages { get; init; } = LlmAttachmentDefaults.MaxPdfPages;
 
     /// <summary>

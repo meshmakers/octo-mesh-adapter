@@ -203,7 +203,9 @@ internal static class LlmAttachmentLoader
 
     /// <summary>
     ///     The media type the bytes start with: JPEG, PNG, PDF (header within the first 1024 bytes, as the PDF
-    ///     specification allows), or a name for what is refused (GIF, WebP, TIFF, BMP, ZIP, text, unknown).
+    ///     specification allows), or a name for what is refused (GIF, WebP, TIFF, BMP, ZIP, text, unknown). The fixed
+    ///     signatures are checked before the PDF header is searched, so a file that only quotes <c>%PDF-</c> near its
+    ///     start is named by its own type.
     /// </summary>
     internal static string DetectMediaType(ReadOnlySpan<byte> bytes)
     {
@@ -218,7 +220,7 @@ internal static class LlmAttachmentLoader
         }
 
         ReadOnlySpan<byte> pdfMarker = "%PDF-"u8;
-        if (bytes[..Math.Min(bytes.Length, 1024 + pdfMarker.Length)].IndexOf(pdfMarker) >= 0)
+        if (bytes.StartsWith(pdfMarker))
         {
             return PdfMediaType;
         }
@@ -239,14 +241,21 @@ internal static class LlmAttachmentLoader
             return "image/tiff";
         }
 
-        if (bytes.StartsWith("BM"u8))
+        if (bytes.StartsWith("PK\u0003\u0004"u8))
+        {
+            return "application/zip";
+        }
+
+        // "BM" alone is too common a start of text; a bitmap's DIB header size at offset 14 is one of a few values.
+        if (bytes.Length >= 18 && bytes.StartsWith("BM"u8) &&
+            BitConverter.ToUInt32(bytes[14..18]) is 12 or 40 or 52 or 56 or 64 or 108 or 124)
         {
             return "image/bmp";
         }
 
-        if (bytes.StartsWith("PK\u0003\u0004"u8))
+        if (bytes[..Math.Min(bytes.Length, 1024 + pdfMarker.Length)].IndexOf(pdfMarker) >= 0)
         {
-            return "application/zip";
+            return PdfMediaType;
         }
 
         var sample = bytes[..Math.Min(bytes.Length, 512)];

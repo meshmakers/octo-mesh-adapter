@@ -67,7 +67,9 @@ internal static class LlmIntermediaryError
     /// <summary>
     ///     The message for a non-success answer without a provider error envelope: the source
     ///     (<c>gateway/ingress at &lt;host&gt;</c>), the status, for HTTP 413 that the request body of
-    ///     <paramref name="requestBodyBytes" /> bytes is too large for it, and the answer's content type and first
+    ///     <paramref name="requestBodyBytes" /> bytes is too large for it and never reached the provider (for any other
+    ///     status the provider may or may not have received the request, e.g. a 502/504 after the upstream answered
+    ///     late, so the message does not claim either), and the answer's content type and first
     ///     <see cref="MaxBodyCharacters" /> characters (white space collapsed). The engine masks the registered
     ///     secrets of the execution before the message is logged or stored.
     /// </summary>
@@ -83,18 +85,19 @@ internal static class LlmIntermediaryError
             : "unknown size";
 
         var message = new StringBuilder();
-        message.Append(
-            $"The request was refused by a gateway/ingress at {host} ({status}) before it reached {providerName}: " +
-            "the answer has no JSON error of the provider. ");
         if (statusCode == HttpStatusCode.RequestEntityTooLarge)
         {
             message.Append(
-                $"The request body ({size}) is too large for it. Send smaller attachments (e.g. a lower " +
-                "maxImageDimension) or raise the body limit of that gateway/ingress. ");
+                $"The request was refused by a gateway/ingress at {host} ({status}) before it reached " +
+                $"{providerName}: the answer has no JSON error of the provider. The request body ({size}) is too " +
+                "large for it. Send smaller attachments (e.g. a lower maxImageDimension) or raise the body limit of " +
+                "that gateway/ingress. ");
         }
         else
         {
-            message.Append($"The request body was {size}. ");
+            message.Append(
+                $"The request was answered with {status} by a gateway/ingress at {host}, not with a JSON error of " +
+                $"{providerName}; whether {providerName} received it is unknown. The request body was {size}. ");
         }
 
         message.Append(

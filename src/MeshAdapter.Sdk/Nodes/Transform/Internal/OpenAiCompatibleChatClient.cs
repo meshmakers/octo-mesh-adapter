@@ -477,16 +477,17 @@ internal sealed class OpenAiCompatibleChatClient(
             : null;
     }
 
-    /// <summary>
-    ///     The headers every request leaves with: <see cref="UserAgent" /> instead of the library's runtime and
-    ///     operating system details, and for a keyless endpoint no Authorization header.
-    /// </summary>
     /// <summary>The size of the request body of one call, recorded on its way out (for an intermediary's 413).</summary>
     internal sealed class RequestBodySize
     {
         public long? Bytes { get; set; }
     }
 
+    /// <summary>
+    ///     The headers every request leaves with: <see cref="UserAgent" /> instead of the library's runtime and
+    ///     operating system details, and for a keyless endpoint no Authorization header; it also records the size of
+    ///     the request body.
+    /// </summary>
     private sealed class OutgoingHeadersPolicy(bool keyless, RequestBodySize? requestBody) : PipelinePolicy
     {
         public override void Process(PipelineMessage message, IReadOnlyList<PipelinePolicy> pipeline,

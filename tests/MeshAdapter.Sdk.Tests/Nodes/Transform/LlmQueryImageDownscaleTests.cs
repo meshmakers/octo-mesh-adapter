@@ -419,6 +419,38 @@ public class LlmImageDownscalerMemoryTests
         Assert.True(growth < 64L * 1024 * 1024, $"native memory grew by {growth / 1024 / 1024} MB over 20 photos");
     }
 
+    [Fact]
+    public void TwentyLargePngsInARow_DoNotGrowNativeMemory()
+    {
+        // PNG has no scaled decoding: a 4000x3000 screenshot decodes at full size, 48 MB per call.
+        var png = TestImages.Png(4000, 3000, TestImages.RedTopLeftQuadrant);
+        for (var i = 0; i < 2; i++)
+        {
+            LlmImageDownscaler.Process("$.png", png, "image/png", 1568, 85);
+        }
+
+        var before = NativeBytes();
+        for (var i = 0; i < 20; i++)
+        {
+            Assert.True(LlmImageDownscaler.Process("$.png", png, "image/png", 1568, 85).Downscaled);
+        }
+
+        var growth = NativeBytes() - before;
+        Assert.True(growth < 64L * 1024 * 1024, $"native memory grew by {growth / 1024 / 1024} MB over 20 PNGs");
+    }
+
+    [Fact]
+    public void APngAboveTheUnscaledPixelLimit_IsRefusedBeforeDecoding()
+    {
+        // 6000x4500 = 27 MP: below the JPEG limit, above the one for codecs without scaled decoding.
+        var png = TestImages.Png(6000, 4500, TestImages.RedTopLeftQuadrant);
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            LlmImageDownscaler.Process("$.png", png, "image/png", 1568, 85));
+
+        Assert.Contains($"above the limit of {LlmImageDownscaler.MaxUnscaledDecodedPixels} pixels", error.Message);
+    }
+
     /// <summary>Working set minus the managed heap's committed memory, after a full collection.</summary>
     private static long NativeBytes()
     {

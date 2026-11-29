@@ -25,9 +25,9 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   `maxTotalAttachmentBytes` now apply to the bytes actually sent; with downscaling on, an item above
   `maxTotalAttachmentBytes` is refused before it is decoded. WebP images are accepted. Text-only requests are
   unchanged. Image library: SkiaSharp (MIT).
-- A non-success answer without a provider JSON error (e.g. an nginx 413 HTML page) is reported as a refusal by a
-  gateway/ingress at the endpoint's host, with the status, for 413 the request body size, and at most 500 characters
-  of the answer, instead of "Anthropic API error" / "Provider API error" (AB#10111). Answers with a provider JSON
+- A non-success answer without a provider JSON error (e.g. an nginx 413 HTML page) is reported as coming from a
+  gateway/ingress at the endpoint's host, with the status, for 413 that it never reached the provider and the request
+  body size, and at most 500 characters of the answer, instead of "Anthropic API error" / "Provider API error" (AB#10111). Answers with a provider JSON
   error keep their messages.
 
 ### Added

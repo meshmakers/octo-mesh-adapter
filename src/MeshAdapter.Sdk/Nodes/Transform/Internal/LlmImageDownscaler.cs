@@ -21,6 +21,18 @@ internal static class LlmImageDownscaler
     /// </summary>
     internal const long MaxDecodedPixels = 50_000_000;
 
+    /// <summary>
+    ///     The most pixels of an image the codec cannot decode at a reduced scale (PNG, WebP): 25 megapixels, 100 MB as
+    ///     RGBA. Large screenshots fit; a larger one is refused before its pixels are decoded.
+    /// </summary>
+    internal const long MaxUnscaledDecodedPixels = 25_000_000;
+
+    /// <summary>
+    ///     One decode per process at a time, as for OCR: concurrent executions with large images would otherwise each
+    ///     hold their decode buffer in native memory at once. A decode takes tens of milliseconds.
+    /// </summary>
+    private static readonly SemaphoreSlim DecodeGate = new(1, 1);
+
     /// <summary>What was sent for one image, for the log line and the limits.</summary>
     /// <param name="Bytes">The bytes to send (the input itself when <paramref name="Downscaled" /> is false).</param>
     /// <param name="MediaType">The media type of <paramref name="Bytes" />.</param>
@@ -71,14 +83,33 @@ internal static class LlmImageDownscaler
         // The decode size, stored orientation: the smallest IDCT scale (JPEG) that still covers the target size.
         var targetStoredLongEdge = swapsAxes ? Math.Max(height, width) : Math.Max(width, height);
         var decodeSize = DecodeSize(codec, targetStoredLongEdge);
-        if ((long)decodeSize.Width * decodeSize.Height > MaxDecodedPixels)
+        var scaled = decodeSize.Width < stored.Width || decodeSize.Height < stored.Height ||
+                     codec.EncodedFormat == SKEncodedImageFormat.Jpeg;
+        var pixelLimit = scaled ? MaxDecodedPixels : MaxUnscaledDecodedPixels;
+        if ((long)decodeSize.Width * decodeSize.Height > pixelLimit)
         {
             throw new InvalidOperationException(
                 $"Attachment '{path}': the image has {stored.Width}x{stored.Height} pixels; decoding it needs " +
-                $"{decodeSize.Width}x{decodeSize.Height}, above the limit of {MaxDecodedPixels} pixels. Nothing was " +
+                $"{decodeSize.Width}x{decodeSize.Height}, above the limit of {pixelLimit} pixels. Nothing was " +
                 "sent.");
         }
 
+        DecodeGate.Wait();
+        try
+        {
+            return Downscale(path, codec, mediaType, origin, swapsAxes, decodeSize, sourceWidth, sourceHeight, width,
+                height, jpegQuality);
+        }
+        finally
+        {
+            DecodeGate.Release();
+        }
+    }
+
+    /// <summary>Decodes, turns upright, resizes and encodes; runs under <see cref="DecodeGate" />.</summary>
+    private static Result Downscale(string path, SKCodec codec, string mediaType, SKEncodedOrigin origin,
+        bool swapsAxes, SKSizeI decodeSize, int sourceWidth, int sourceHeight, int width, int height, int jpegQuality)
+    {
         var decodeInfo = new SKImageInfo(decodeSize.Width, decodeSize.Height, SKColorType.Rgba8888,
             SKAlphaType.Premul);
         using var decoded = new SKBitmap(decodeInfo);

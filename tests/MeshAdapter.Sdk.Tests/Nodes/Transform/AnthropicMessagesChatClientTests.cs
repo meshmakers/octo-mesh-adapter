@@ -299,8 +299,19 @@ public class AnthropicMessagesChatClientTests
                 TestContext.Current.CancellationToken));
 
         var sentBytes = Encoding.UTF8.GetByteCount(Assert.Single(_wire.Requests).Body);
-        Assert.StartsWith("The request was refused by a gateway/ingress at api.anthropic.com (HTTP " + (int)status,
+        Assert.StartsWith(status == HttpStatusCode.RequestEntityTooLarge
+                ? "The request was refused by a gateway/ingress at api.anthropic.com (HTTP 413"
+                : $"The request was answered with HTTP {(int)status} ",
             exception.Message, StringComparison.Ordinal);
+        Assert.Contains("gateway/ingress at api.anthropic.com", exception.Message, StringComparison.Ordinal);
+        if (status != HttpStatusCode.RequestEntityTooLarge)
+        {
+            // Only the intermediary's 413 proves the provider never saw the request.
+            Assert.DoesNotContain("before it reached", exception.Message, StringComparison.Ordinal);
+            Assert.Contains("whether the Anthropic API received it is unknown", exception.Message,
+                StringComparison.Ordinal);
+        }
+
         Assert.DoesNotContain("Anthropic API error", exception.Message);
         Assert.Contains($"Response ({contentType}; charset=utf-8): {body}", exception.Message);
         Assert.Contains(status == HttpStatusCode.RequestEntityTooLarge

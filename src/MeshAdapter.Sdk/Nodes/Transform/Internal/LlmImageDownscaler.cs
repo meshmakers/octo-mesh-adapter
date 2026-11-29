@@ -83,7 +83,14 @@ internal static class LlmImageDownscaler
             SKAlphaType.Premul);
         using var decoded = new SKBitmap(decodeInfo);
         var status = codec.GetPixels(decodeInfo, decoded.GetPixels());
-        if (status is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
+        if (status == SKCodecResult.IncompleteInput)
+        {
+            // A cut-off upload decodes with its missing rows filled in; the model would read half a receipt.
+            throw new InvalidOperationException(
+                $"Attachment '{path}' is an incomplete {mediaType} (its data ends early). Nothing was sent.");
+        }
+
+        if (status != SKCodecResult.Success)
         {
             throw new InvalidOperationException(
                 $"Attachment '{path}' could not be decoded as {mediaType} ({status}). Nothing was sent.");

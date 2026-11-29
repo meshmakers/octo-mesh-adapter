@@ -87,12 +87,21 @@ public class LlmQueryImageDownscaleTests
         Assert.Equal("23.47", JsonNode.Parse(scenario.FinalData!)!["ai"]!["total"]!.GetValue<string>());
     }
 
-    [Fact]
-    public async Task APortraitPhotoStoredLandscapeWithOrientation6_ArrivesUpright()
+    [Theory]
+    [InlineData(2, false, "right", "top")]
+    [InlineData(3, false, "right", "bottom")]
+    [InlineData(4, false, "left", "bottom")]
+    [InlineData(5, true, "left", "top")]
+    [InlineData(6, true, "right", "top")]
+    [InlineData(7, true, "right", "bottom")]
+    [InlineData(8, true, "left", "bottom")]
+    public async Task APhotoWithAnExifOrientation_ArrivesUpright(ushort orientation, bool turned, string column,
+        string row)
     {
-        // Stored 2400x1200, left half red: turned 90° clockwise to view, the red half is on top.
-        var stored = TestImages.Jpeg(2400, 1200, TestImages.RedLeftBlueRight);
-        var photo = TestImages.WithExifOrientation(stored, 6);
+        // Stored 2400x1200 with only the top-left quadrant red: the orientation decides which corner of the upright
+        // picture is red (6 = a portrait photo stored landscape, turned 90 degrees clockwise to view).
+        var stored = TestImages.Jpeg(2400, 1200, TestImages.RedTopLeftQuadrant);
+        var photo = TestImages.WithExifOrientation(stored, orientation);
         var (scenario, config) = Receipt(new JsonObject { ["photo"] = Convert.ToBase64String(photo) },
             "$.upload.photo");
 
@@ -103,10 +112,27 @@ public class LlmQueryImageDownscaleTests
         var bytes = Convert.FromBase64String(data);
         Assert.True(Segments(bytes).AsSpan().IndexOf("Exif"u8) < 0, "the EXIF segment was sent");
         using var sent = TestImages.Decode(data);
-        Assert.Equal(784, sent.Width);
-        Assert.Equal(1568, sent.Height);
-        Assert.True(TestImages.IsNear(sent.GetPixel(392, 200), 255, 0, 0), $"top is {sent.GetPixel(392, 200)}");
-        Assert.True(TestImages.IsNear(sent.GetPixel(392, 1368), 0, 0, 255), $"bottom is {sent.GetPixel(392, 1368)}");
+        Assert.Equal(turned ? 784 : 1568, sent.Width);
+        Assert.Equal(turned ? 1568 : 784, sent.Height);
+        var redX = column == "left" ? sent.Width / 4 : sent.Width * 3 / 4;
+        var redY = row == "top" ? sent.Height / 4 : sent.Height * 3 / 4;
+        var red = sent.GetPixel(redX, redY);
+        var opposite = sent.GetPixel(sent.Width - redX, sent.Height - redY);
+        Assert.True(TestImages.IsNear(red, 255, 0, 0), $"the {row} {column} quadrant is {red}");
+        Assert.True(TestImages.IsNear(opposite, 0, 0, 255), $"the opposite quadrant is {opposite}");
+    }
+
+    [Fact]
+    public async Task ATruncatedLargePhoto_IsRefused_AndNothingIsSent()
+    {
+        var photo = TestImages.ReceiptPhoto();
+        var cut = photo[..(photo.Length / 2)];
+        var (scenario, config) = Receipt(new JsonObject { ["photo"] = Convert.ToBase64String(cut) },
+            "$.upload.photo");
+
+        var message = await AssertFailsWithoutCall(scenario, () => scenario.RunAsync(config));
+
+        Assert.Contains("'$.upload.photo' is an incomplete image/jpeg", message);
     }
 
     [Fact]

@@ -186,7 +186,8 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     /// the high-resolution tier). A larger JPEG, PNG or WebP is turned upright (EXIF orientation), resized with its
     /// aspect ratio kept, stripped of metadata, flattened on white and sent as JPEG; a smaller image and every PDF
     /// are sent unchanged. <c>0</c> or <c>null</c> sends every image unchanged; a negative value fails the node.
-    /// The attachment limits apply to the bytes actually sent.
+    /// The attachment limits apply to the bytes actually sent; an original above
+    /// <see cref="MaxTotalAttachmentBytes"/> is refused before it is downscaled.
     /// </summary>
     [PropertyGroup("Attachments", 5)]
     public int? MaxImageDimension { get; set; } = LlmAttachmentDefaults.MaxImageDimension;

@@ -443,6 +443,26 @@ public class OpenAiCompatibleChatClientTests
             exception.ProviderError);
     }
 
+    [Fact]
+    public async Task AVllmTopLevelRefusal_OverTheWire_IsStillASamplingRejection()
+    {
+        // vLLM puts its error at the top level, without an "error" member: still the provider's answer, not an
+        // intermediary's, so the engine can retry without the temperature.
+        _wire.Status = HttpStatusCode.BadRequest;
+        _wire.Answers.Enqueue(
+            """{"object":"error","message":"temperature must be within [0, 2]","type":"BadRequestError","param":null,"code":400}""");
+        var options = Options();
+        options.Temperature = 0.1f;
+
+        using var client = Client();
+        var exception = await Assert.ThrowsAsync<LlmSamplingRejectedException>(() =>
+            client.GetResponseAsync([new ChatMessage(ChatRole.User, "Q")], options,
+                TestContext.Current.CancellationToken));
+
+        Assert.Equal("BadRequestError: temperature must be within [0, 2]", exception.ProviderError);
+        Assert.DoesNotContain("gateway/ingress", exception.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("""{"object":"error","message":"temperature must be within [0, 2]","type":"BadRequestError","param":null,"code":400}""", "BadRequestError: temperature must be within [0, 2]")]
     [InlineData("""{"error":{"message":"bad","param":"temperature"}}""", "bad")]

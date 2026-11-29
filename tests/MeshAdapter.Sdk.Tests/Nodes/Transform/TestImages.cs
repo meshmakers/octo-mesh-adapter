@@ -39,6 +39,14 @@ internal static class TestImages
         canvas.DrawRect(width / 2f, 0, width / 2f, height, blue);
     }
 
+    /// <summary>The top-left quadrant red, the rest blue.</summary>
+    internal static void RedTopLeftQuadrant(SKCanvas canvas, int width, int height)
+    {
+        using var red = new SKPaint { Color = SKColors.Red };
+        canvas.Clear(SKColors.Blue);
+        canvas.DrawRect(0, 0, width / 2f, height / 2f, red);
+    }
+
     /// <summary>
     ///     <paramref name="jpeg" /> with an EXIF APP1 segment right after the start marker that holds only the
     ///     orientation tag (0x0112) — how a phone stores a portrait photo as landscape pixels (6 = turn 90° clockwise

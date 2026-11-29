@@ -10,7 +10,8 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 ///     large request with an HTML 413 page, which the nodes used to report as "Anthropic API error", so the author
 ///     looked at the wrong system. A provider answers a failure with a JSON
 ///     error envelope (Anthropic <c>{"type":"error","error":{"type":…,"message":…}}</c>, OpenAI-compatible servers
-///     <c>{"error":{…}}</c> or <c>{"error":"…"}</c>); an answer without one comes from something in between, and its
+///     <c>{"error":{…}}</c> or <c>{"error":"…"}</c>, vLLM <c>{"object":"error","message":…,"type":…}</c>); an answer
+///     without one comes from something in between, and its
 ///     message names the host, the status, for 413 the request body size, and at most
 ///     <see cref="MaxBodyCharacters" /> characters of the answer.
 /// </summary>
@@ -22,7 +23,8 @@ internal static class LlmIntermediaryError
     /// <summary>
     ///     Whether <paramref name="responseBody" /> is a provider's JSON error envelope: an object whose
     ///     <c>error</c> member is an object with a string <c>type</c>, <c>message</c> or <c>code</c> (Anthropic,
-    ///     OpenAI), or a string (Ollama).
+    ///     OpenAI), or a string (Ollama); or the error itself at the top level, a string <c>message</c> with a string
+    ///     <c>type</c> or <c>"object": "error"</c> (vLLM).
     /// </summary>
     internal static bool IsProviderErrorEnvelope(string? responseBody)
     {
@@ -34,10 +36,18 @@ internal static class LlmIntermediaryError
         try
         {
             using var document = JsonDocument.Parse(responseBody);
-            if (document.RootElement.ValueKind != JsonValueKind.Object ||
-                !document.RootElement.TryGetProperty("error", out var error))
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
             {
                 return false;
+            }
+
+            if (!root.TryGetProperty("error", out var error))
+            {
+                return HasString(root, "message") &&
+                       (HasString(root, "type") ||
+                        (root.TryGetProperty("object", out var kind) && kind.ValueKind == JsonValueKind.String &&
+                         kind.GetString() == "error"));
             }
 
             return error.ValueKind switch

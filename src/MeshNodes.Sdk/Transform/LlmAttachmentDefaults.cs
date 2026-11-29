@@ -22,4 +22,22 @@ public static class LlmAttachmentDefaults
 
     /// <summary>Default of <c>maxPdfPages</c>: the most PDF pages one query may send, all PDFs together.</summary>
     public const int MaxPdfPages = 100;
+
+    /// <summary>
+    /// Default of <c>maxImageDimension</c>: the long edge in pixels an image is downscaled to before it is sent (1568,
+    /// the long edge of the standard resolution tier of the Anthropic vision models, which fits every model; larger
+    /// images are downscaled by the API anyway, see
+    /// https://platform.claude.com/docs/en/build-with-claude/vision). Models with the high-resolution tier take up to
+    /// <see cref="HighResolutionImageDimension"/>.
+    /// </summary>
+    public const int MaxImageDimension = 1568;
+
+    /// <summary>
+    /// The long edge of the high-resolution tier of the Anthropic vision models (Claude 4.7 and later): the largest
+    /// useful <c>maxImageDimension</c> for dense documents on those models.
+    /// </summary>
+    public const int HighResolutionImageDimension = 2576;
+
+    /// <summary>Default of <c>imageJpegQuality</c>: the JPEG quality (1-100) a downscaled image is encoded with.</summary>
+    public const int ImageJpegQuality = 85;
 }

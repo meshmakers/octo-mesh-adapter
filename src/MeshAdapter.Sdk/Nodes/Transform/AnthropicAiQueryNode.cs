@@ -122,6 +122,8 @@ internal class AnthropicAiQueryNode(
             MaxAttachmentBytes = config.MaxAttachmentBytes,
             MaxTotalAttachmentBytes = config.MaxTotalAttachmentBytes,
             MaxPdfPages = config.MaxPdfPages,
+            MaxImageDimension = config.MaxImageDimension,
+            ImageJpegQuality = config.ImageJpegQuality,
             SystemPrompt = config.SystemPrompt,
             MaxTokens = config.MaxTokens,
             Temperature = config.Temperature,

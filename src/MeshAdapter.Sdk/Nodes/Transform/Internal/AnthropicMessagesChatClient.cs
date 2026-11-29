@@ -147,6 +147,17 @@ internal sealed class AnthropicMessagesChatClient(
                 throw refusal;
             }
 
+            // An answer without an Anthropic error envelope (e.g. an nginx 413 HTML page) comes from a
+            // gateway or ingress in between and is named as such. Redirects keep their own message.
+            var code = (int)response.StatusCode;
+            if (code is < 300 or >= 400 && !LlmIntermediaryError.IsProviderErrorEnvelope(responseContent))
+            {
+                throw new HttpRequestException(LlmIntermediaryError.BuildMessage("the Anthropic API",
+                    LlmIntermediaryError.HostOf(MessagesEndpoint), response.StatusCode, response.ReasonPhrase,
+                    Encoding.UTF8.GetByteCount(jsonRequest), response.Content.Headers.ContentType?.ToString(),
+                    responseContent));
+            }
+
             var message = BuildAnthropicApiErrorMessage(response.StatusCode, responseContent);
             if (temperature != null && TryReadSamplingRejection(response.StatusCode, responseContent,
                     out var providerError))
@@ -252,14 +263,15 @@ internal sealed class AnthropicMessagesChatClient(
     }
 
     /// <summary>
-    ///     An <c>image</c> block (JPEG, PNG) or a <c>document</c> block (PDF) with base64 data; other media types
+    ///     An <c>image</c> block (JPEG, PNG, WebP) or a <c>document</c> block (PDF) with base64 data; other media types
     ///     are refused rather than dropped.
     /// </summary>
     private static Dictionary<string, object> BuildMediaBlock(DataContent data)
     {
         var type = data.MediaType switch
         {
-            LlmAttachmentLoader.JpegMediaType or LlmAttachmentLoader.PngMediaType => "image",
+            LlmAttachmentLoader.JpegMediaType or LlmAttachmentLoader.PngMediaType
+                or LlmAttachmentLoader.WebpMediaType => "image",
             LlmAttachmentLoader.PdfMediaType => "document",
             _ => throw new NotSupportedException(
                 $"The Messages API chat client cannot send media type '{data.MediaType}'.")

@@ -49,6 +49,14 @@
              key, cross-platform. Tesseract rasterizes and drops alphanumeric codes
              (e.g. invoice numbers) and non-German diacritics; the text layer is exact. AB#4528. -->
         <PackageReference Include="PdfPig" Version="0.1.16" />
+        <!-- Downscaling of image attachments of the AI query nodes: decode JPEG/PNG/WebP with
+             scaled JPEG decoding and EXIF orientation, resize, re-encode as JPEG. MIT, no licence key. Chosen over
+             SixLabors.ImageSharp, which IronOcr pulls in transitively: a direct ImageSharp 4 reference falls under
+             the Six Labors Split License and fails every non-Debug build without a licence key (docs/nodes-transform.md).
+             Native Skia memory is held only inside LlmImageDownscaler's using blocks; the 20-photo memory test
+             pins it. Linux needs the NoDependencies native asset (no fontconfig in the adapter image). -->
+        <PackageReference Include="SkiaSharp" Version="4.158.0" />
+        <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.158.0" />
         <!-- HTML parsing for RenderHtmlPdf (browser-free, cross-platform). Turns a
              forwarded e-mail body (HTML or plain text) into a receipt PDF via QuestPDF. -->
         <PackageReference Include="AngleSharp" Version="1.10.5" />

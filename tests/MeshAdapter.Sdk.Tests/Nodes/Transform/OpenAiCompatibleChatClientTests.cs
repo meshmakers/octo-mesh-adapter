@@ -381,6 +381,27 @@ public class OpenAiCompatibleChatClientTests
         Assert.Null(exception.InnerException);
     }
 
+    [Fact]
+    public async Task AnNginx413Page_NamesTheIngress_AndTheBodySize()
+    {
+        // The HTML page of an ingress is no provider error.
+        _wire.Status = HttpStatusCode.RequestEntityTooLarge;
+        _wire.ContentType = "text/html";
+        _wire.Answers.Enqueue("<html><head><title>413 Request Entity Too Large</title></head><body>nginx</body></html>");
+
+        using var client = Client();
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.GetResponseAsync([new ChatMessage(ChatRole.User, "Q")], Options(),
+                TestContext.Current.CancellationToken));
+
+        var sentBytes = Encoding.UTF8.GetByteCount(Assert.Single(_wire.Requests).Body);
+        Assert.Contains("refused by a gateway/ingress at ", exception.Message);
+        Assert.Contains("(HTTP 413", exception.Message);
+        Assert.Contains($"The request body ({sentBytes} bytes) is too large for it.", exception.Message);
+        Assert.Contains("Response (text/html; charset=utf-8): <html>", exception.Message);
+        Assert.DoesNotContain("Provider API error", exception.Message);
+    }
+
     [Theory]
     [InlineData("""{"error":{"message":"This model's maximum context length is 8192 tokens.","type":"invalid_request_error","code":"context_length_exceeded"}}""")]
     [InlineData("""{"error":{"message":"too big","code":"context_length_exceeded"}}""")]
@@ -539,6 +560,7 @@ public class OpenAiCompatibleChatClientTests
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
         public bool RetryAfter { get; set; }
         public TimeSpan Delay { get; set; }
+        public string ContentType { get; set; } = "application/json";
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
             CancellationToken cancellationToken)
@@ -555,7 +577,7 @@ public class OpenAiCompatibleChatClientTests
 
             var response = new HttpResponseMessage(Status)
             {
-                Content = new StringContent(Answers.Dequeue(), Encoding.UTF8, "application/json")
+                Content = new StringContent(Answers.Dequeue(), Encoding.UTF8, ContentType)
             };
             if (RetryAfter)
             {

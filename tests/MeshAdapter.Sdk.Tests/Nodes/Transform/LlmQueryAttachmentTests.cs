@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Text;
 using System.Text.Json.Nodes;
 using FakeItEasy;
 using Meshmakers.Octo.MeshAdapter.Nodes.Transform;
@@ -27,46 +25,6 @@ public class LlmQueryAttachmentTests
     private static readonly string GifBase64 = Convert.ToBase64String("GIF89a\u0001\u0000\u0001\u0000"u8.ToArray());
 
     private const string Answer = """{"total":"12.40"}""";
-
-    /// <summary>
-    ///     A valid PDF of <paramref name="pages" /> pages whose only content is an inline image — the scanned
-    ///     receipt without a text layer that the model has to read visually.
-    /// </summary>
-    internal static byte[] ImageOnlyPdf(int pages)
-    {
-        var objects = new List<string>
-        {
-            "<< /Type /Catalog /Pages 2 0 R >>",
-            "<< /Type /Pages /Kids [" +
-            string.Join(" ", Enumerable.Range(0, pages).Select(i => $"{3 + 2 * i} 0 R")) +
-            $"] /Count {pages} >>"
-        };
-        const string content = "q 100 0 0 100 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID A EI Q";
-        for (var i = 0; i < pages; i++)
-        {
-            objects.Add($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents {4 + 2 * i} 0 R >>");
-            objects.Add($"<< /Length {content.Length} >>\nstream\n{content}\nendstream");
-        }
-
-        var pdf = new StringBuilder("%PDF-1.4\n");
-        var offsets = new List<int>();
-        for (var i = 0; i < objects.Count; i++)
-        {
-            offsets.Add(pdf.Length);
-            pdf.Append(CultureInfo.InvariantCulture, $"{i + 1} 0 obj\n{objects[i]}\nendobj\n");
-        }
-
-        var xref = pdf.Length;
-        pdf.Append(CultureInfo.InvariantCulture, $"xref\n0 {objects.Count + 1}\n0000000000 65535 f \n");
-        foreach (var offset in offsets)
-        {
-            pdf.Append(CultureInfo.InvariantCulture, $"{offset:D10} 00000 n \n");
-        }
-
-        pdf.Append(CultureInfo.InvariantCulture,
-            $"trailer\n<< /Size {objects.Count + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
-        return Encoding.Latin1.GetBytes(pdf.ToString());
-    }
 
     private static (AnthropicAiQueryGoldenScenario Scenario, AnthropicAiQueryNodeConfiguration Config) Receipt(
         JsonObject upload, string[] attachmentPaths, bool continueOnError = false)
@@ -147,7 +105,7 @@ public class LlmQueryAttachmentTests
     [Fact]
     public async Task ImageOnlyPdf_IsSentAsNativeDocumentBlock()
     {
-        var pdf = Convert.ToBase64String(ImageOnlyPdf(2));
+        var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(2));
         var (scenario, config) = Receipt(new JsonObject { ["scan"] = pdf }, ["$.upload.scan"]);
 
         await scenario.RunAsync(config);
@@ -160,7 +118,7 @@ public class LlmQueryAttachmentTests
     [Fact]
     public async Task MixedAttachments_KeepTheirOrder_AndTheCachedSourceCarriesTheBreakpoint()
     {
-        var pdf = Convert.ToBase64String(ImageOnlyPdf(1));
+        var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(1));
         var (scenario, config) = Receipt(
             new JsonObject { ["pages"] = new JsonArray(PngBase64, JpegBase64), ["scan"] = pdf },
             ["$.upload.pages", "$.missing", "$.upload.scan"]);
@@ -257,7 +215,7 @@ public class LlmQueryAttachmentTests
     [Fact]
     public async Task PdfPagesOfAllPdfs_CountTogether()
     {
-        var pdf = Convert.ToBase64String(ImageOnlyPdf(2));
+        var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(2));
         var (scenario, config) = Receipt(new JsonObject { ["scans"] = new JsonArray(pdf, pdf) }, ["$.upload.scans"]);
 
         var message = await AssertFailsWithoutCall(scenario,
@@ -300,7 +258,7 @@ public class LlmQueryAttachmentTests
     public async Task PdfAboveThePageLimit_FailsBeforeTheCall()
     {
         var (scenario, config) = Receipt(
-            new JsonObject { ["scan"] = Convert.ToBase64String(ImageOnlyPdf(3)) }, ["$.upload.scan"]);
+            new JsonObject { ["scan"] = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(3)) }, ["$.upload.scan"]);
 
         var message = await AssertFailsWithoutCall(scenario,
             () => scenario.RunAsync(config with { MaxPdfPages = 2 }));
@@ -325,7 +283,7 @@ public class LlmQueryAttachmentTests
     [Fact]
     public async Task LlmQueryWithAnthropic_SendsTheSameRequestAsAnthropicAiQuery()
     {
-        var pdf = Convert.ToBase64String(ImageOnlyPdf(1));
+        var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(1));
         var upload = new JsonObject { ["photo"] = PngBase64, ["scan"] = pdf };
         var (direct, config) = Receipt(upload.DeepClone().AsObject(), ["$.upload.photo", "$.upload.scan"]);
         var (viaLlmQuery, _) = Receipt(upload.DeepClone().AsObject(), ["$.upload.photo", "$.upload.scan"]);
@@ -357,7 +315,7 @@ public class LlmQueryAttachmentTests
     public async Task LlmQueryWithOpenAiCompatible_FailsOnAPdf_AndSendsNothing()
     {
         var (scenario, config) = Receipt(
-            new JsonObject { ["scan"] = Convert.ToBase64String(ImageOnlyPdf(1)) }, ["$.upload.scan"]);
+            new JsonObject { ["scan"] = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(1)) }, ["$.upload.scan"]);
         scenario.UseOpenAiCompatibleEndpoint(AnthropicAiQueryGoldenScenario.OpenAiText(Answer, 900, 20));
 
         var message = await AssertFailsWithoutCall(scenario,

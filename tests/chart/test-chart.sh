@@ -128,6 +128,24 @@ else
   pass
 fi
 
+echo "octo-mesh-adapter chart: asset repository URI (AB#9563)"
+
+# 8. Default: no variable, so DeployPipeline@1 keeps the REST call of the communication controller.
+expect_absent "assetRepositoryServiceUri default" "$dedicated" "OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI"
+
+# 9. Set: rendered as a plain value; the node then deploys through Pipeline.Deploy-1.
+with_assets="$(render dedicated -f "$here/dedicated-values.yaml" \
+  --set assetRepositoryServiceUri=https://octo-asset-repo-services.octo.svc.cluster.local:5001/)"
+expect_contains "assetRepositoryServiceUri set" "$with_assets" "OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI"
+expect_contains "assetRepositoryServiceUri set" "$with_assets" '"https://octo-asset-repo-services.octo.svc.cluster.local:5001/"'
+
+# 10. Not an absolute URL: the render fails.
+if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set assetRepositoryServiceUri=octo-asset-repo >/dev/null 2>&1; then
+  fail "assetRepositoryServiceUri relative: the render must fail"
+else
+  pass
+fi
+
 echo "  $((checks - failures))/$checks checks passed"
 if ((failures > 0)); then
   exit 1

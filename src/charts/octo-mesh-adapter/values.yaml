@@ -75,6 +75,13 @@ communicationControllerServiceUri: ""
 # The URI of the reporting service - when possible use the internal service name of kubernetes
 reportingServiceUri: ""
 
+# Base URI of the asset repository services (AB#9563), e.g.
+# "https://octo-asset-repo-services.octo.svc.cluster.local:5001/". The communication operator projects
+# the cluster's value (OperatorOptions.AssetRepositoryServiceUri). When set, DeployPipeline@1 deploys
+# through the CK method System.Communication/Pipeline.Deploy-1 (GraphQL of the asset repository);
+# when empty, no variable is rendered and the node keeps the REST call of the communication controller.
+assetRepositoryServiceUri: ""
+
 # Base URL of the AI service's central-key LLM gateway (AB#8691), e.g.
 # "https://octo-ai-services.octo.svc.cluster.local:5019". AnthropicAiQuery@1 with
 # keySource: Central sends every model call there with the pipeline service

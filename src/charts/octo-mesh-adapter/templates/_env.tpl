@@ -284,6 +284,18 @@
 - name: OCTO_ADAPTER__REPORTINGSERVICEURL
   value: {{ .Values.reportingServiceUri | quote }}
 {{/*
+  AB#9563 - base URI of the asset repository (AdapterOptions.AssetRepositoryServicesUri). Rendered only
+  when set: without it DeployPipeline@1 keeps the REST call of the communication controller; with it the
+  node deploys through the CK method Pipeline.Deploy-1. The switch is per adapter, no global flag.
+*/}}
+{{- with .Values.assetRepositoryServiceUri }}
+{{- if not (regexMatch "^https?://[^/[:space:]]+" .) }}
+{{- fail (printf "assetRepositoryServiceUri must be an absolute http(s) URL, got '%s'" .) }}
+{{- end }}
+- name: OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI
+  value: {{ . | quote }}
+{{- end }}
+{{/*
   AB#8691 — base URL of the AI service's central-key LLM gateway
   (MeshAdapterConfiguration.LlmGatewayUrl). AnthropicAiQuery@1 with keySource: Central
   posts to {url}/llm/anthropic/v1/messages with the pipeline service account's token.

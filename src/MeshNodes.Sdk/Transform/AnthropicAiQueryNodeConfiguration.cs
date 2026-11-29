@@ -86,11 +86,13 @@ public record AnthropicAiQueryNodeConfiguration : SourceTargetPathNodeConfigurat
     /// Optional data paths whose values are sent to the model as images or PDF documents, e.g.
     /// <c>["$.Upload.Content"]</c>, so the model reads a photo or a scanned page itself when text recognition gives
     /// no usable text. A value is base64 text (a <c>data:</c> URL is accepted too) or an array of such texts. The
-    /// type comes from the bytes, never from a file name: JPEG and PNG go as images, PDF as a native document
+    /// type comes from the bytes, never from a file name: JPEG, PNG and WebP go as images (a large one downscaled, see
+    /// <see cref="MaxImageDimension"/>), PDF as a native document
     /// (text layer and page images, no rendering in the adapter); anything else fails the node, naming the path
     /// and the detected type. A path without a value is skipped with a warning. Nothing is sent when a limit
     /// (<see cref="MaxAttachments"/>, <see cref="MaxAttachmentBytes"/>, <see cref="MaxTotalAttachmentBytes"/>,
-    /// <see cref="MaxPdfPages"/>) is exceeded. Only path, type and size are logged, never the content.
+    /// <see cref="MaxPdfPages"/>) is exceeded by the bytes to be sent. Only path, type, size and dimensions are logged, never
+    /// the content.
     /// </summary>
     [PropertyGroup("Attachments", 0, "jsonpath")]
     public string[]? AttachmentPaths { get; set; }
@@ -123,6 +125,25 @@ public record AnthropicAiQueryNodeConfiguration : SourceTargetPathNodeConfigurat
     /// </summary>
     [PropertyGroup("Attachments", 4)]
     public int MaxPdfPages { get; set; } = LlmAttachmentDefaults.MaxPdfPages;
+
+    /// <summary>
+    /// The long edge in pixels an image attachment is downscaled to before it is sent (default
+    /// <see cref="LlmAttachmentDefaults.MaxImageDimension"/>, 1568 — the standard resolution tier of the Anthropic
+    /// vision models; up to <see cref="LlmAttachmentDefaults.HighResolutionImageDimension"/> is useful on models with
+    /// the high-resolution tier). A larger JPEG, PNG or WebP is turned upright (EXIF orientation), resized with its
+    /// aspect ratio kept, stripped of metadata, flattened on white and sent as JPEG; a smaller image and every PDF
+    /// are sent unchanged. <c>0</c> or <c>null</c> sends every image unchanged; a negative value fails the node.
+    /// The attachment limits apply to the bytes actually sent; an original above
+    /// <see cref="MaxTotalAttachmentBytes"/> is refused before it is downscaled.
+    /// </summary>
+    [PropertyGroup("Attachments", 5)]
+    public int? MaxImageDimension { get; set; } = LlmAttachmentDefaults.MaxImageDimension;
+
+    /// <summary>
+    /// The JPEG quality (1-100) of a downscaled image (default <see cref="LlmAttachmentDefaults.ImageJpegQuality"/>).
+    /// </summary>
+    [PropertyGroup("Attachments", 6)]
+    public int ImageJpegQuality { get; set; } = LlmAttachmentDefaults.ImageJpegQuality;
 
     /// <summary>
     ///     The system prompt used when neither the node nor a prompt template sets one — the text

@@ -72,6 +72,37 @@ public class AiQueryAttachmentPipelineIntegrationTests(AiQueryPipelineFixture fi
         Assert.Equal("12.40", JsonNode.Parse(scenario.FinalData!)!["ai"]!["total"]!.GetValue<string>());
     }
 
+    [Theory]
+    [InlineData("AnthropicAiQuery@1")]
+    [InlineData("LlmQuery@1")]
+    public async Task AReceiptPhoto_IsDownscaledWithTheImageOptionsFromTheYaml(string type)
+    {
+        // maxImageDimension and imageJpegQuality are read from the YAML; the 3072x4096 photo goes out as
+        // a 750x1000 JPEG, the PDF next to it unchanged.
+        var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(1));
+        var scenario = Receipt(new JsonObject
+        {
+            ["photo"] = Convert.ToBase64String(TestImages.ReceiptPhoto()), ["scan"] = pdf
+        });
+
+        await RunAsync(scenario, Pipeline(type, """
+                maxImageDimension: 1000
+                imageJpegQuality: 70
+            """));
+
+        var body = JsonNode.Parse(Assert.Single(scenario.ProviderBodies))!;
+        var content = body["messages"]!.AsArray().Last()!["content"]!.AsArray();
+        Assert.Equal("image/jpeg", content[0]!["source"]!["media_type"]!.GetValue<string>());
+        using (var sent = TestImages.Decode(content[0]!["source"]!["data"]!.GetValue<string>()))
+        {
+            Assert.Equal(750, sent.Width);
+            Assert.Equal(1000, sent.Height);
+        }
+
+        Assert.Equal(pdf, content[1]!["source"]!["data"]!.GetValue<string>());
+        Assert.Equal("12.40", JsonNode.Parse(scenario.FinalData!)!["ai"]!["total"]!.GetValue<string>());
+    }
+
     [Fact]
     public async Task AnUnsupportedType_FailsTheNode_AndNothingIsSent()
     {

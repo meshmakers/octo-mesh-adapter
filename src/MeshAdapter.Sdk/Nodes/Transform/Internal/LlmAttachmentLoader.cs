@@ -10,14 +10,18 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 /// <summary>
 ///     Reads the image and PDF attachments of an LLM query (<see cref="LlmQueryOptions.AttachmentPaths" />) from the
 ///     data context, before any call: base64 text (or a <c>data:</c> URL) per value, or an array of such texts. The
-///     media type comes from the bytes (JPEG, PNG, PDF); every other type, a limit exceeded or a PDF the provider
-///     does not take fails with an <see cref="InvalidOperationException" /> naming the path. A PDF is counted, not
-///     rendered: its pages are read from the document structure. Only path, type and size are logged.
+///     media type comes from the bytes (JPEG, PNG, WebP, PDF); every other type, a limit exceeded or a PDF the
+///     provider does not take fails with an <see cref="InvalidOperationException" /> naming the path. An image
+///     larger than <see cref="LlmQueryOptions.MaxImageDimension" /> is downscaled first
+///     (<see cref="LlmImageDownscaler" />), and the per-item and total limits apply to the bytes actually
+///     sent. A PDF is counted, not rendered: its pages are read from the document structure. Only path, type, size
+///     and dimensions are logged.
 /// </summary>
 internal static class LlmAttachmentLoader
 {
     internal const string JpegMediaType = "image/jpeg";
     internal const string PngMediaType = "image/png";
+    internal const string WebpMediaType = "image/webp";
     internal const string PdfMediaType = "application/pdf";
 
     /// <summary>
@@ -27,6 +31,7 @@ internal static class LlmAttachmentLoader
     public static IReadOnlyList<DataContent> Load(LlmQueryOptions options, IDataContext dataContext,
         INodeContext nodeContext)
     {
+        ValidateImageOptions(options);
         if (options.AttachmentPaths is not { Length: > 0 })
         {
             return [];
@@ -76,21 +81,47 @@ internal static class LlmAttachmentLoader
         }
 
         var attachments = new List<DataContent>(items.Count);
+        var maxImageDimension = options.MaxImageDimension is > 0 and var dimension ? dimension : 0;
         long totalBytes = 0;
         var totalPdfPages = 0;
         foreach (var (path, text) in items)
         {
             // The decoded size follows from the base64 text, so an oversized item is refused before it is decoded.
+            // Without downscaling that is the per-item limit; with it the bytes sent are checked after the
+            // downscale, and before it only the total bounds what is decoded at all.
             var payload = Payload(path, text);
             var size = DecodedLength(payload);
-            if (size > options.MaxAttachmentBytes)
+            var (inputLimitName, inputLimit) = maxImageDimension > 0
+                ? ("maxTotalAttachmentBytes", Math.Max(options.MaxAttachmentBytes, options.MaxTotalAttachmentBytes))
+                : ("maxAttachmentBytes", options.MaxAttachmentBytes);
+            if (size > inputLimit)
             {
                 throw new InvalidOperationException(
-                    $"Attachment '{path}': {size} bytes exceed the limit maxAttachmentBytes = " +
-                    $"{options.MaxAttachmentBytes}. Nothing was sent.");
+                    $"Attachment '{path}': {size} bytes exceed the limit {inputLimitName} = {inputLimit}. " +
+                    "Nothing was sent.");
             }
 
-            var bytes = Decode(path, payload);
+            var input = Decode(path, payload);
+            var inputType = DetectMediaType(input);
+            if (inputType is not (JpegMediaType or PngMediaType or WebpMediaType or PdfMediaType))
+            {
+                throw new InvalidOperationException(
+                    $"Attachment '{path}' is {inputType}; only JPEG, PNG, WebP and PDF can be sent. Nothing was sent.");
+            }
+
+            var image = inputType != PdfMediaType && maxImageDimension > 0
+                ? LlmImageDownscaler.Process(path, input, inputType, maxImageDimension, options.ImageJpegQuality)
+                : null;
+            var bytes = image?.Bytes ?? input;
+            var mediaType = image?.MediaType ?? inputType;
+            if (bytes.Length > options.MaxAttachmentBytes)
+            {
+                throw new InvalidOperationException(image is { Downscaled: true }
+                    ? $"Attachment '{path}': {bytes.Length} bytes after downscaling (from {input.Length} bytes) " +
+                      $"exceed the limit maxAttachmentBytes = {options.MaxAttachmentBytes}. Nothing was sent."
+                    : $"Attachment '{path}': {bytes.Length} bytes exceed the limit maxAttachmentBytes = " +
+                      $"{options.MaxAttachmentBytes}. Nothing was sent.");
+            }
 
             totalBytes += bytes.Length;
             if (totalBytes > options.MaxTotalAttachmentBytes)
@@ -98,13 +129,6 @@ internal static class LlmAttachmentLoader
                 throw new InvalidOperationException(
                     $"Attachment '{path}': the attachments reach {totalBytes} bytes, above the limit " +
                     $"maxTotalAttachmentBytes = {options.MaxTotalAttachmentBytes}. Nothing was sent.");
-            }
-
-            var mediaType = DetectMediaType(bytes);
-            if (mediaType is not (JpegMediaType or PngMediaType or PdfMediaType))
-            {
-                throw new InvalidOperationException(
-                    $"Attachment '{path}' is {mediaType}; only JPEG, PNG and PDF can be sent. Nothing was sent.");
             }
 
             if (mediaType == PdfMediaType)
@@ -131,6 +155,18 @@ internal static class LlmAttachmentLoader
                 nodeContext.Info(string.Create(CultureInfo.InvariantCulture,
                     $"Attachment '{path}': {mediaType}, {bytes.Length} bytes, {pages} page(s)"));
             }
+            else if (image is { Downscaled: true })
+            {
+                nodeContext.Info(string.Create(CultureInfo.InvariantCulture,
+                    $"Attachment '{path}': {mediaType}, {bytes.Length} bytes, {image.Width}x{image.Height} px, " +
+                    $"downscaled from {inputType}, {input.Length} bytes, {image.SourceWidth}x{image.SourceHeight} px " +
+                    $"(maxImageDimension = {maxImageDimension})"));
+            }
+            else if (image != null)
+            {
+                nodeContext.Info(string.Create(CultureInfo.InvariantCulture,
+                    $"Attachment '{path}': {mediaType}, {bytes.Length} bytes, {image.Width}x{image.Height} px"));
+            }
             else
             {
                 nodeContext.Info(string.Create(CultureInfo.InvariantCulture,
@@ -141,6 +177,27 @@ internal static class LlmAttachmentLoader
         }
 
         return attachments;
+    }
+
+    /// <summary>
+    ///     A negative <see cref="LlmQueryOptions.MaxImageDimension" /> or a JPEG quality outside 1-100 is a
+    ///     configuration error naming the option.
+    /// </summary>
+    internal static void ValidateImageOptions(LlmQueryOptions options)
+    {
+        if (options.MaxImageDimension is < 0)
+        {
+            throw new ArgumentException(
+                $"maxImageDimension of {options.NodeDisplayName} is {options.MaxImageDimension}; it must be a long " +
+                "edge in pixels, or 0 to send images unchanged.", "maxImageDimension");
+        }
+
+        if (options.ImageJpegQuality is < 1 or > 100)
+        {
+            throw new ArgumentException(
+                $"imageJpegQuality of {options.NodeDisplayName} is {options.ImageJpegQuality}; it must be between 1 " +
+                "and 100.", "imageJpegQuality");
+        }
     }
 
     /// <summary>The base64 text without a <c>data:</c> URL prefix (its declared type is ignored).</summary>
@@ -202,8 +259,8 @@ internal static class LlmAttachmentLoader
     }
 
     /// <summary>
-    ///     The media type the bytes start with: JPEG, PNG, PDF (header within the first 1024 bytes, as the PDF
-    ///     specification allows), or a name for what is refused (GIF, WebP, TIFF, BMP, ZIP, text, unknown). The fixed
+    ///     The media type the bytes start with: JPEG, PNG, WebP, PDF (header within the first 1024 bytes, as the PDF
+    ///     specification allows), or a name for what is refused (GIF, TIFF, BMP, ZIP, text, unknown). The fixed
     ///     signatures are checked before the PDF header is searched, so a file that only quotes <c>%PDF-</c> near its
     ///     start is named by its own type.
     /// </summary>
@@ -232,7 +289,7 @@ internal static class LlmAttachmentLoader
 
         if (bytes.Length >= 12 && bytes.StartsWith("RIFF"u8) && bytes[8..12].SequenceEqual("WEBP"u8))
         {
-            return "image/webp";
+            return WebpMediaType;
         }
 
         if (bytes.StartsWith((ReadOnlySpan<byte>)[0x49, 0x49, 0x2A, 0x00]) ||

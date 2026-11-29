@@ -67,6 +67,12 @@ internal sealed record LlmQueryOptions
     /// <summary>The most PDF pages one query may send, all PDF attachments together.</summary>
     public int MaxPdfPages { get; init; } = LlmAttachmentDefaults.MaxPdfPages;
 
+    /// <summary>The long edge an image is downscaled to before it is sent; <c>0</c> or <c>null</c> sends it unchanged.</summary>
+    public int? MaxImageDimension { get; init; } = LlmAttachmentDefaults.MaxImageDimension;
+
+    /// <summary>The JPEG quality (1-100) of a downscaled image.</summary>
+    public int ImageJpegQuality { get; init; } = LlmAttachmentDefaults.ImageJpegQuality;
+
     /// <summary>
     ///     Whether the provider takes PDF documents. <c>false</c> (an OpenAI-compatible endpoint) fails a PDF
     ///     attachment before the call instead of dropping it.

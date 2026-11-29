@@ -324,6 +324,12 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
     /// <summary>The data context after the node, as JSON.</summary>
     public string? FinalData => _finalData;
     public Queue<string> AnthropicAnswers { get; } = new();
+
+    /// <summary>
+    ///     When set, the provider host answers every request with this response instead of the next of
+    ///     <see cref="AnthropicAnswers" /> (e.g. an ingress refusing the request with an HTML page).
+    /// </summary>
+    public Func<HttpResponseMessage>? ProviderFailure { get; set; }
     public Dictionary<string, Func<JsonNode, HttpResponseMessage>> McpAnswers { get; } = new();
     public VerifiedPrincipal? Principal { get; set; }
 
@@ -424,6 +430,8 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
             MaxAttachmentBytes = config.MaxAttachmentBytes,
             MaxTotalAttachmentBytes = config.MaxTotalAttachmentBytes,
             MaxPdfPages = config.MaxPdfPages,
+            MaxImageDimension = config.MaxImageDimension,
+            ImageJpegQuality = config.ImageJpegQuality,
             ConversationHistoryPath = config.ConversationHistoryPath,
             MaxTokens = config.MaxTokens,
             Temperature = config.Temperature,
@@ -645,7 +653,7 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
             if (request.RequestUri!.Host == scenario.ProviderHost)
             {
                 scenario.ProviderBodies.Add(body);
-                return Json(scenario.AnthropicAnswers.Dequeue());
+                return scenario.ProviderFailure?.Invoke() ?? Json(scenario.AnthropicAnswers.Dequeue());
             }
 
             var rpc = JsonNode.Parse(body)!;

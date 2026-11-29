@@ -79,16 +79,17 @@ internal sealed class OpenAiCompatibleChatClient(
 
         var httpClient = _httpClient ??= httpClientFactory.CreateClient(AnthropicMessagesChatClient.HttpClientName);
         var chatOptions = ToLibraryOptions(options);
+        var requestBody = new RequestBodySize();
 
         ChatResponse response;
         try
         {
-            using var client = CreateChatClient(model, httpClient).AsIChatClient();
+            using var client = CreateChatClient(model, httpClient, requestBody).AsIChatClient();
             response = await client.GetResponseAsync(ToLibraryMessages(messages), chatOptions, cancellationToken);
         }
         catch (ClientResultException ex)
         {
-            throw ToProviderError(ex, options.Temperature != null);
+            throw ToProviderError(ex, options.Temperature != null, baseUrl, requestBody.Bytes);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -146,17 +147,18 @@ internal sealed class OpenAiCompatibleChatClient(
     }
 
     /// <summary>The library's chat client for one call, on the adapter's transport (see the remarks).</summary>
-    private ChatClient CreateChatClient(string model, HttpClient httpClient)
+    private ChatClient CreateChatClient(string model, HttpClient httpClient, RequestBodySize requestBody)
     {
         var keyless = string.IsNullOrEmpty(apiKey);
 
         // The library needs a credential; for a keyless endpoint the header policy removes the header it sets.
         return new ChatClient(model, new ApiKeyCredential(keyless ? "keyless" : apiKey),
-            CreateClientOptions(httpClient, keyless));
+            CreateClientOptions(httpClient, keyless, requestBody));
     }
 
     /// <summary>The library's options: the adapter's transport, no retries, the timeout, no logging.</summary>
-    internal OpenAIClientOptions CreateClientOptions(HttpClient httpClient, bool keyless)
+    internal OpenAIClientOptions CreateClientOptions(HttpClient httpClient, bool keyless,
+        RequestBodySize? requestBody = null)
     {
         var clientOptions = new OpenAIClientOptions
         {
@@ -166,7 +168,7 @@ internal sealed class OpenAiCompatibleChatClient(
             NetworkTimeout = RequestTimeout,
             ClientLoggingOptions = new ClientLoggingOptions { EnableLogging = false }
         };
-        clientOptions.AddPolicy(new OutgoingHeadersPolicy(keyless), PipelinePosition.BeforeTransport);
+        clientOptions.AddPolicy(new OutgoingHeadersPolicy(keyless, requestBody), PipelinePosition.BeforeTransport);
         return clientOptions;
     }
 
@@ -359,7 +361,8 @@ internal sealed class OpenAiCompatibleChatClient(
     }
 
     /// <summary>The library's failure as the engine expects it (see the remarks).</summary>
-    private static HttpRequestException ToProviderError(ClientResultException ex, bool temperatureSent)
+    private static HttpRequestException ToProviderError(ClientResultException ex, bool temperatureSent, Uri endpoint,
+        long? requestBodyBytes)
     {
         if (ex.Status == 0)
         {
@@ -367,8 +370,21 @@ internal sealed class OpenAiCompatibleChatClient(
             return new HttpRequestException(ex.Message);
         }
 
-        var body = ex.GetRawResponse()?.Content?.ToString() ?? string.Empty;
+        var rawResponse = ex.GetRawResponse();
+        var body = rawResponse?.Content?.ToString() ?? string.Empty;
         var status = (HttpStatusCode)ex.Status;
+
+        // An answer without a provider error envelope (e.g. an nginx 413 HTML page) comes from a gateway
+        // or ingress in between and is named as such. Redirects keep their own message.
+        if (ex.Status is < 300 or >= 400 && !LlmIntermediaryError.IsProviderErrorEnvelope(body))
+        {
+            string? contentType = null;
+            rawResponse?.Headers.TryGetValue("Content-Type", out contentType);
+            return new HttpRequestException(LlmIntermediaryError.BuildMessage("the provider",
+                LlmIntermediaryError.HostOf(endpoint.AbsoluteUri), status, rawResponse?.ReasonPhrase,
+                requestBodyBytes, contentType, body));
+        }
+
         var message = BuildApiErrorMessage(status, body);
         return temperatureSent && TryReadSamplingRejection(status, body, out var providerError)
             ? new LlmSamplingRejectedException(message, providerError)
@@ -461,11 +477,18 @@ internal sealed class OpenAiCompatibleChatClient(
             : null;
     }
 
+    /// <summary>The size of the request body of one call, recorded on its way out (for an intermediary's 413).</summary>
+    internal sealed class RequestBodySize
+    {
+        public long? Bytes { get; set; }
+    }
+
     /// <summary>
     ///     The headers every request leaves with: <see cref="UserAgent" /> instead of the library's runtime and
-    ///     operating system details, and for a keyless endpoint no Authorization header.
+    ///     operating system details, and for a keyless endpoint no Authorization header; it also records the size of
+    ///     the request body.
     /// </summary>
-    private sealed class OutgoingHeadersPolicy(bool keyless) : PipelinePolicy
+    private sealed class OutgoingHeadersPolicy(bool keyless, RequestBodySize? requestBody) : PipelinePolicy
     {
         public override void Process(PipelineMessage message, IReadOnlyList<PipelinePolicy> pipeline,
             int currentIndex)
@@ -484,6 +507,12 @@ internal sealed class OpenAiCompatibleChatClient(
         private void Apply(PipelineMessage message)
         {
             message.Request.Headers.Set("User-Agent", UserAgent);
+            if (requestBody != null && message.Request.Content is { } content &&
+                content.TryComputeLength(out var length))
+            {
+                requestBody.Bytes = length;
+            }
+
             if (keyless)
             {
                 message.Request.Headers.Remove("Authorization");

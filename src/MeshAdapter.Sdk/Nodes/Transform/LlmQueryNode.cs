@@ -127,6 +127,8 @@ internal class LlmQueryNode(
             MaxAttachmentBytes = config.MaxAttachmentBytes,
             MaxTotalAttachmentBytes = config.MaxTotalAttachmentBytes,
             MaxPdfPages = config.MaxPdfPages,
+            MaxImageDimension = config.MaxImageDimension,
+            ImageJpegQuality = config.ImageJpegQuality,
             // An OpenAI-compatible endpoint gets images only; a PDF fails before the call.
             SupportsPdfAttachments = config.Provider == LlmProvider.Anthropic,
             SystemPrompt = config.SystemPrompt,

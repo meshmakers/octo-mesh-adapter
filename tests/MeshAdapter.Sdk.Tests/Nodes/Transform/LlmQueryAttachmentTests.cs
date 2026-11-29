@@ -18,9 +18,11 @@ public class LlmQueryAttachmentTests
     private const string PngBase64 =
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
-    /// <summary>The start of a JFIF JPEG; the node reads the type from the bytes and never decodes the picture.</summary>
-    private static readonly string JpegBase64 =
-        Convert.ToBase64String([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0xFF, 0xD9]);
+    /// <summary>
+    ///     A 64x48 JPEG: within <c>maxImageDimension</c>, so it is sent byte for byte (the node reads its header for
+    ///     the dimensions, so it has to be a real picture).
+    /// </summary>
+    private static readonly string JpegBase64 = Convert.ToBase64String(TestImages.Jpeg(64, 48));
 
     private static readonly string GifBase64 = Convert.ToBase64String("GIF89a\u0001\u0000\u0001\u0000"u8.ToArray());
 
@@ -186,12 +188,26 @@ public class LlmQueryAttachmentTests
     public async Task ItemAboveTheByteLimit_IsRefusedFromItsBase64Length_BeforeItIsDecoded()
     {
         // Not base64 at all: decoding would fail with another message, so the limit error proves no decode ran.
+        // Without downscaling the per-item limit bounds the input (with it, the bytes sent).
         var (scenario, config) = Receipt(new JsonObject { ["photo"] = new string('!', 4000) }, ["$.upload.photo"]);
 
         var message = await AssertFailsWithoutCall(scenario,
-            () => scenario.RunAsync(config with { MaxAttachmentBytes = 1000 }));
+            () => scenario.RunAsync(config with { MaxAttachmentBytes = 1000, MaxImageDimension = 0 }));
 
         Assert.Contains("'$.upload.photo': 3000 bytes exceed the limit maxAttachmentBytes = 1000", message);
+    }
+
+    [Fact]
+    public async Task WithDownscaling_TheTotalLimitBoundsAnItemBeforeItIsDecoded()
+    {
+        // The per-item limit applies to the downscaled bytes, so before decoding only the total bounds
+        // an item; not base64 at all, so the limit error proves no decode ran.
+        var (scenario, config) = Receipt(new JsonObject { ["photo"] = new string('!', 4000) }, ["$.upload.photo"]);
+
+        var message = await AssertFailsWithoutCall(scenario,
+            () => scenario.RunAsync(config with { MaxAttachmentBytes = 1000, MaxTotalAttachmentBytes = 2000 }));
+
+        Assert.Contains("'$.upload.photo': 3000 bytes exceed the limit maxTotalAttachmentBytes = 2000", message);
     }
 
     [Fact]
@@ -359,7 +375,8 @@ public class LlmQueryAttachmentTests
 
         Assert.Single(attachments);
         var logged = Fake.GetCalls(nodeContext).SelectMany(call => call.Arguments).OfType<string>().ToList();
-        Assert.Contains(logged, line => line.Contains("'$.photo': image/png, 70 bytes", StringComparison.Ordinal));
+        Assert.Contains(logged,
+            line => line.Contains("'$.photo': image/png, 70 bytes, 1x1 px", StringComparison.Ordinal));
         Assert.DoesNotContain(logged, line => line.Contains(PngBase64[..16], StringComparison.Ordinal));
     }
 }

@@ -18,8 +18,8 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 - `AnthropicAiQuery@1` and `LlmQuery@1` option `attachmentPaths` (AB#10103): data paths with base64 images or PDFs
   (or arrays of them) the model reads itself, e.g. a photographed receipt when OCR yields no usable text. The type
   comes from the bytes: JPEG and PNG go as `image` blocks, PDF as a native `document` block (no rendering in the
-  adapter); any other type, and the new limits `maxAttachments` (20), `maxAttachmentBytes` (5 MiB),
-  `maxTotalAttachmentBytes` (20 MiB) and `maxPdfPages` (100), fail the node before the call naming path, limit and
+  adapter); any other type, and the new limits `maxAttachments` (20), `maxAttachmentBytes` (3.75 MiB),
+  `maxTotalAttachmentBytes` (20 MiB) and `maxPdfPages` (100, all PDFs together), fail the node before the call naming path, limit and
   value. `LlmQuery@1` with provider `OpenAiCompatible` sends images as image parts and refuses a PDF. Without the
   option requests are unchanged.
 - `SftpList@1`, `SftpDownload@1`, `SftpUpload@1` and `SftpDelete@1` option `connectRetry` (AB#9569): `maxAttempts`

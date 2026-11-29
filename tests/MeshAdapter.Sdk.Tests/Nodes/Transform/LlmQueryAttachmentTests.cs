@@ -225,6 +225,49 @@ public class LlmQueryAttachmentTests
     }
 
     [Fact]
+    public async Task ItemAboveTheByteLimit_IsRefusedFromItsBase64Length_BeforeItIsDecoded()
+    {
+        // Not base64 at all: decoding would fail with another message, so the limit error proves no decode ran.
+        var (scenario, config) = Receipt(new JsonObject { ["photo"] = new string('!', 4000) }, ["$.upload.photo"]);
+
+        var message = await AssertFailsWithoutCall(scenario,
+            () => scenario.RunAsync(config with { MaxAttachmentBytes = 1000 }));
+
+        Assert.Contains("'$.upload.photo': 3000 bytes exceed the limit maxAttachmentBytes = 1000", message);
+    }
+
+    [Fact]
+    public void DecodedLength_IsExact_AndIgnoresWhiteSpace()
+    {
+        Assert.Equal(Convert.FromBase64String(PngBase64).Length, LlmAttachmentLoader.DecodedLength(PngBase64));
+        Assert.Equal(1, LlmAttachmentLoader.DecodedLength("QQ=="));
+        Assert.Equal(2, LlmAttachmentLoader.DecodedLength("QUI=\n"));
+        Assert.Equal(3, LlmAttachmentLoader.DecodedLength("QU\r\nJD"));
+    }
+
+    [Fact]
+    public void DefaultByteLimit_IsTheMessagesApiImageLimit_AsBase64()
+    {
+        // The Messages API refuses an image whose base64 text is over 5 MiB.
+        var base64Length = 4L * ((LlmAttachmentDefaults.MaxAttachmentBytes + 2) / 3);
+        Assert.True(base64Length <= 5 * 1024 * 1024, $"{base64Length}");
+        Assert.True(4L * ((LlmAttachmentDefaults.MaxAttachmentBytes + 3) / 3) > 5 * 1024 * 1024);
+    }
+
+    [Fact]
+    public async Task PdfPagesOfAllPdfs_CountTogether()
+    {
+        var pdf = Convert.ToBase64String(ImageOnlyPdf(2));
+        var (scenario, config) = Receipt(new JsonObject { ["scans"] = new JsonArray(pdf, pdf) }, ["$.upload.scans"]);
+
+        var message = await AssertFailsWithoutCall(scenario,
+            () => scenario.RunAsync(config with { MaxPdfPages = 3 }));
+
+        Assert.Contains("'$.upload.scans[1]': the PDFs reach 4 pages", message);
+        Assert.Contains("maxPdfPages = 3", message);
+    }
+
+    [Fact]
     public async Task MoreItemsThanTheCountLimit_FailBeforeTheCall()
     {
         var (scenario, config) = Receipt(

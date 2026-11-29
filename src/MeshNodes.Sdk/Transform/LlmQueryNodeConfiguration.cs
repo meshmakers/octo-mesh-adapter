@@ -156,7 +156,8 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
 
     /// <summary>
     /// The largest single attachment in bytes, after base64 decoding (default
-    /// <see cref="LlmAttachmentDefaults.MaxAttachmentBytes"/>, 5 MiB — the Messages API's image limit).
+    /// <see cref="LlmAttachmentDefaults.MaxAttachmentBytes"/>, 3.75 MiB — 5 MiB as base64, the Messages API's image
+    /// limit).
     /// </summary>
     [PropertyGroup("Attachments", 2)]
     public int MaxAttachmentBytes { get; set; } = LlmAttachmentDefaults.MaxAttachmentBytes;
@@ -170,7 +171,8 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     public int MaxTotalAttachmentBytes { get; set; } = LlmAttachmentDefaults.MaxTotalAttachmentBytes;
 
     /// <summary>
-    /// The most pages one PDF attachment may have (default <see cref="LlmAttachmentDefaults.MaxPdfPages"/>).
+    /// The most PDF pages one query may send, all PDF attachments together (default
+    /// <see cref="LlmAttachmentDefaults.MaxPdfPages"/>; the Messages API limits the pages of a request).
     /// </summary>
     [PropertyGroup("Attachments", 4)]
     public int MaxPdfPages { get; set; } = LlmAttachmentDefaults.MaxPdfPages;

@@ -77,15 +77,20 @@ internal static class LlmAttachmentLoader
 
         var attachments = new List<DataContent>(items.Count);
         long totalBytes = 0;
+        var totalPdfPages = 0;
         foreach (var (path, text) in items)
         {
-            var bytes = Decode(path, text);
-            if (bytes.Length > options.MaxAttachmentBytes)
+            // The decoded size follows from the base64 text, so an oversized item is refused before it is decoded.
+            var payload = Payload(path, text);
+            var size = DecodedLength(payload);
+            if (size > options.MaxAttachmentBytes)
             {
                 throw new InvalidOperationException(
-                    $"Attachment '{path}': {bytes.Length} bytes exceed the limit maxAttachmentBytes = " +
+                    $"Attachment '{path}': {size} bytes exceed the limit maxAttachmentBytes = " +
                     $"{options.MaxAttachmentBytes}. Nothing was sent.");
             }
+
+            var bytes = Decode(path, payload);
 
             totalBytes += bytes.Length;
             if (totalBytes > options.MaxTotalAttachmentBytes)
@@ -111,12 +116,16 @@ internal static class LlmAttachmentLoader
                         "(OpenAI-compatible endpoints get images only). Nothing was sent.");
                 }
 
+                // The Messages API limits the pages of a request, so the pages of all PDFs count together.
                 var pages = CountPdfPages(path, bytes);
-                if (pages > options.MaxPdfPages)
+                totalPdfPages += pages;
+                if (totalPdfPages > options.MaxPdfPages)
                 {
-                    throw new InvalidOperationException(
-                        $"Attachment '{path}': the PDF has {pages} pages, above the limit maxPdfPages = " +
-                        $"{options.MaxPdfPages}. Nothing was sent.");
+                    throw new InvalidOperationException(pages == totalPdfPages
+                        ? $"Attachment '{path}': the PDF has {pages} pages, above the limit maxPdfPages = " +
+                          $"{options.MaxPdfPages}. Nothing was sent."
+                        : $"Attachment '{path}': the PDFs reach {totalPdfPages} pages, above the limit " +
+                          $"maxPdfPages = {options.MaxPdfPages}. Nothing was sent.");
                 }
 
                 nodeContext.Info(string.Create(CultureInfo.InvariantCulture,
@@ -134,8 +143,8 @@ internal static class LlmAttachmentLoader
         return attachments;
     }
 
-    /// <summary>The bytes of base64 text, with or without a <c>data:</c> URL prefix (its declared type is ignored).</summary>
-    internal static byte[] Decode(string path, string text)
+    /// <summary>The base64 text without a <c>data:</c> URL prefix (its declared type is ignored).</summary>
+    internal static string Payload(string path, string text)
     {
         var payload = text.AsSpan().Trim();
         if (payload.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
@@ -154,9 +163,37 @@ internal static class LlmAttachmentLoader
             throw new InvalidOperationException($"Attachment '{path}' is empty.");
         }
 
+        return payload.ToString();
+    }
+
+    /// <summary>
+    ///     The number of bytes base64 text decodes to: three per four characters, less the padding; white space does
+    ///     not count. Exact for valid base64; invalid text fails later in <see cref="Decode" />.
+    /// </summary>
+    internal static long DecodedLength(string payload)
+    {
+        long characters = 0;
+        var padding = 0;
+        foreach (var c in payload)
+        {
+            if (char.IsWhiteSpace(c))
+            {
+                continue;
+            }
+
+            characters++;
+            padding = c == '=' ? padding + 1 : 0;
+        }
+
+        return characters / 4 * 3 - Math.Min(padding, 2);
+    }
+
+    /// <summary>The bytes of base64 text (see <see cref="Payload" />).</summary>
+    internal static byte[] Decode(string path, string payload)
+    {
         try
         {
-            return Convert.FromBase64String(payload.ToString());
+            return Convert.FromBase64String(payload);
         }
         catch (FormatException)
         {

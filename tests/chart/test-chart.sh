@@ -130,6 +130,16 @@ expect_env "dedicated (read guard override)" "$read_guard_off" OCTO_RUNTIMEREADG
 read_guard_file="$(render dedicated -f "$here/dedicated-values.yaml" -f "$here/read-guard-values.yaml")"
 expect_env "dedicated (read guard values file)" "$read_guard_file" OCTO_RUNTIMEREADGUARD__MODE Off
 expect_env "dedicated (read guard values file)" "$read_guard_file" OCTO_RUNTIMEREADGUARD__MAXTAKE 1000000
+# A maxTake that is not a whole number of at least 1 fails the render (int64 would make it 0: every read unbounded).
+for bad in abc 0 -5 true; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "runtimeReadGuard.maxTake=$bad" >/dev/null 2>&1; then
+    fail "read guard maxTake=$bad: the render must fail"
+  else
+    pass
+  fi
+done
+read_guard_null="$(render dedicated -f "$here/dedicated-values.yaml" --set runtimeReadGuard.maxTake=null)"
+expect_env "dedicated (read guard maxTake null)" "$read_guard_null" OCTO_RUNTIMEREADGUARD__MAXTAKE 1000
 
 echo "octo-mesh-adapter chart: LLM gateway URL (AB#8691)"
 

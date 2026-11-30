@@ -2468,7 +2468,7 @@ A pipeline runs with system rights and reads the repository directly, so the Gra
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
 | `Mode` | text | `Warn` | `Off` or `Warn`. `Warn`: a node that reads runtime entities without `take` or with a `take` above `MaxTake` logs one warning (event 41001, "Unbounded runtime-entity read") per execution and node and counts `octo.engine.runtime_read.unbounded` (labels `tenant`, `ck_type`, `node_type`, `mode`). `Off` logs and counts nothing. Any other value is logged once (event 41002) and treated as `Warn`. The read itself is never changed (env `OCTO_RUNTIMEREADGUARD__MODE`) |
-| `MaxTake` | int | `1000` | Largest `take` that counts as bounded; `int.MaxValue` is unbounded (env `OCTO_RUNTIMEREADGUARD__MAXTAKE`) |
+| `MaxTake` | int | `1000` | Largest `take` that counts as bounded; `int.MaxValue` is unbounded (env `OCTO_RUNTIMEREADGUARD__MAXTAKE`); helm fails the render for a `runtimeReadGuard.maxTake` that is not a whole number of at least 1 |
 
 Detection sits in the engine's runtime reads, so every node is covered, including future ones; reads outside a pipeline
 are reported with node type `unknown`, at most once per tenant, CK type and hour. Details:

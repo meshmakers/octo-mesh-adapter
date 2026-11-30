@@ -1,3 +1,4 @@
+using Meshmakers.Octo.MeshAdapter.Nodes.Transform;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
@@ -50,6 +51,33 @@ internal sealed record LlmQueryOptions
 
     /// <summary>JSON paths whose values are added to the prompt as additional context.</summary>
     public string[]? DataPaths { get; init; }
+
+    /// <summary>JSON paths whose base64 values are sent as image or PDF attachments; none when empty.</summary>
+    public string[]? AttachmentPaths { get; init; }
+
+    /// <summary>The most attachments one query may send.</summary>
+    public int MaxAttachments { get; init; } = LlmAttachmentDefaults.MaxAttachments;
+
+    /// <summary>The largest single attachment in decoded bytes.</summary>
+    public int MaxAttachmentBytes { get; init; } = LlmAttachmentDefaults.MaxAttachmentBytes;
+
+    /// <summary>The sum of all attachments in decoded bytes.</summary>
+    public int MaxTotalAttachmentBytes { get; init; } = LlmAttachmentDefaults.MaxTotalAttachmentBytes;
+
+    /// <summary>The most PDF pages one query may send, all PDF attachments together.</summary>
+    public int MaxPdfPages { get; init; } = LlmAttachmentDefaults.MaxPdfPages;
+
+    /// <summary>The long edge an image is downscaled to before it is sent; <c>0</c> or <c>null</c> sends it unchanged.</summary>
+    public int? MaxImageDimension { get; init; } = LlmAttachmentDefaults.MaxImageDimension;
+
+    /// <summary>The JPEG quality (1-100) of a downscaled image.</summary>
+    public int ImageJpegQuality { get; init; } = LlmAttachmentDefaults.ImageJpegQuality;
+
+    /// <summary>
+    ///     Whether the provider takes PDF documents. <c>false</c> (an OpenAI-compatible endpoint) fails a PDF
+    ///     attachment before the call instead of dropping it.
+    /// </summary>
+    public bool SupportsPdfAttachments { get; init; } = true;
 
     /// <summary>System prompt set on the node; an empty one sends no system prompt.</summary>
     public string? SystemPrompt { get; init; }
@@ -134,4 +162,12 @@ internal sealed record LlmQueryOptions
 
     /// <summary>The key of the sealed endpoint; <c>null</c> for a keyless one (no key header is sent).</summary>
     public string? SealedProviderApiKey { get; init; }
+
+    /// <summary>
+    ///     The pipeline service account's token for the central-key LLM gateway (AB#8691), set when the node runs
+    ///     with the central key. It is then the credential of every call of the run (tool rounds and JSON repair
+    ///     calls included), sent as a bearer token to the gateway; no API key of the AiConfiguration or the node is
+    ///     read. Registered as a secret of the execution like any key.
+    /// </summary>
+    public string? CentralGatewayToken { get; init; }
 }

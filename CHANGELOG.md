@@ -30,15 +30,81 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Changed
 
+- `AnthropicAiQuery@1` and `LlmQuery@1` downscale large image attachments by default (AB#10111): a JPEG, PNG or
+  WebP whose long edge is above the new option `maxImageDimension` (default 1568 px, the standard resolution tier of
+  the Anthropic vision models; up to 2576 on models with the high-resolution tier) is turned upright (EXIF
+  orientation), resized with its aspect ratio kept, stripped of metadata, flattened on white and sent as JPEG with
+  `imageJpegQuality` (default 85). A 3072x4096 receipt photo of 4.45 MiB goes out as 1176x1568, 211 KiB (281 KiB as
+  base64), so it passes an ingress body limit of 1 MiB. Smaller images and PDFs are sent unchanged;
+  `maxImageDimension: 0` sends every image unchanged as before. The limits `maxAttachmentBytes` and
+  `maxTotalAttachmentBytes` now apply to the bytes actually sent; with downscaling on, an item above
+  `maxTotalAttachmentBytes` is refused before it is decoded. WebP images are accepted. Text-only requests are
+  unchanged. Image library: SkiaSharp (MIT).
+- A non-success answer without a provider JSON error (e.g. an nginx 413 HTML page) is reported as coming from a
+  gateway/ingress at the endpoint's host, with the status, for 413 that it never reached the provider and the request
+  body size, and at most 500 characters of the answer, instead of "Anthropic API error" / "Provider API error" (AB#10111). Answers with a provider JSON
+  error keep their messages.
+
+### Added
+
+- `AnthropicAiQuery@1` and `LlmQuery@1` option `attachmentPaths` (AB#10103): data paths with base64 images or PDFs
+  (or arrays of them) the model reads itself, e.g. a photographed receipt when OCR yields no usable text. The type
+  comes from the bytes: JPEG and PNG go as `image` blocks, PDF as a native `document` block (no rendering in the
+  adapter); any other type, and the new limits `maxAttachments` (20), `maxAttachmentBytes` (3.75 MiB),
+  `maxTotalAttachmentBytes` (20 MiB) and `maxPdfPages` (100, all PDFs together), fail the node before the call naming path, limit and
+  value. `LlmQuery@1` with provider `OpenAiCompatible` sends images as image parts and refuses a PDF. Without the
+  option requests are unchanged.
+- `SftpList@1`, `SftpDownload@1`, `SftpUpload@1` and `SftpDelete@1` option `connectRetry` (AB#9569): `maxAttempts`
+  (1 to 10, default 1), `backoffBaseSeconds` (default 1, zero or a positive finite number), wait base * 2^(n - 1) s
+  after attempt n, at most 60 s. Only what SSH.NET's `Connect` raises is repeated, never a refused host key, a blank
+  host, a cancellation, unreadable key material or a failure after the session is open; a slot
+  per attempt; with more than one attempt a warning per failed connection attempt, N when all N fail, and a failure
+  that is not repeated ends the call after its own warning; the last failure inside the new
+  `SftpConnectFailedException`. Unset: one attempt.
+- A `FromHttpRequest@2` pipeline can be dry-run (AB#10015): the trigger consumes the controller's dry-run address
+  `…-pipeline-{rtId}-http-dry-run` and starts the run with the input as request body, the caller as principal and
+  dry-run-honouring load nodes suppressed. A real execute through the command, a request without a caller, a token of
+  another tenant and a caller without one of the route's required roles are refused at once. Needs the communication
+  controller with AB#10015; nodes outside `DryRunHonouredLoadNodes` still run for real (AB#10016).
+- Inbound HTTP routes refuse an agent token (scope `octo_agent`, AB#6054) with `403` and
+  `WWW-Authenticate: Bearer error="insufficient_scope", error_code="agent_token_not_accepted"` before the tenant and
+  role checks; an agent acts only through its MCP mandate.
+- `AnthropicAiQuery@1` option `keySource: Central` (AB#8691): the node calls the AI service's central-key LLM gateway
+  (`Adapter:LlmGatewayUrl`) with the pipeline service account's `ai.llm.invoke` token and sends no API key; tool rounds
+  and JSON repair calls go the same way. `AiSpendCapReached` and `AiMeterUnavailable` fail the node with messages that
+  name cap, spent amount and UTC reset date, or the fail-closed meter. Missing gateway URL or token, or an inline
+  `apiKey`, fail before any request. `keySource: Configured` (default) is unchanged.
+- Chart value `llmGatewayUrl` (AB#8691) renders `OCTO_ADAPTER__LLMGATEWAYURL`; empty by default (no variable, the
+  central-key path fails closed), a value that is not an absolute http(s) URL fails the render. Set it per adapter as a
+  ValueOverride (Path `llmGatewayUrl`). Render tests in `tests/chart/test-chart.sh`.
+
+### Changed
+
+- `SftpList@1` takes the time for `MinFileAgeSeconds` once the session is open, right before the listing, in every
+  configuration (AB#9569): a file that reaches the age while the node waits for a slot or connects is listed in the
+  same run, no longer in the next one.
 - NuGet packages raised to the newest version within the .NET 10 line (AB#9597): MailKit and MimeKit 5.0.0,
   Microsoft.ML and Microsoft.ML.TimeSeries 6.0.0, AngleSharp 1.10.5, ModelContextProtocol.AspNetCore 2.4.0,
   SSH.NET 2026.0.1, System.Security.Cryptography.Pkcs 10.0.15, and the test tooling (xunit, Testcontainers 4.17.0,
   Microsoft.NET.Test.Sdk, coverlet, FluentAssertions, TimeProvider.Testing 10.11.1). The IMAP requeue tests now
   intercept `IMailFolder.MoveToAsync(IList<UniqueId>, IMoveRequest, ...)` because MailKit 5 made the single-id
   overload an extension method. IronOcr, PdfSharp and QuestPDF stay on their versions (see the PR for the reasons).
+- `DeployPipelineNodeEnabledGuardTests` reach the REST call `ICommunicationServicesClient.DeployPipelineAsync`, which
+  octo-sdk marks `[Obsolete]` with communication wave 3 (AB#9052), through two helpers that suppress CS0618 in one
+  place (AB#9868), so the test build stays free of warnings. `DeployPipeline@1` keeps the REST deploy until AB#9563;
+  the docs note on that (lost when the docs moved to `AGENTS.md`/`docs/`) is back in `docs/nodes-load.md`.
 
 ### Fixed
 
+- Cross-tenant follow-ups (AB#9854). The dry-run intent of an `ApplyChanges@2` sync with a failed target was lost
+  (recorded as `null`): `failedTargets` carried the failure's exception, which System.Text.Json cannot serialise. It
+  now carries per failed target only `tenantId` and `errorCode`; the plans of the other targets stay. A consolidated
+  read with `onRefused: Report` no longer succeeds with every company dropped when the pipeline's service account has
+  no token in its own tenant (token endpoint unreachable, account refused): the guard and the identity provider now
+  answer `target_unverifiable` instead of `identity_not_provable`, so the execution fails. An identity service that
+  answers and refuses the exchange for one company stays `identity_not_provable`: `Report` drops only that company. The uniform
+  `CROSS_TENANT_FORBIDDEN` message no longer calls the target "the sibling tenant" (or parent, child): it says access
+  to the target tenant is forbidden and names the relation the node configured, the same text for every reason.
 - Service-account tokens are accepted only from the adapter's own identity service (AB#9776). The `IssuerUri` and
   `TenantId` of a `ServiceAccountConfiguration` are tenant-editable, and the adapter used to send the service
   account's secret — or, without one, its own client credentials — to whatever issuer was configured, and applied

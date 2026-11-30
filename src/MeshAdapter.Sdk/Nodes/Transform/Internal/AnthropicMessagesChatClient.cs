@@ -25,6 +25,9 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 ///         <see cref="FunctionResultContent.Exception" /> is marked <c>is_error</c>.</item>
 ///         <item>A text part marked with <see cref="LlmQueryEngine.CacheBreakpointProperty" /> carries a cache
 ///         breakpoint.</item>
+///         <item>A <see cref="DataContent" /> part becomes an <c>image</c> block (JPEG, PNG) or a <c>document</c>
+///         block (PDF) with base64 data, in the order of the parts; a message with such a part is always sent as
+///         a block array. Any other media type is refused.</item>
 ///         <item>Model and output-token limit are required. Without a temperature the body carries no
 ///         <c>temperature</c> key and the model's default applies. The temperature of the chat
 ///         types is a <see cref="float" />; the exact value is read from
@@ -44,7 +47,8 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 internal sealed class AnthropicMessagesChatClient(
     IHttpClientFactory httpClientFactory,
     string apiKey,
-    Uri? baseUrl = null) : IChatClient
+    Uri? baseUrl = null,
+    LlmGatewayAccess? gateway = null) : IChatClient
 {
     /// <summary>Name of the HTTP client the adapter registers for the Messages API.</summary>
     internal const string HttpClientName = "Anthropic";
@@ -62,7 +66,18 @@ internal sealed class AnthropicMessagesChatClient(
     private HttpClient? _httpClient;
 
     /// <summary>The URL every request of this client is posted to.</summary>
-    internal string MessagesEndpoint { get; } = BuildMessagesEndpoint(baseUrl);
+    internal string MessagesEndpoint { get; } = gateway != null
+        ? BuildGatewayMessagesEndpoint(gateway.BaseUrl)
+        : BuildMessagesEndpoint(baseUrl);
+
+    /// <summary>
+    ///     <c>{gateway}/llm/anthropic/v1/messages</c>: the AI service's central-key LLM gateway (AB#8691); a trailing
+    ///     slash of the base is dropped.
+    /// </summary>
+    internal static string BuildGatewayMessagesEndpoint(Uri gatewayBaseUrl)
+    {
+        return gatewayBaseUrl.AbsoluteUri.TrimEnd('/') + "/llm/anthropic/v1/messages";
+    }
 
     /// <summary><c>{baseUrl}/v1/messages</c> (a trailing slash of the base is dropped), or the public API.</summary>
     internal static string BuildMessagesEndpoint(Uri? baseUrl)
@@ -100,8 +115,18 @@ internal sealed class AnthropicMessagesChatClient(
             Content = new StringContent(jsonRequest, Encoding.UTF8, "application/json")
         };
 
+        if (gateway != null)
+        {
+            // AB#8691: the central key stays in the gateway. The node authenticates with the pipeline service
+            // account's token and sends no x-api-key; the caller reference is attribution only.
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
+            if (gateway.CallerRef != null)
+            {
+                request.Headers.Add(LlmGatewayAccess.CallerRefHeader, gateway.CallerRef);
+            }
+        }
         // A keyless endpoint (a sealed provider endpoint without a key) gets no key header.
-        if (!string.IsNullOrEmpty(apiKey))
+        else if (!string.IsNullOrEmpty(apiKey))
         {
             request.Headers.Add("x-api-key", apiKey);
         }
@@ -116,6 +141,23 @@ internal sealed class AnthropicMessagesChatClient(
             // query could not run (rate limit / token quota, overloaded, or input over the
             // context window) instead of a bare status code. The raw body is kept for
             // diagnostics. This message is what lands in the RtPipelineExecution audit record.
+            if (gateway != null &&
+                LlmGatewayAccess.TryReadRefusal(response.StatusCode, responseContent, out var refusal))
+            {
+                throw refusal;
+            }
+
+            // An answer without an Anthropic error envelope (e.g. an nginx 413 HTML page) comes from a
+            // gateway or ingress in between and is named as such. Redirects keep their own message.
+            var code = (int)response.StatusCode;
+            if (code is < 300 or >= 400 && !LlmIntermediaryError.IsProviderErrorEnvelope(responseContent))
+            {
+                throw new HttpRequestException(LlmIntermediaryError.BuildMessage("the Anthropic API",
+                    LlmIntermediaryError.HostOf(MessagesEndpoint), response.StatusCode, response.ReasonPhrase,
+                    Encoding.UTF8.GetByteCount(jsonRequest), response.Content.Headers.ContentType?.ToString(),
+                    responseContent));
+            }
+
             var message = BuildAnthropicApiErrorMessage(response.StatusCode, responseContent);
             if (temperature != null && TryReadSamplingRejection(response.StatusCode, responseContent,
                     out var providerError))
@@ -182,6 +224,30 @@ internal sealed class AnthropicMessagesChatClient(
             return new { role = "user", content = toolResults };
         }
 
+        // Images and PDFs: every part becomes a block in its order. A message without them keeps the text-only
+        // form below, so text-only requests stay byte-identical.
+        if (message.Contents.Any(c => c is DataContent))
+        {
+            var blocks = new List<object>(message.Contents.Count);
+            foreach (var content in message.Contents)
+            {
+                switch (content)
+                {
+                    case DataContent data:
+                        blocks.Add(BuildMediaBlock(data));
+                        break;
+                    case TextContent text:
+                        blocks.Add(BuildTextBlock(text.Text, HasCacheBreakpoint(text)));
+                        break;
+                    default:
+                        throw new NotSupportedException(
+                            $"The Messages API chat client cannot send content of type {content.GetType().Name}.");
+                }
+            }
+
+            return new { role = message.Role.Value, content = blocks };
+        }
+
         var parts = message.Contents.OfType<TextContent>().ToList();
         object textContent = parts.Count == 1 && !HasCacheBreakpoint(parts[0])
             ? parts[0].Text
@@ -194,6 +260,33 @@ internal sealed class AnthropicMessagesChatClient(
         return content.AdditionalProperties != null &&
                content.AdditionalProperties.TryGetValue(LlmQueryEngine.CacheBreakpointProperty, out var value) &&
                value is true;
+    }
+
+    /// <summary>
+    ///     An <c>image</c> block (JPEG, PNG, WebP) or a <c>document</c> block (PDF) with base64 data; other media types
+    ///     are refused rather than dropped.
+    /// </summary>
+    private static Dictionary<string, object> BuildMediaBlock(DataContent data)
+    {
+        var type = data.MediaType switch
+        {
+            LlmAttachmentLoader.JpegMediaType or LlmAttachmentLoader.PngMediaType
+                or LlmAttachmentLoader.WebpMediaType => "image",
+            LlmAttachmentLoader.PdfMediaType => "document",
+            _ => throw new NotSupportedException(
+                $"The Messages API chat client cannot send media type '{data.MediaType}'.")
+        };
+
+        return new Dictionary<string, object>
+        {
+            ["type"] = type,
+            ["source"] = new Dictionary<string, string>
+            {
+                ["type"] = "base64",
+                ["media_type"] = data.MediaType,
+                ["data"] = Convert.ToBase64String(data.Data.Span)
+            }
+        };
     }
 
     private static Dictionary<string, object> BuildTextBlock(string text, bool cacheBreakpoint)

@@ -1866,6 +1866,42 @@ only shape that renders.
 - Retry, backoff and the concurrency semaphore behave as in v1; the retry additionally rewinds
   linked-resource streams, not just attachment streams.
 
+#### PostgreSqlWriteNode
+
+Upserts or deletes rows of an external PostgreSQL table (`PostgreSqlWrite@1`, package `Meshmakers.Octo.Sdk.PostgreSqlNodes` of the communication SDK).
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `ServerConfiguration` | string | Name of a `System.Communication/PostgreSqlConfiguration` (host, port, database, user, password, TLS mode) |
+| `Table` | string | `table` or `schema.table`, case-sensitive |
+| `Operation` | enum | `Upsert` or `Delete`; required |
+| `Path` | string | The rows: an array is one batch in one transaction, an object is one row |
+| `KeyColumns` | list | Columns that identify a row; for `Upsert` the table needs a unique index on exactly these |
+| `Columns` | list | `column` plus either `value` (constant) or `valuePath` (relative to the row), optionally `dbType` (cast) |
+
+```yaml
+  - type: PostgreSqlWrite@1
+    path: $.customers
+    serverConfiguration: crm-database
+    table: sales.customer
+    operation: Upsert
+    keyColumns: [customer_no]
+    columns:
+      - column: customer_no
+        valuePath: $.number
+      - column: name
+        valuePath: $.name
+      - column: source
+        value: OctoMesh
+```
+
+- All rows commit together. On an error the batch is rolled back and the execution fails; the error names SQLSTATE, column, constraint and row index and is built without row values (limits for constraint names chosen by a trigger: `octo-communication-sdk/docs/postgresql-write.md`).
+- A missing or null value is written as NULL; a key column without a value fails before the connection is opened. An empty array does nothing.
+- `Delete` uses only the key columns; a row that does not exist is no error.
+- When a batch holds one key twice, the last row wins.
+- Each execution opens its own connection. Pass the rows as one array instead of running the node per element of a `ForEach@1`.
+- Honours dry run: nothing is written and no connection is opened.
+
 #### SftpUploadNode
 
 Uploads files to an SFTP server. Supports both binary files from MongoDB storage and string content (e.g., CSV) from the pipeline data context.

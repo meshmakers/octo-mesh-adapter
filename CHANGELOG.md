@@ -6,6 +6,12 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Added
 
+- AB#10172 (Feature AB#8674): the mesh adapter offers `PostgreSqlWrite@1` of `Meshmakers.Octo.Sdk.PostgreSqlNodes`
+  (communication SDK): upsert or delete rows of an external PostgreSQL table by key columns, one batch in one
+  transaction. An error rolls the batch back and fails the execution with the SQLSTATE. The password reaches no log,
+  execution result or error, and logs and errors are built without row values (limits for constraint names chosen by a
+  trigger: `octo-communication-sdk/docs/postgresql-write.md`). Listed in `DryRunHonouredLoadNodes`. The connection comes
+  from a `System.Communication/PostgreSqlConfiguration`. Needs the communication SDK package of this change.
 - AB#9824: unbounded runtime-entity reads of pipeline nodes become visible in Dash0, no behaviour change. The adapter
   registers the engine's runtime read guard (`AddRuntimeReadGuard`): a node that reads without `take` or with a `take`
   above `RuntimeReadGuard:MaxTake` (default 1000, `int.MaxValue` included) logs one warning per execution and node

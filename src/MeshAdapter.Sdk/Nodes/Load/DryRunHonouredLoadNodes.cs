@@ -1,3 +1,5 @@
+using Meshmakers.Octo.Sdk.PostgreSqlNodes.Nodes.Loads;
+
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Load;
 
 /// <summary>
@@ -30,6 +32,9 @@ public static class DryRunHonouredLoadNodes
 
     /// <summary>NodeName@Version key for <see cref="GrafanaDeprovisionTenantNode"/>.</summary>
     public const string GrafanaDeprovisionTenant = "GrafanaDeprovisionTenant@1";
+
+    /// <summary>NodeName@Version key for <see cref="PostgreSqlWriteNode"/> of Sdk.PostgreSqlNodes.</summary>
+    public const string PostgreSqlWrite = PostgreSqlWriteNode.QualifiedName;
 
     /// <summary>NodeName@Version key for <see cref="SaveStreamDataInArchive"/>.</summary>
     public const string SaveStreamDataInArchive = "SaveStreamDataInArchive@1";
@@ -71,6 +76,7 @@ public static class DryRunHonouredLoadNodes
         SendEMail,
         GrafanaProvisionTenant,
         GrafanaDeprovisionTenant,
+        PostgreSqlWrite,
         SaveStreamDataInArchive,
         SaveTimeRangeStreamDataInArchive,
         SaveTimeRangeSeriesInArchive,

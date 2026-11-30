@@ -25,6 +25,9 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 ///         <see cref="FunctionResultContent.Exception" /> is marked <c>is_error</c>.</item>
 ///         <item>A text part marked with <see cref="LlmQueryEngine.CacheBreakpointProperty" /> carries a cache
 ///         breakpoint.</item>
+///         <item>A <see cref="DataContent" /> part becomes an <c>image</c> block (JPEG, PNG) or a <c>document</c>
+///         block (PDF) with base64 data, in the order of the parts; a message with such a part is always sent as
+///         a block array. Any other media type is refused.</item>
 ///         <item>Model and output-token limit are required. Without a temperature the body carries no
 ///         <c>temperature</c> key and the model's default applies. The temperature of the chat
 ///         types is a <see cref="float" />; the exact value is read from
@@ -144,6 +147,17 @@ internal sealed class AnthropicMessagesChatClient(
                 throw refusal;
             }
 
+            // An answer without an Anthropic error envelope (e.g. an nginx 413 HTML page) comes from a
+            // gateway or ingress in between and is named as such. Redirects keep their own message.
+            var code = (int)response.StatusCode;
+            if (code is < 300 or >= 400 && !LlmIntermediaryError.IsProviderErrorEnvelope(responseContent))
+            {
+                throw new HttpRequestException(LlmIntermediaryError.BuildMessage("the Anthropic API",
+                    LlmIntermediaryError.HostOf(MessagesEndpoint), response.StatusCode, response.ReasonPhrase,
+                    Encoding.UTF8.GetByteCount(jsonRequest), response.Content.Headers.ContentType?.ToString(),
+                    responseContent));
+            }
+
             var message = BuildAnthropicApiErrorMessage(response.StatusCode, responseContent);
             if (temperature != null && TryReadSamplingRejection(response.StatusCode, responseContent,
                     out var providerError))
@@ -210,6 +224,30 @@ internal sealed class AnthropicMessagesChatClient(
             return new { role = "user", content = toolResults };
         }
 
+        // Images and PDFs: every part becomes a block in its order. A message without them keeps the text-only
+        // form below, so text-only requests stay byte-identical.
+        if (message.Contents.Any(c => c is DataContent))
+        {
+            var blocks = new List<object>(message.Contents.Count);
+            foreach (var content in message.Contents)
+            {
+                switch (content)
+                {
+                    case DataContent data:
+                        blocks.Add(BuildMediaBlock(data));
+                        break;
+                    case TextContent text:
+                        blocks.Add(BuildTextBlock(text.Text, HasCacheBreakpoint(text)));
+                        break;
+                    default:
+                        throw new NotSupportedException(
+                            $"The Messages API chat client cannot send content of type {content.GetType().Name}.");
+                }
+            }
+
+            return new { role = message.Role.Value, content = blocks };
+        }
+
         var parts = message.Contents.OfType<TextContent>().ToList();
         object textContent = parts.Count == 1 && !HasCacheBreakpoint(parts[0])
             ? parts[0].Text
@@ -222,6 +260,33 @@ internal sealed class AnthropicMessagesChatClient(
         return content.AdditionalProperties != null &&
                content.AdditionalProperties.TryGetValue(LlmQueryEngine.CacheBreakpointProperty, out var value) &&
                value is true;
+    }
+
+    /// <summary>
+    ///     An <c>image</c> block (JPEG, PNG, WebP) or a <c>document</c> block (PDF) with base64 data; other media types
+    ///     are refused rather than dropped.
+    /// </summary>
+    private static Dictionary<string, object> BuildMediaBlock(DataContent data)
+    {
+        var type = data.MediaType switch
+        {
+            LlmAttachmentLoader.JpegMediaType or LlmAttachmentLoader.PngMediaType
+                or LlmAttachmentLoader.WebpMediaType => "image",
+            LlmAttachmentLoader.PdfMediaType => "document",
+            _ => throw new NotSupportedException(
+                $"The Messages API chat client cannot send media type '{data.MediaType}'.")
+        };
+
+        return new Dictionary<string, object>
+        {
+            ["type"] = type,
+            ["source"] = new Dictionary<string, string>
+            {
+                ["type"] = "base64",
+                ["media_type"] = data.MediaType,
+                ["data"] = Convert.ToBase64String(data.Data.Span)
+            }
+        };
     }
 
     private static Dictionary<string, object> BuildTextBlock(string text, bool cacheBreakpoint)

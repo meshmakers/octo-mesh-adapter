@@ -13,6 +13,23 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   resolved for, e.g. `AcquireServiceAccountIdentityAsync(credentials, etlContext.TenantId, ct)`; implementations of
   the interface add the parameter.
 
+### Changed
+
+- `AnthropicAiQuery@1` and `LlmQuery@1` downscale large image attachments by default (AB#10111): a JPEG, PNG or
+  WebP whose long edge is above the new option `maxImageDimension` (default 1568 px, the standard resolution tier of
+  the Anthropic vision models; up to 2576 on models with the high-resolution tier) is turned upright (EXIF
+  orientation), resized with its aspect ratio kept, stripped of metadata, flattened on white and sent as JPEG with
+  `imageJpegQuality` (default 85). A 3072x4096 receipt photo of 4.45 MiB goes out as 1176x1568, 211 KiB (281 KiB as
+  base64), so it passes an ingress body limit of 1 MiB. Smaller images and PDFs are sent unchanged;
+  `maxImageDimension: 0` sends every image unchanged as before. The limits `maxAttachmentBytes` and
+  `maxTotalAttachmentBytes` now apply to the bytes actually sent; with downscaling on, an item above
+  `maxTotalAttachmentBytes` is refused before it is decoded. WebP images are accepted. Text-only requests are
+  unchanged. Image library: SkiaSharp (MIT).
+- A non-success answer without a provider JSON error (e.g. an nginx 413 HTML page) is reported as coming from a
+  gateway/ingress at the endpoint's host, with the status, for 413 that it never reached the provider and the request
+  body size, and at most 500 characters of the answer, instead of "Anthropic API error" / "Provider API error" (AB#10111). Answers with a provider JSON
+  error keep their messages.
+
 ### Added
 
 - `ApplyChanges@1` and `ApplyChanges@2` (AB#9760) fail a write the engine's released-document lock refuses with
@@ -33,6 +50,13 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   before the next node runs. Needs the engine-mongodb packages of the same change. `SessionIdentityClassificationTests` classifies the new
   site and accepts the marker `// Session identity:` besides the work item markers. Docs: `docs/nodes-extract.md`,
   `docs/developer-guide.md`. Tests: `GetNumberRangeGapReportNodeTests`.
+- `AnthropicAiQuery@1` and `LlmQuery@1` option `attachmentPaths` (AB#10103): data paths with base64 images or PDFs
+  (or arrays of them) the model reads itself, e.g. a photographed receipt when OCR yields no usable text. The type
+  comes from the bytes: JPEG and PNG go as `image` blocks, PDF as a native `document` block (no rendering in the
+  adapter); any other type, and the new limits `maxAttachments` (20), `maxAttachmentBytes` (3.75 MiB),
+  `maxTotalAttachmentBytes` (20 MiB) and `maxPdfPages` (100, all PDFs together), fail the node before the call naming path, limit and
+  value. `LlmQuery@1` with provider `OpenAiCompatible` sends images as image parts and refuses a PDF. Without the
+  option requests are unchanged.
 - `SftpList@1`, `SftpDownload@1`, `SftpUpload@1` and `SftpDelete@1` option `connectRetry` (AB#9569): `maxAttempts`
   (1 to 10, default 1), `backoffBaseSeconds` (default 1, zero or a positive finite number), wait base * 2^(n - 1) s
   after attempt n, at most 60 s. Only what SSH.NET's `Connect` raises is repeated, never a refused host key, a blank

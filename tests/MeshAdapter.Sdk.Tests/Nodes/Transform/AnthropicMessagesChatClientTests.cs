@@ -281,6 +281,92 @@ public class AnthropicMessagesChatClientTests
     }
 
     [Theory]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge, "text/html",
+        "<html><head><title>413 Request Entity Too Large</title></head><body><center>nginx</center></body></html>")]
+    [InlineData(HttpStatusCode.BadGateway, "text/plain", "upstream connect error")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "application/json", """{"message":"no healthy upstream"}""")]
+    public async Task AnAnswerWithoutAnAnthropicError_NamesTheGatewayOrIngress(HttpStatusCode status,
+        string contentType, string body)
+    {
+        // An nginx 413 page is not an Anthropic API error; the message names host, status and body size.
+        _wire.Answers.Enqueue(body);
+        _wire.Status = status;
+        _wire.ContentType = contentType;
+
+        using var client = Client();
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.GetResponseAsync([new ChatMessage(ChatRole.User, "Q")], Options(),
+                TestContext.Current.CancellationToken));
+
+        var sentBytes = Encoding.UTF8.GetByteCount(Assert.Single(_wire.Requests).Body);
+        Assert.StartsWith(status == HttpStatusCode.RequestEntityTooLarge
+                ? "The request was refused by a gateway/ingress at api.anthropic.com (HTTP 413"
+                : $"The request was answered with HTTP {(int)status} ",
+            exception.Message, StringComparison.Ordinal);
+        Assert.Contains("gateway/ingress at api.anthropic.com", exception.Message, StringComparison.Ordinal);
+        if (status != HttpStatusCode.RequestEntityTooLarge)
+        {
+            // Only the intermediary's 413 proves the provider never saw the request.
+            Assert.DoesNotContain("before it reached", exception.Message, StringComparison.Ordinal);
+            Assert.Contains("whether the Anthropic API received it is unknown", exception.Message,
+                StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain("Anthropic API error", exception.Message);
+        Assert.Contains($"Response ({contentType}; charset=utf-8): {body}", exception.Message);
+        Assert.Contains(status == HttpStatusCode.RequestEntityTooLarge
+            ? $"The request body ({sentBytes} bytes) is too large for it."
+            : $"The request body was {sentBytes} bytes.", exception.Message);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, """{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}""")]
+    [InlineData((HttpStatusCode)529, """{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}""")]
+    [InlineData(HttpStatusCode.BadRequest, """{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 250000 tokens > 200000 maximum"}}""")]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge, """{"type":"error","error":{"type":"request_too_large","message":"Request exceeds the maximum allowed number of bytes."}}""")]
+    public async Task AnAnthropicJsonError_KeepsItsMessage(HttpStatusCode status, string body)
+    {
+        _wire.Answers.Enqueue(body);
+        _wire.Status = status;
+
+        using var client = Client();
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.GetResponseAsync([new ChatMessage(ChatRole.User, "Q")], Options(),
+                TestContext.Current.CancellationToken));
+
+        Assert.Equal(AnthropicMessagesChatClient.BuildAnthropicApiErrorMessage(status, body), exception.Message);
+    }
+
+    [Fact]
+    public void ALongIntermediaryAnswer_IsCutTo500Characters()
+    {
+        var message = LlmIntermediaryError.BuildMessage("the Anthropic API", "ai.example.test",
+            HttpStatusCode.RequestEntityTooLarge, "Request Entity Too Large", 1_234_567, "text/html",
+            "<html>" + new string('x', 2000) + "</html>");
+
+        var excerpt = message[(message.IndexOf("Response (text/html): ", StringComparison.Ordinal) + 22)..];
+        Assert.Equal(LlmIntermediaryError.MaxBodyCharacters, excerpt.Length);
+        Assert.EndsWith("…", excerpt, StringComparison.Ordinal);
+        Assert.Contains("(HTTP 413 Request Entity Too Large)", message);
+        Assert.Contains("The request body (1234567 bytes) is too large for it.", message);
+    }
+
+    [Theory]
+    [InlineData("""{"type":"error","error":{"type":"api_error","message":"x"}}""", true)]
+    [InlineData("""{"error":{"message":"boom","type":"server_error"}}""", true)]
+    [InlineData("""{"error":"model not found"}""", true)]
+    [InlineData("""{"object":"error","message":"temperature must be within [0, 2]","type":"BadRequestError","param":null,"code":400}""", true)]
+    [InlineData("""{"object":"error","message":"x"}""", true)]
+    [InlineData("""{"message":"x","type":"BadRequestError"}""", true)]
+    [InlineData("""{"message":"no healthy upstream"}""", false)]
+    [InlineData("<html>413</html>", false)]
+    [InlineData("", false)]
+    public void ProviderErrorEnvelope_IsRecognised(string body, bool expected)
+    {
+        Assert.Equal(expected, LlmIntermediaryError.IsProviderErrorEnvelope(body));
+    }
+
+    [Theory]
     [InlineData("model")]
     [InlineData("limit")]
     public async Task WithoutModelOrLimit_NothingIsSent(string missing)
@@ -423,6 +509,7 @@ public class AnthropicMessagesChatClientTests
         public List<SentRequest> Requests { get; } = [];
         public Queue<string> Answers { get; } = new();
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
+        public string ContentType { get; set; } = "application/json";
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
             CancellationToken cancellationToken)
@@ -434,7 +521,7 @@ public class AnthropicMessagesChatClientTests
                 request.Headers.ToDictionary(h => h.Key.ToLowerInvariant(), h => string.Join(", ", h.Value)), body));
             return new HttpResponseMessage(Status)
             {
-                Content = new StringContent(Answers.Dequeue(), Encoding.UTF8, "application/json")
+                Content = new StringContent(Answers.Dequeue(), Encoding.UTF8, ContentType)
             };
         }
     }

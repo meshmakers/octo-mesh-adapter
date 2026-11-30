@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -221,6 +222,46 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
         }
     }
 
+    /// <summary>
+    ///     A valid PDF of <paramref name="pages" /> pages whose only content is an inline image — the scanned
+    ///     receipt without a text layer that the model has to read visually.
+    /// </summary>
+    internal static byte[] ImageOnlyPdf(int pages)
+    {
+        var objects = new List<string>
+        {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [" +
+            string.Join(" ", Enumerable.Range(0, pages).Select(i => $"{3 + 2 * i} 0 R")) +
+            $"] /Count {pages} >>"
+        };
+        const string content = "q 100 0 0 100 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID A EI Q";
+        for (var i = 0; i < pages; i++)
+        {
+            objects.Add($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents {4 + 2 * i} 0 R >>");
+            objects.Add($"<< /Length {content.Length} >>\nstream\n{content}\nendstream");
+        }
+
+        var pdf = new StringBuilder("%PDF-1.4\n");
+        var offsets = new List<int>();
+        for (var i = 0; i < objects.Count; i++)
+        {
+            offsets.Add(pdf.Length);
+            pdf.Append(CultureInfo.InvariantCulture, $"{i + 1} 0 obj\n{objects[i]}\nendobj\n");
+        }
+
+        var xref = pdf.Length;
+        pdf.Append(CultureInfo.InvariantCulture, $"xref\n0 {objects.Count + 1}\n0000000000 65535 f \n");
+        foreach (var offset in offsets)
+        {
+            pdf.Append(CultureInfo.InvariantCulture, $"{offset:D10} 00000 n \n");
+        }
+
+        pdf.Append(CultureInfo.InvariantCulture,
+            $"trailer\n<< /Size {objects.Count + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        return Encoding.Latin1.GetBytes(pdf.ToString());
+    }
+
     /// <summary>A Chat Completions answer with text.</summary>
     internal static string OpenAiText(string text, int prompt, int completion, int cached = 0) =>
         new JsonObject
@@ -244,7 +285,7 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
             }
         }.ToJsonString();
 
-    private static string AnthropicText(string text, int input, int output, int cacheRead = 0,
+    internal static string AnthropicText(string text, int input, int output, int cacheRead = 0,
         int cacheCreation = 0) =>
         new JsonObject
         {
@@ -276,7 +317,19 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
     private string? _finalData;
 
     public Dictionary<string, (string Json, string? Type)> Configuration { get; } = new();
+
+    /// <summary>The body of every request to the provider, in order.</summary>
+    public List<string> ProviderBodies { get; } = new();
+
+    /// <summary>The data context after the node, as JSON.</summary>
+    public string? FinalData => _finalData;
     public Queue<string> AnthropicAnswers { get; } = new();
+
+    /// <summary>
+    ///     When set, the provider host answers every request with this response instead of the next of
+    ///     <see cref="AnthropicAnswers" /> (e.g. an ingress refusing the request with an HTML page).
+    /// </summary>
+    public Func<HttpResponseMessage>? ProviderFailure { get; set; }
     public Dictionary<string, Func<JsonNode, HttpResponseMessage>> McpAnswers { get; } = new();
     public VerifiedPrincipal? Principal { get; set; }
 
@@ -372,6 +425,13 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
             Question = config.Question,
             SystemPrompt = config.SystemPrompt,
             DataPaths = config.DataPaths,
+            AttachmentPaths = config.AttachmentPaths,
+            MaxAttachments = config.MaxAttachments,
+            MaxAttachmentBytes = config.MaxAttachmentBytes,
+            MaxTotalAttachmentBytes = config.MaxTotalAttachmentBytes,
+            MaxPdfPages = config.MaxPdfPages,
+            MaxImageDimension = config.MaxImageDimension,
+            ImageJpegQuality = config.ImageJpegQuality,
             ConversationHistoryPath = config.ConversationHistoryPath,
             MaxTokens = config.MaxTokens,
             Temperature = config.Temperature,
@@ -592,7 +652,8 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
 
             if (request.RequestUri!.Host == scenario.ProviderHost)
             {
-                return Json(scenario.AnthropicAnswers.Dequeue());
+                scenario.ProviderBodies.Add(body);
+                return scenario.ProviderFailure?.Invoke() ?? Json(scenario.AnthropicAnswers.Dequeue());
             }
 
             var rpc = JsonNode.Parse(body)!;

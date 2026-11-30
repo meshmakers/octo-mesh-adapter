@@ -26,6 +26,7 @@ using Meshmakers.Octo.Sdk.MeshAdapter.Services.CallerBinding;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services.HttpRequests;
 using Meshmakers.Octo.Sdk.ServiceClient.CommunicationControllerServices;
 using Meshmakers.Octo.Services.Notifications.Services;
+using Meshmakers.Octo.Sdk.PostgreSqlNodes;
 using Meshmakers.Octo.Sdk.SimulationNodes;
 
 // ReSharper disable once CheckNamespace
@@ -48,6 +49,7 @@ public static class ServiceCollectionExtensions
         var dataPipelineBuilder = services.AddDataPipeline()
             .AddMeshDataPipelineNodes()
             .AddSimulationNodes()
+            .AddPostgreSqlNodes()
             .RegisterNode<GetRtEntitiesByWellKnownNameTypeNode>()
             .RegisterNode<GetRtEntitiesByTypeNode>()
             .RegisterNode<WriteVerifiedCallerNode>()

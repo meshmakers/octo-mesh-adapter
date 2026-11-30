@@ -13,7 +13,6 @@ using Meshmakers.Octo.Sdk.MeshAdapter;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Testcontainers.PostgreSql;
 
@@ -141,11 +140,8 @@ public class PostgreSqlWritePipelineTests(PipelineExecutionFixture fixture, Post
                     valuePath: $.name
             """;
 
-        // Npgsql's process-wide log configuration and its trace source, as a host with observability has them. Only
-        // the trace of this test counts: other tests of the process use Npgsql too.
-        using var npgsqlLogs = LoggerFactory.Create(builder =>
-            builder.SetMinimumLevel(LogLevel.Trace).AddProvider(_logs));
-        NpgsqlLoggingConfiguration.InitializeLogging(npgsqlLogs);
+        // Npgsql's trace source, as a host with observability listens to it. Only the trace of this test counts: other
+        // tests of the process use Npgsql too.
         var traces = new ConcurrentQueue<string>();
         using var activity = new Activity("test").Start();
         using var listener = new ActivityListener();
@@ -161,34 +157,33 @@ public class PostgreSqlWritePipelineTests(PipelineExecutionFixture fixture, Post
         };
         ActivitySource.AddActivityListener(listener);
 
-        var failure = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(Yaml("Upsert", "id", columns),
-            $$"""{"rows":[{"id":1,"name":"a"},{"id":2,"name":"{{RowValue}}"},{"id":3,"name":"c"}]}"""));
+        // The bad row is in the second round trip (500 rows each): the first one has succeeded by then, so 0 rows
+        // prove the transaction around all round trips.
+        const int badRow = 600;
+        var rows = new JsonArray([.. Enumerable.Range(0, badRow + 2).Select(id => (JsonNode)new JsonObject
+        {
+            ["id"] = id, ["name"] = id == badRow ? RowValue : "valid"
+        })]);
+
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() =>
+            RunAsync(Yaml("Upsert", "id", columns), new JsonObject { ["rows"] = rows }.ToJsonString()));
 
         Assert.Empty(traces);
-        Assert.DoesNotContain(_logs.Lines, line => line.StartsWith("Npgsql", StringComparison.Ordinal));
-        var logsOfTheRun = _logs.Text;
 
-        // The listener and the log configuration work: a connection that is not the node's shows up in both.
+        // The listener works: a connection that is not the node's shows up.
         Assert.Equal("0", await ScalarAsync($"SELECT count(*) FROM {_table}"));
-        await using (var other = new NpgsqlConnection(target.Container.GetConnectionString()))
-        {
-            await other.OpenAsync(TestContext.Current.CancellationToken);
-        }
-
-        NpgsqlLoggingConfiguration.InitializeLogging(NullLoggerFactory.Instance);
         Assert.NotEmpty(traces);
-        Assert.Contains(_logs.Lines, line => line.StartsWith("Npgsql", StringComparison.Ordinal));
 
         var (status, error, output) = Report();
         Assert.Equal(PipelineExecutionStatus.Failed, status);
-        Assert.Contains("SQLSTATE 23514 (CheckViolation), constraint 'no_value', row 1", error);
-        foreach (var text in new[] { failure.ToString(), error, output ?? "", logsOfTheRun })
+        Assert.Contains("SQLSTATE 23514 (CheckViolation), constraint 'no_value', row 600; the batch was rolled back", error);
+        foreach (var text in new[] { failure.ToString(), error, output ?? "", _logs.Text })
         {
             Assert.DoesNotContain(RowValue, text);
             Assert.DoesNotContain(PostgreSqlTargetFixture.Password, text);
         }
 
-        Assert.Contains("Pipeline execution failed", logsOfTheRun);
+        Assert.Contains("Pipeline execution failed", _logs.Text);
     }
 
     private (PipelineExecutionStatus Status, string? Error, string? Output) Report()

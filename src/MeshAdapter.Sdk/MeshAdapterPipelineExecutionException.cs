@@ -788,6 +788,10 @@ internal class MeshAdapterPipelineExecutionException : PipelineExecutionExceptio
             // not JSON: the raw text is the message
         }
 
+        // Again after the parse: unescaping the JSON string can turn text into a registered value that was not
+        // visible in the raw body (and the cut below must see the masked text).
+        detail = nodeContext.SecretRegistry?.Redact(detail) ?? detail;
+
         if (detail is { Length: > 500 })
         {
             detail = detail[..500] + "...";
@@ -796,6 +800,15 @@ internal class MeshAdapterPipelineExecutionException : PipelineExecutionExceptio
         return new MeshAdapterPipelineExecutionException(
             $"[{nodeContext.NodePath}]: The report request for output format '{requested}' failed ({failure}): " +
             $"{(string.IsNullOrWhiteSpace(detail) ? "no message from the report service" : detail)}");
+    }
+
+    public static Exception ReportNotPrepared(INodeContext nodeContext, string requested, string failure,
+        string message)
+    {
+        var detail = nodeContext.SecretRegistry?.Redact(message) ?? message;
+        return new MeshAdapterPipelineExecutionException(
+            $"[{nodeContext.NodePath}]: The report for output format '{requested}' could not be prepared, nothing was " +
+            $"sent to the report service ({failure}): {detail}");
     }
 
     public static Exception ReportAnsweredButNodeFailed(INodeContext nodeContext, string requested, string failure,

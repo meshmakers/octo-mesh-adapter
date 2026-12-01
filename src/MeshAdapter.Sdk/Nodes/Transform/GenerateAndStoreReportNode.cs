@@ -65,9 +65,9 @@ public class GenerateAndStoreReportNode(
         // logging the error and stopping the branch, exactly as before the output format existed.
         Exception? outputFormatFailure = null;
 
-        // True while the request is being sent and its answer read: only a failure in there is a failed report
-        // request. Later code (storing the answer) runs after the service has already stored the report.
-        var inRequestPhase = false;
+        // Where a failure happened decides what it means: while preparing nothing was sent, while requesting the
+        // report request failed, after the answer the service has already stored the report.
+        var phase = ReportPhase.Preparing;
 
         try
         {
@@ -119,11 +119,11 @@ public class GenerateAndStoreReportNode(
             }
 
             // Send the request
-            inRequestPhase = true;
+            phase = ReportPhase.Requesting;
             using var response = await httpClient.SendAsync(request);
 
             var responseContent = await response.Content.ReadAsStringAsync();
-            inRequestPhase = false;
+            phase = ReportPhase.Answered;
 
             if (response.IsSuccessStatusCode)
             {
@@ -202,14 +202,15 @@ public class GenerateAndStoreReportNode(
                     requestedFormat.ToString(), $"{(int)response.StatusCode} {response.StatusCode}", responseContent);
             }
         }
-        catch (TaskCanceledException ex) when (isNonDefaultFormat && inRequestPhase)
+        catch (TaskCanceledException ex) when (isNonDefaultFormat && phase == ReportPhase.Requesting)
         {
             // The pipeline hands nodes no cancellation token, so a cancelled HTTP call is the client's timeout
             // (see HttpRequestSender), a failed report request and not a cancellation of the execution.
             nodeContext.Error(ex, "Error making HTTP request");
             outputFormatFailure = MeshAdapterPipelineExecutionException.ReportRequestFailed(nodeContext,
                 requestedFormat.ToString(), "timeout",
-                "the report service did not answer before the HTTP client timed out");
+                "the report service did not answer before the HTTP client timed out; the report may already be " +
+                "stored, check the target folder before running the pipeline again");
         }
         catch (OperationCanceledException) when (isNonDefaultFormat)
         {
@@ -224,11 +225,15 @@ public class GenerateAndStoreReportNode(
                 return;
             }
 
-            outputFormatFailure = inRequestPhase
-                ? MeshAdapterPipelineExecutionException.ReportRequestFailed(nodeContext,
+            outputFormatFailure = phase switch
+            {
+                ReportPhase.Preparing => MeshAdapterPipelineExecutionException.ReportNotPrepared(nodeContext,
+                    requestedFormat.ToString(), ex.GetType().Name, ex.Message),
+                ReportPhase.Requesting => MeshAdapterPipelineExecutionException.ReportRequestFailed(nodeContext,
+                    requestedFormat.ToString(), ex.GetType().Name, ex.Message),
+                _ => MeshAdapterPipelineExecutionException.ReportAnsweredButNodeFailed(nodeContext,
                     requestedFormat.ToString(), ex.GetType().Name, ex.Message)
-                : MeshAdapterPipelineExecutionException.ReportAnsweredButNodeFailed(nodeContext,
-                    requestedFormat.ToString(), ex.GetType().Name, ex.Message);
+            };
         }
 
         if (outputFormatFailure != null)
@@ -260,6 +265,13 @@ public class GenerateAndStoreReportNode(
         }
 
         return null;
+    }
+
+    private enum ReportPhase
+    {
+        Preparing,
+        Requesting,
+        Answered
     }
 
     private static bool ValidateConfiguration(GenerateAndStoreReportNodeConfiguration config, INodeContext nodeContext)

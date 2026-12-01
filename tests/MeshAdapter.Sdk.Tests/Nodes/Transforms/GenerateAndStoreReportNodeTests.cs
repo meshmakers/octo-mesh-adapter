@@ -291,6 +291,7 @@ public class GenerateAndStoreReportNodeTests : NodeTestBase
 
         Assert.Contains("timeout", ex.Message);
         Assert.Contains("'Xlsx'", ex.Message);
+        Assert.Contains("may already be stored", ex.Message);
         A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
     }
 
@@ -307,6 +308,45 @@ public class GenerateAndStoreReportNodeTests : NodeTestBase
 
         Assert.DoesNotContain(token, ex.Message);
         Assert.Contains("500", ex.Message);
+    }
+
+    [Fact]
+    public async Task OtherFormat_WhenTheTokenSitsAcrossTheCutOffInTheServiceMessage_NeverCarriesAnyPartOfIt()
+    {
+        const string token = "adapter-token-0123456789abcdef";
+        var (dataContext, nodeContext, next) = PrepareTest(Config() with { OutputFormat = ReportOutputFormatDto.PdfA });
+        // the token starts a few characters before character 500 of the message
+        var message = new string('x', 490) + token + new string('y', 50);
+        var handler = new SequencedHttpMessageHandler(SequencedHttpMessageHandler.Json(
+            $"{{\"errorMessage\":\"{message}\"}}", HttpStatusCode.InternalServerError));
+
+        var ex = await Assert.ThrowsAnyAsync<PipelineExecutionException>(() =>
+            CreateNode(next, handler, token).ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.DoesNotContain("adapter-token", ex.Message);
+        Assert.DoesNotContain("0123456789abcdef", ex.Message);
+    }
+
+    [Fact]
+    public async Task OtherFormat_WhenThePreparationFails_SaysNothingWasSent_NotThatTheReportMayBeStored()
+    {
+        var config = Config() with
+        {
+            OutputFormat = ReportOutputFormatDto.Xlsx,
+            ReportParameters = [new HttpPathParameter { Name = "period", ValuePath = "$.period" }]
+        };
+        var (dataContext, nodeContext, next) = PrepareTest(config);
+        A.CallTo(() => dataContext.Get<string>("$.period")).Throws(new InvalidOperationException("no such path"));
+        var handler = new SequencedHttpMessageHandler(SequencedHttpMessageHandler.Json(Answer("Xlsx")));
+
+        var ex = await Assert.ThrowsAnyAsync<PipelineExecutionException>(() =>
+            CreateNode(next, handler, "adapter-token").ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.Contains("nothing was sent", ex.Message);
+        Assert.Contains("no such path", ex.Message);
+        Assert.DoesNotContain("may already be stored", ex.Message);
+        Assert.Empty(handler.Requests);
+        A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
     }
 
     [Fact]

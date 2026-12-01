@@ -56,9 +56,14 @@ public class GenerateAndStoreReportNode(
             return;
         }
 
-        // Thrown after the try block: its catch-all would otherwise log the mismatch and end the node quietly,
-        // and nodeContext.Error alone does not fail the execution.
-        Exception? outputFormatMismatch = null;
+        // The default format is never sent: a request without the parameter is what every report service accepts.
+        var requestedFormat = c.OutputFormat ?? ReportOutputFormatDto.Pdf;
+        var isNonDefaultFormat = requestedFormat != ReportOutputFormatDto.Pdf;
+
+        // Thrown after the try block: its catch-all would otherwise log the failure and end the node quietly, and
+        // nodeContext.Error alone does not fail the execution. Only set for a non-Pdf request: a Pdf request keeps
+        // logging the error and stopping the branch, exactly as before the output format existed.
+        Exception? outputFormatFailure = null;
 
         try
         {
@@ -80,9 +85,7 @@ public class GenerateAndStoreReportNode(
                           $"&reportFileNamePrefix={c.ReportFileNamePrefix}&relatedEntityId={relatedCkTypeId}@{relatedRtId}";
             }
 
-            // The default format is never sent: a request without the parameter is what every report service accepts.
-            var requestedFormat = c.OutputFormat ?? ReportOutputFormatDto.Pdf;
-            if (requestedFormat != ReportOutputFormatDto.Pdf)
+            if (isNonDefaultFormat)
             {
                 url += $"&outputFormat={requestedFormat}";
             }
@@ -133,21 +136,21 @@ public class GenerateAndStoreReportNode(
                     // this is fine, the response is not JSON
                 }
 
-                if (requestedFormat != ReportOutputFormatDto.Pdf)
+                if (isNonDefaultFormat)
                 {
                     var confirmed = GetConfirmedOutputFormat(responseJson);
                     if (!string.Equals(confirmed, requestedFormat.ToString(), StringComparison.OrdinalIgnoreCase))
                     {
                         // An older report service ignores the parameter and stores a PDF; passing that on as the
                         // requested format would hand a PDF to a pipeline that asked for e.g. a workbook.
-                        outputFormatMismatch = MeshAdapterPipelineExecutionException.ReportOutputFormatNotConfirmed(
+                        outputFormatFailure = MeshAdapterPipelineExecutionException.ReportOutputFormatNotConfirmed(
                             nodeContext, requestedFormat.ToString(), confirmed);
                     }
                 }
 
                 // Store response in data context at the configured path; a mismatching answer does not describe
                 // the requested report and is not stored
-                if (outputFormatMismatch != null)
+                if (outputFormatFailure != null)
                 {
                     // fails after the try block
                 }
@@ -169,24 +172,47 @@ public class GenerateAndStoreReportNode(
                     "token for tenant '{1}' with the octo_api scope (AB#7581). Token present: {2}. Response: {3}",
                     response.StatusCode, meshEtlContext.TenantId, !string.IsNullOrWhiteSpace(accessToken),
                     responseContent);
-                return;
+                if (!isNonDefaultFormat)
+                {
+                    return;
+                }
+
+                outputFormatFailure = MeshAdapterPipelineExecutionException.ReportRequestFailed(nodeContext,
+                    requestedFormat.ToString(), $"{(int)response.StatusCode} {response.StatusCode}", responseContent);
             }
             else
             {
                 nodeContext.Error("HTTP request failed. Status: {0}, Response: {1}",
                     response.StatusCode, responseContent);
-                return;
+                if (!isNonDefaultFormat)
+                {
+                    return;
+                }
+
+                outputFormatFailure = MeshAdapterPipelineExecutionException.ReportRequestFailed(nodeContext,
+                    requestedFormat.ToString(), $"{(int)response.StatusCode} {response.StatusCode}", responseContent);
             }
+        }
+        catch (OperationCanceledException) when (isNonDefaultFormat)
+        {
+            // cancellation stays cancellation, it is not a report failure
+            throw;
         }
         catch (Exception ex)
         {
             nodeContext.Error(ex, "Error making HTTP request");
-            return;
+            if (!isNonDefaultFormat)
+            {
+                return;
+            }
+
+            outputFormatFailure = MeshAdapterPipelineExecutionException.ReportRequestFailed(nodeContext,
+                requestedFormat.ToString(), ex.GetType().Name, ex.Message);
         }
 
-        if (outputFormatMismatch != null)
+        if (outputFormatFailure != null)
         {
-            throw outputFormatMismatch;
+            throw outputFormatFailure;
         }
 
         await next(dataContext, nodeContext);

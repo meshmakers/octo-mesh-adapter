@@ -769,6 +769,34 @@ internal class MeshAdapterPipelineExecutionException : PipelineExecutionExceptio
             "Set the OutputFormat property of the node instead, or rename the report parameter.");
     }
 
+    public static Exception ReportRequestFailed(INodeContext nodeContext, string requested, string failure,
+        string? serviceMessage)
+    {
+        // The service answers {"errorMessage": ...}; any other body is quoted as it is, shortened.
+        var detail = serviceMessage;
+        try
+        {
+            if (JsonNode.Parse(serviceMessage ?? string.Empty) is JsonObject json &&
+                json["errorMessage"]?.GetValue<string>() is { } errorMessage)
+            {
+                detail = errorMessage;
+            }
+        }
+        catch (Exception)
+        {
+            // not JSON: the raw text is the message
+        }
+
+        if (detail is { Length: > 500 })
+        {
+            detail = detail[..500] + "...";
+        }
+
+        return new MeshAdapterPipelineExecutionException(
+            $"[{nodeContext.NodePath}]: The report request for output format '{requested}' failed ({failure}): " +
+            $"{(string.IsNullOrWhiteSpace(detail) ? "no message from the report service" : detail)}");
+    }
+
     public static Exception ReportOutputFormatNotConfirmed(INodeContext nodeContext, string requested,
         string? confirmed)
     {

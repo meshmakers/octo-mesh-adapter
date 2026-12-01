@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Text.Json.Nodes;
 using FakeItEasy;
 using MeshAdapter.Sdk.Tests.Helpers;
@@ -231,19 +231,80 @@ public class GenerateAndStoreReportNodeTests : NodeTestBase
         A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, "Unknown output format Odt")]
+    [InlineData(HttpStatusCode.Unauthorized, "token expired")]
+    [InlineData(HttpStatusCode.Forbidden, "no access")]
+    [InlineData(HttpStatusCode.InternalServerError, "logo could not be loaded")]
+    public async Task OtherFormat_WithAFailedRequest_FailsTheExecutionNamingStatusAndServiceMessage(
+        HttpStatusCode status, string serviceMessage)
+    {
+        var (dataContext, nodeContext, next) = PrepareTest(Config() with { OutputFormat = ReportOutputFormatDto.PdfA });
+        var handler = new SequencedHttpMessageHandler(
+            SequencedHttpMessageHandler.Json($"{{\"errorMessage\":\"{serviceMessage}\"}}", status));
+
+        var ex = await Assert.ThrowsAnyAsync<PipelineExecutionException>(() =>
+            CreateNode(next, handler, "adapter-token").ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.Contains($"{(int)status} {status}", ex.Message);
+        Assert.Contains(serviceMessage, ex.Message);
+        Assert.Contains("'PdfA'", ex.Message);
+        A.CallTo(() => dataContext.Set(A<string>._, A<JsonNode?>._, A<DocumentModes>._,
+            A<ValueKinds>._, A<TargetValueWriteModes>._)).MustNotHaveHappened();
+        A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
+    }
+
     [Fact]
-    public async Task BadRequest_LogsTheServicesMessage_AndStopsThePipeline()
+    public async Task OtherFormat_WithATransportException_FailsTheExecution()
+    {
+        var (dataContext, nodeContext, next) = PrepareTest(Config() with { OutputFormat = ReportOutputFormatDto.Xlsx });
+        var handler = new SequencedHttpMessageHandler(
+            SequencedHttpMessageHandler.Throws(new HttpRequestException("connection refused")));
+
+        var ex = await Assert.ThrowsAnyAsync<PipelineExecutionException>(() =>
+            CreateNode(next, handler, "adapter-token").ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.Contains("connection refused", ex.Message);
+        A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task OtherFormat_WhenCancelled_StaysCancellation()
+    {
+        var (dataContext, nodeContext, next) = PrepareTest(Config() with { OutputFormat = ReportOutputFormatDto.Xlsx });
+        var handler = new SequencedHttpMessageHandler(
+            SequencedHttpMessageHandler.Throws(new TaskCanceledException("cancelled")));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CreateNode(next, handler, "adapter-token").ProcessObjectAsync(dataContext, nodeContext));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(ReportOutputFormatDto.Pdf)]
+    public async Task PdfOrUnset_KeepsLoggingAndStopping_WhenTheRequestFails(ReportOutputFormatDto? format)
     {
         var (dataContext, nodeContext, next, logger) =
-            PrepareTestWithLogger(Config() with { OutputFormat = ReportOutputFormatDto.Docx });
-        var handler = new SequencedHttpMessageHandler(SequencedHttpMessageHandler.Json(
-            "{\"errorMessage\":\"Unknown output format Docx\"}", HttpStatusCode.BadRequest));
+            PrepareTestWithLogger(Config() with { OutputFormat = format });
+        var handler = new SequencedHttpMessageHandler(
+            SequencedHttpMessageHandler.Status(HttpStatusCode.InternalServerError, "boom"));
 
         await CreateNode(next, handler, "adapter-token").ProcessObjectAsync(dataContext, nodeContext);
 
         A.CallTo(() => logger.Error(A<string>._, A<string>._,
-            A<string>.That.Contains("Status: {0}"), A<object[]>.That.Matches(a =>
-                a.Any(x => x.ToString()!.Contains("Unknown output format Docx"))))).MustHaveHappenedOnceExactly();
+            A<string>.That.Contains("HTTP request failed"), A<object[]>._)).MustHaveHappenedOnceExactly();
+        A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Pdf_WithATransportException_KeepsLoggingAndStopping()
+    {
+        var (dataContext, nodeContext, next) = PrepareTest(Config());
+        var handler = new SequencedHttpMessageHandler(
+            SequencedHttpMessageHandler.Throws(new HttpRequestException("connection refused")));
+
+        await CreateNode(next, handler, "adapter-token").ProcessObjectAsync(dataContext, nodeContext);
+
         A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
     }
 

@@ -15,7 +15,7 @@ internal static class SignedTestJwt
     /// <summary>A far-future expiry, fixed so that equal claims give equal tokens.</summary>
     internal static readonly long FixedExpiry = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
 
-    private static readonly RSA SigningKey = RSA.Create(2048);
+    private static readonly RSA SigningKey = CreateKey();
 
     /// <summary>The JWKS document of the stub's signing key.</summary>
     internal static string Jwks()
@@ -50,7 +50,16 @@ internal static class SignedTestJwt
         return signingInput + "." + Segment(signature);
     }
 
-    private static readonly RSA ForeignKey = RSA.Create(2048);
+    private static readonly RSA ForeignKey = CreateKey();
+
+    // RSA.Create generates its key lazily on first use; classes that first use it in parallel would each generate
+    // a different key, so the key is forced here, in the type initializer.
+    private static RSA CreateKey()
+    {
+        var key = RSA.Create(2048);
+        key.ExportParameters(false);
+        return key;
+    }
 
     private static string Segment(byte[] bytes) =>
         Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');

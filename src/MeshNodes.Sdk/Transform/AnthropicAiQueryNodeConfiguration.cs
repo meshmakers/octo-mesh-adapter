@@ -5,9 +5,11 @@ namespace Meshmakers.Octo.MeshAdapter.Nodes.Transform;
 /// <summary>
 /// Configuration for Anthropic AI Query node that uses Claude to extract information from data.
 /// Deprecated: existing pipelines keep running unchanged on the shared engine; new pipelines use
-/// <see cref="LlmQueryNodeConfiguration" /> (<c>LlmQuery@1</c>), which takes the same option names.
+/// <see cref="LlmQueryNodeConfiguration" /> (<c>LlmQuery@1</c>). Most options carry over by name, but not all
+/// (no inline <c>apiKey</c>, no <c>keySource</c>, no <c>mcpDelegateToCaller</c>, other defaults); the migration
+/// notes of the node documentation list the differences.
 /// </summary>
-[NodeDeprecated("Use LlmQuery@1 instead; it takes the same options and also reaches other providers.")]
+[NodeDeprecated("Use LlmQuery@1 instead; see the migration notes in the node documentation.")]
 [NodeName("AnthropicAiQuery", 1)]
 public record AnthropicAiQueryNodeConfiguration : SourceTargetPathNodeConfiguration
 {

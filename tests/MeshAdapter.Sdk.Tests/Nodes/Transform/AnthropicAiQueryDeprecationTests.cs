@@ -30,9 +30,19 @@ public class AnthropicAiQueryDeprecationTests(PipelineSchemaFixture schema)
     public void Schema_FlagsAnthropicAiQueryLikeApplyChangesVersion1()
     {
         var applyChanges = schema.NodeSchema("ApplyChanges@1");
+        var anthropic = schema.NodeSchema("AnthropicAiQuery@1");
 
         Assert.True(applyChanges["x-deprecated"]?.GetValue<bool>());
-        Assert.NotNull(applyChanges["x-deprecationMessage"]);
+        Assert.Equal(applyChanges["x-deprecated"]?.GetValue<bool>(), anthropic["x-deprecated"]?.GetValue<bool>());
+        Assert.Equal(applyChanges["x-deprecationMessage"] is not null, anthropic["x-deprecationMessage"] is not null);
+    }
+
+    [Fact]
+    public void DeprecationMessage_DoesNotPromiseIdenticalOptions()
+    {
+        var message = schema.NodeSchema("AnthropicAiQuery@1")["x-deprecationMessage"]!.GetValue<string>();
+
+        Assert.Equal("Use LlmQuery@1 instead; see the migration notes in the node documentation.", message);
     }
 
     [Fact]

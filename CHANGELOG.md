@@ -10,7 +10,8 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   configuration carries `[NodeDeprecated]` like `ApplyChanges@1`: the pipeline schema flags the node with
   `x-deprecated` and an `x-deprecationMessage` that names `LlmQuery@1`, and the communication SDK logs "Pipeline uses
   deprecated node AnthropicAiQuery@1" with that hint when a pipeline is registered and per execution. Existing
-  pipelines keep running unchanged; removal only with a later major. Tests: `AnthropicAiQueryDeprecationTests`.
+  pipelines keep running unchanged; removal only with a later major. `keySource: Central` has no `LlmQuery@1`
+  counterpart yet, so such pipelines stay on `AnthropicAiQuery@1` for now. Tests: `AnthropicAiQueryDeprecationTests`.
 - AB#10172 (Feature AB#8674): the mesh adapter offers `PostgreSqlWrite@1` of `Meshmakers.Octo.Sdk.PostgreSqlNodes`
   (communication SDK): upsert or delete rows of an external PostgreSQL table by key columns, one batch in one
   transaction. An error rolls the batch back and fails the execution with the SQLSTATE. The password reaches no log,

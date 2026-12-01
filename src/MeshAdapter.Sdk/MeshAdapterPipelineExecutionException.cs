@@ -762,6 +762,25 @@ internal class MeshAdapterPipelineExecutionException : PipelineExecutionExceptio
         return new MeshAdapterPipelineExecutionException($"[{nodeContext.NodePath}]: ReportDefinitionUri is missing. Please set the ReportDefinitionUri property.");
     }
 
+    public static Exception ReportParameterNameReserved(INodeContext nodeContext, string name)
+    {
+        return new MeshAdapterPipelineExecutionException(
+            $"[{nodeContext.NodePath}]: The report parameter name '{name}' is reserved for the report output format. " +
+            "Set the OutputFormat property of the node instead, or rename the report parameter.");
+    }
+
+    public static Exception ReportOutputFormatNotConfirmed(INodeContext nodeContext, string requested,
+        string? confirmed)
+    {
+        var confirmation = confirmed == null
+            ? "no output format"
+            : $"output format '{confirmed}'";
+        return new MeshAdapterPipelineExecutionException(
+            $"[{nodeContext.NodePath}]: The report was requested in output format '{requested}', but the report " +
+            $"service confirmed {confirmation}. The report service is most likely too old to render this format " +
+            "and stored a PDF instead; update the report service or set OutputFormat to Pdf.");
+    }
+
     public static Exception ReportFileNamePrefixMissing(INodeContext nodeContext)
     {
         return new MeshAdapterPipelineExecutionException($"[{nodeContext.NodePath}]: ReportFileNamePrefix is missing. Please set the ReportFileNamePrefix property.");

@@ -7,6 +7,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 using Meshmakers.Common.Shared;
+using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 using Meshmakers.Octo.Sdk.MeshAdapter.Configuration;
 using Meshmakers.Octo.Sdk.ServiceClient;
@@ -55,6 +56,10 @@ public class GenerateAndStoreReportNode(
             return;
         }
 
+        // Thrown after the try block: its catch-all would otherwise log the mismatch and end the node quietly,
+        // and nodeContext.Error alone does not fail the execution.
+        Exception? outputFormatMismatch = null;
+
         try
         {
             var isRelatedCkTypeConfigured = CkTypeIdHelper.TryResolveRtCkTypeId(c.RelatedCkTypeId, c.RelatedCkTypeIdPath, dataContext,
@@ -73,6 +78,13 @@ public class GenerateAndStoreReportNode(
                           $"{meshEtlContext.TenantId}/v1/reports/generateAndStoreWithRelatedEntity?" +
                           $"reportUri={c.ReportDefinitionUri}&fileSystemFolderUri={c.FileSystemFolderUri}" +
                           $"&reportFileNamePrefix={c.ReportFileNamePrefix}&relatedEntityId={relatedCkTypeId}@{relatedRtId}";
+            }
+
+            // The default format is never sent: a request without the parameter is what every report service accepts.
+            var requestedFormat = c.OutputFormat ?? ReportOutputFormatDto.Pdf;
+            if (requestedFormat != ReportOutputFormatDto.Pdf)
+            {
+                url += $"&outputFormat={requestedFormat}";
             }
 
             url += AppendReportParameters(dataContext, nodeContext, c.ReportParameters);
@@ -121,8 +133,25 @@ public class GenerateAndStoreReportNode(
                     // this is fine, the response is not JSON
                 }
 
-                // Store response in data context at the configured path
-                if (responseJson != null)
+                if (requestedFormat != ReportOutputFormatDto.Pdf)
+                {
+                    var confirmed = GetConfirmedOutputFormat(responseJson);
+                    if (!string.Equals(confirmed, requestedFormat.ToString(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        // An older report service ignores the parameter and stores a PDF; passing that on as the
+                        // requested format would hand a PDF to a pipeline that asked for e.g. a workbook.
+                        outputFormatMismatch = MeshAdapterPipelineExecutionException.ReportOutputFormatNotConfirmed(
+                            nodeContext, requestedFormat.ToString(), confirmed);
+                    }
+                }
+
+                // Store response in data context at the configured path; a mismatching answer does not describe
+                // the requested report and is not stored
+                if (outputFormatMismatch != null)
+                {
+                    // fails after the try block
+                }
+                else if (responseJson != null)
                 {
                     dataContext.Set(c.TargetPath, responseJson, c.DocumentMode, c.TargetValueKind,
                         c.TargetValueWriteMode);
@@ -155,7 +184,35 @@ public class GenerateAndStoreReportNode(
             return;
         }
 
+        if (outputFormatMismatch != null)
+        {
+            throw outputFormatMismatch;
+        }
+
         await next(dataContext, nodeContext);
+    }
+
+    /// <summary>
+    /// The output format the report service confirmed, or null when the answer is not a JSON object or does not carry
+    /// a text value in <c>outputFormat</c> (matched case-insensitively).
+    /// </summary>
+    private static string? GetConfirmedOutputFormat(JsonNode? response)
+    {
+        if (response is not JsonObject responseObject)
+        {
+            return null;
+        }
+
+        foreach (var (name, value) in responseObject)
+        {
+            if (string.Equals(name, "outputFormat", StringComparison.OrdinalIgnoreCase) &&
+                value is JsonValue jsonValue && jsonValue.TryGetValue<string>(out var text))
+            {
+                return text;
+            }
+        }
+
+        return null;
     }
 
     private static bool ValidateConfiguration(GenerateAndStoreReportNodeConfiguration config, INodeContext nodeContext)
@@ -173,6 +230,12 @@ public class GenerateAndStoreReportNode(
             if (string.IsNullOrWhiteSpace(pathParam.Name))
             {
                 throw MeshAdapterPipelineExecutionException.PathParameterNameMissing(nodeContext);
+            }
+
+            // Would reach the report service as a second outputFormat and select a format the node never verifies.
+            if (string.Equals(pathParam.Name.Trim(), "outputFormat", StringComparison.OrdinalIgnoreCase))
+            {
+                throw MeshAdapterPipelineExecutionException.ReportParameterNameReserved(nodeContext, pathParam.Name);
             }
 
             if (string.IsNullOrWhiteSpace(pathParam.Value) && string.IsNullOrWhiteSpace(pathParam.ValuePath))

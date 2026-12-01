@@ -1472,6 +1472,30 @@ An adapter without a configured client sends the request anonymously with a node
 answers 401 — the node then fails with an error naming the missing credential. Pipelines must not call these routes through a
 generic `MakeHttpRequest@1`: that node never carries the adapter's token.
 
+**Output format (`OutputFormat`).** Optional; `Pdf`, `PdfA`, `Xlsx` or `Docx`, case-insensitive; null or left out means `Pdf`. Left out
+(or null) the request is exactly the one of earlier versions and carries no format parameter, so existing pipelines stay
+valid. Any other format is sent as `&outputFormat=<name>`, and the node then requires the report service to confirm
+exactly that format in its answer (`outputFormat` next to `fileSystemRtId` and `reportUri`). An answer with no, a
+different, or a null confirmation (or one that is not JSON) fails the pipeline execution with a message naming the
+requested and the confirmed format: an older report service ignores the parameter and stores a PDF, and that must not
+pass as a workbook. Nothing is written to `TargetPath` in that case. An unknown format answers 400; like every other HTTP error (401, 403, any non-success status) the node logs an error with the
+service's message and stops that branch (no next node), without throwing. A format mismatch and a reserved parameter name throw and fail the execution. A report parameter named `outputFormat` (any case) is refused, because it would
+select a format the node does not verify: use the `OutputFormat` property.
+
+```yaml
+transformations:
+  - type: GenerateAndStoreReport@1
+    reportDefinitionUri: /demo/report.trdp
+    fileSystemFolderUri: /
+    reportFileNamePrefix: report-
+    outputFormat: Xlsx
+    targetPath: $.report          # { fileSystemRtId, reportUri, outputFormat }
+  - type: GetFileSystemContent@1
+    rtIdPath: $.report.fileSystemRtId
+    targetPath: $.file
+    fileNameTargetPath: $.fileName
+```
+
 #### CreateFileSystemItemUpdateNode
 
 Creates file system-based update information for file-based entity tracking.

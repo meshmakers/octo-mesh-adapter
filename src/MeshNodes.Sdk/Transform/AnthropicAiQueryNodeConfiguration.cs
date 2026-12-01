@@ -3,8 +3,11 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 namespace Meshmakers.Octo.MeshAdapter.Nodes.Transform;
 
 /// <summary>
-/// Configuration for Anthropic AI Query node that uses Claude to extract information from data
+/// Configuration for Anthropic AI Query node that uses Claude to extract information from data.
+/// Deprecated: existing pipelines keep running unchanged on the shared engine; new pipelines use
+/// <see cref="LlmQueryNodeConfiguration" /> (<c>LlmQuery@1</c>), which takes the same option names.
 /// </summary>
+[NodeDeprecated("Use LlmQuery@1 instead; it takes the same options and also reaches other providers.")]
 [NodeName("AnthropicAiQuery", 1)]
 public record AnthropicAiQueryNodeConfiguration : SourceTargetPathNodeConfiguration
 {

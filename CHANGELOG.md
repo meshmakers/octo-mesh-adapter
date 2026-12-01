@@ -6,6 +6,11 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Added
 
+- AB#10274: a test pins that every pipeline session (verified caller, service account, caller-less fall-back to the service
+  account) carries no principal kind. System.Communication 4.22.0 relies on it: its workload and Helm repository types refuse
+  a session without `Interactive` or `Client` (message 144). Setting a principal kind for pipeline sessions has to be
+  decided together with those types (`PipelineIdentityMatrixTests.APipelineSession_CarriesNoPrincipalKind`).
+
 - AB#10172 (Feature AB#8674): the mesh adapter offers `PostgreSqlWrite@1` of `Meshmakers.Octo.Sdk.PostgreSqlNodes`
   (communication SDK): upsert or delete rows of an external PostgreSQL table by key columns, one batch in one
   transaction. An error rolls the batch back and fails the execution with the SQLSTATE. The password reaches no log,

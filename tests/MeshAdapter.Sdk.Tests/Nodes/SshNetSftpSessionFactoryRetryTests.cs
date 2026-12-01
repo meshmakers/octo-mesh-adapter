@@ -499,6 +499,35 @@ public class SshNetSftpSessionFactoryRetryTests : NodeTestBase
         }
     }
 
+    /// <summary>
+    /// A loopback port that refuses every connection at the socket level and is held meanwhile: the local
+    /// port of an established connection. A socket that is only bound would do on Linux, but macOS answers
+    /// nothing for it, and the connect times out after several seconds instead of being refused.
+    /// </summary>
+    private sealed class RefusingEndpoint : IDisposable
+    {
+        private readonly TcpListener _peer = new(IPAddress.Loopback, 0);
+        private readonly Socket _holder = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+
+        public RefusingEndpoint()
+        {
+            _peer.Start();
+            // Bound before it connects: Linux hands a port that only a connect took to other outgoing connections
+            // too, so a connect to it could get it as its own source port and connect to itself.
+            _holder.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            // Established from the peer's backlog, nothing has to accept it.
+            _holder.Connect(_peer.LocalEndpoint);
+        }
+
+        public int Port => ((IPEndPoint)_holder.LocalEndPoint!).Port;
+
+        public void Dispose()
+        {
+            _holder.Dispose();
+            _peer.Stop();
+        }
+    }
+
     [Theory]
     [InlineData("closes")]
     [InlineData("resets")]
@@ -506,11 +535,8 @@ public class SshNetSftpSessionFactoryRetryTests : NodeTestBase
     public async Task RealConnect_EndpointThatDropsEveryConnection_IsRetriedUpToTheAttempts(string endpoint)
     {
         var listener = new DroppingListener(reset: endpoint == "resets");
-        // Bound but never listening, for the whole test: a connection to it is refused at the socket
-        // level, and no other process can take the port meanwhile.
-        using var bound = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        bound.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-        var port = endpoint == "refuses" ? ((IPEndPoint)bound.LocalEndPoint!).Port : listener.Port;
+        using var refusing = new RefusingEndpoint();
+        var port = endpoint == "refuses" ? refusing.Port : listener.Port;
 
         try
         {

@@ -188,7 +188,8 @@ public class LoadNodesDryRunTests : SessionNodeTestBase
         Assert.Contains(DryRunHonouredLoadNodes.ToDiscord, DryRunHonouredLoadNodes.All);
         Assert.Contains(DryRunHonouredLoadNodes.CommitNotificationState, DryRunHonouredLoadNodes.All);
         Assert.Contains(DryRunHonouredLoadNodes.ImportFromExcel, DryRunHonouredLoadNodes.All);
-        Assert.Equal(14, DryRunHonouredLoadNodes.All.Count);
+        Assert.Contains(DryRunHonouredLoadNodes.PostgreSqlWrite, DryRunHonouredLoadNodes.All);
+        Assert.Equal(15, DryRunHonouredLoadNodes.All.Count);
     }
 
     [Fact]

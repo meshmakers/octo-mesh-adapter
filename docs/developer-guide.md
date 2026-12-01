@@ -251,6 +251,23 @@ Retrieves entities by semantic well-known name identifiers.
 
 Fetches existing entities or creates them if not found (idempotent retrieval).
 
+#### GetNumberRangeGapReportNode
+
+Writes the gap report of a number range for one fiscal year to `TargetPath`: the numbers from the range's start value
+to the fiscal year's current value that no released document carries (`missing`, intervals) and those more than one
+document carries (`duplicates`, with every document). A thin mapping of
+`ITenantRepository.GetNumberRangeGapReportAsync`; the report counts the documents the node's identity may read. A
+pipeline without a verified principal reads as its service account, which sees only the documents its data permissions
+allow, or as the system session when no service account is configured, which sees every document of the range. Details
+and the output shape: [nodes-extract.md](nodes-extract.md).
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `NumberRange` / `NumberRangePath` | string | Well-known name of the range (`autoIncrementReference` of the number attribute) |
+| `FiscalYear` / `FiscalYearPath` | int | Fiscal year; required for a range with fiscal-year periods |
+| `Identity` | `Caller` (default), `ServiceAccount`, `System` | Session the report is read with |
+| `TargetPath` | string | Where the report is written |
+
 #### GetQueryByIdNode
 
 Executes a persisted query entity (`RtPersistentQuery`) by its RtId and writes a `QueryResult`
@@ -1849,6 +1866,42 @@ only shape that renders.
 - Retry, backoff and the concurrency semaphore behave as in v1; the retry additionally rewinds
   linked-resource streams, not just attachment streams.
 
+#### PostgreSqlWriteNode
+
+Upserts or deletes rows of an external PostgreSQL table (`PostgreSqlWrite@1`, package `Meshmakers.Octo.Sdk.PostgreSqlNodes` of the communication SDK).
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `ServerConfiguration` | string | Name of a `System.Communication/PostgreSqlConfiguration` (host, port, database, user, password, TLS mode) |
+| `Table` | string | `table` or `schema.table`, case-sensitive |
+| `Operation` | enum | `Upsert` or `Delete`; required |
+| `Path` | string | The rows: an array is one batch in one transaction, an object is one row |
+| `KeyColumns` | list | Columns that identify a row; for `Upsert` the table needs a unique index on exactly these |
+| `Columns` | list | `column` plus either `value` (constant) or `valuePath` (relative to the row), optionally `dbType` (cast) |
+
+```yaml
+  - type: PostgreSqlWrite@1
+    path: $.customers
+    serverConfiguration: crm-database
+    table: sales.customer
+    operation: Upsert
+    keyColumns: [customer_no]
+    columns:
+      - column: customer_no
+        valuePath: $.number
+      - column: name
+        valuePath: $.name
+      - column: source
+        value: OctoMesh
+```
+
+- All rows commit together. On an error the batch is rolled back and the execution fails; the error names SQLSTATE, column, constraint and row index and is built without row values (limits for constraint names chosen by a trigger: `octo-communication-sdk/docs/postgresql-write.md`).
+- A missing or null value is written as NULL; a key column without a value fails before the connection is opened. An empty array does nothing.
+- `Delete` uses only the key columns; a row that does not exist is no error.
+- When a batch holds one key twice, the last row wins.
+- Each execution opens its own connection. Pass the rows as one array instead of running the node per element of a `ForEach@1`.
+- Honours dry run: nothing is written and no connection is opened.
+
 #### SftpUploadNode
 
 Uploads files to an SFTP server. Supports both binary files from MongoDB storage and string content (e.g., CSV) from the pipeline data context.
@@ -2459,6 +2512,20 @@ A pipeline runs with system rights and reads the repository directly, so the Gra
 | `StreamDataUser` | string | `crate` | CrateDB user |
 | `StreamDataPassword` | string | (empty) | CrateDB password |
 | `StreamDataCoverageCacheTtlSeconds` | int | `60` | TTL of the measured archive-coverage memo used by `GetQueryById@1`'s resolution-aware archive selection; the adapter's equivalent of the platform services' `StreamData:Coverage:CacheTtlSeconds` (env `OCTO_ADAPTER__STREAMDATACOVERAGECACHETTLSECONDS`) |
+
+### RuntimeReadGuardOptions
+
+**Configuration Section**: `"RuntimeReadGuard"` (engine-mongodb, registered by the adapter with `AddRuntimeReadGuard`; helm
+`runtimeReadGuard.mode` / `runtimeReadGuard.maxTake`)
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `Mode` | text | `Warn` | `Off` or `Warn`. `Warn`: a node that reads runtime entities without `take` or with a `take` above `MaxTake` logs one warning (event 41001, "Unbounded runtime-entity read") per execution and node and counts `octo.engine.runtime_read.unbounded` (labels `tenant`, `ck_type`, `node_type`, `mode`). `Off` logs and counts nothing. Any other value is logged once (event 41002) and treated as `Warn`. The read itself is never changed (env `OCTO_RUNTIMEREADGUARD__MODE`) |
+| `MaxTake` | int | `1000` | Largest `take` that counts as bounded; `int.MaxValue` is unbounded (env `OCTO_RUNTIMEREADGUARD__MAXTAKE`); helm fails the render for a `runtimeReadGuard.maxTake` that is not a whole number of at least 1 |
+
+Detection sits in the engine's runtime reads, so every node is covered, including future ones; reads outside a pipeline
+are reported with node type `unknown`, at most once per tenant, CK type and hour. Details:
+`octo-construction-kit-engine-mongodb/docs/runtime-read-guard.md`; operator page: Technology Guide, Query Limits.
 
 ### Build Configurations
 

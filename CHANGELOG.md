@@ -12,6 +12,24 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   refused call (`METHOD_FORBIDDEN`) or a declared error fails the node with the method's code and message. Chart:
   `OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI` is rendered only when set; a value that is not an absolute http(s) URL
   fails the render (`tests/chart/test-chart.sh`). Needs octo-communication-sdk with `AdapterOptions.AssetRepositoryServicesUri`.
+- AB#10172 (Feature AB#8674): the mesh adapter offers `PostgreSqlWrite@1` of `Meshmakers.Octo.Sdk.PostgreSqlNodes`
+  (communication SDK): upsert or delete rows of an external PostgreSQL table by key columns, one batch in one
+  transaction. An error rolls the batch back and fails the execution with the SQLSTATE. The password reaches no log,
+  execution result or error, and logs and errors are built without row values (limits for constraint names chosen by a
+  trigger: `octo-communication-sdk/docs/postgresql-write.md`). Listed in `DryRunHonouredLoadNodes`. The connection comes
+  from a `System.Communication/PostgreSqlConfiguration`. Needs the communication SDK package of this change.
+- AB#9824: unbounded runtime-entity reads of pipeline nodes become visible in Dash0, no behaviour change. The adapter
+  registers the engine's runtime read guard (`AddRuntimeReadGuard`): a node that reads without `take` or with a `take`
+  above `RuntimeReadGuard:MaxTake` (default 1000, `int.MaxValue` included) logs one warning per execution and node
+  ("Unbounded runtime-entity read", with tenant, pipeline, data flow, node type and path, CK type, take and returned
+  count) and counts `octo.engine.runtime_read.unbounded`. Configuration: section `RuntimeReadGuard` (`Mode` `Off` |
+  `Warn`, default `Warn`; an invalid value is logged and treated as `Warn`), helm `runtimeReadGuard.mode` /
+  `runtimeReadGuard.maxTake` (rendered as `OCTO_RUNTIMEREADGUARD__MODE` / `__MAXTAKE`; an unquoted `mode: Off` in a
+  values file renders `Off`, a large `maxTake` an integer; a `maxTake` that is not a whole number of at least 1 fails
+  the render). Reads, results and errors are unchanged; there is no cap (that is AB#8911). The section is bound only when the host has an `IConfiguration`, so a
+  host without one runs with the defaults. A pooled adapter drops the guard's tenant-keyed log throttle when a lease
+  ends; the counter series stay (tenant label, cumulative). Integration tests per reading node:
+  `RuntimeReadGuardPipelineTests`.
 
 ### Breaking
 
@@ -41,6 +59,24 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Added
 
+- `ApplyChanges@1` and `ApplyChanges@2` (AB#9760) fail a write the engine's released-document lock refuses with
+  `ReleasedDocumentWriteRefusedException` and the engine's stable code - `RELEASED_DOCUMENT_LOCKED` (message 168),
+  `STORNO_REFUSED` (169 to 172) or `DOCUMENT_AUDIT_ENTRY_APPEND_ONLY` (173) - in `ErrorCode` and in the message
+  (`[<node path>]: <code>: ...`), for the system session of `@1` and every identity of `@2`; the transaction is aborted
+  explicitly (also in `@1`; a failing abort never replaces the refusal), nothing of the batch is written. With
+  `targetTenants` each target is its own transaction: a refused target writes nothing and fails with the engine's code
+  in its entry of `CrossTenantWriteFailedException`, the other targets keep their committed writes. No second lock: the
+  nodes only map the engine's refusal. Needs the engine packages of the same change. Tests:
+  `ApplyChangesReleasedDocumentRefusalTests`, `ApplyChangesSyncNodeTests`, `ReleasedDocumentLockPipelineTests`; the
+  test CK model gains `ReleasedTestInvoice`. Docs: `docs/nodes-load.md`.
+- `GetNumberRangeGapReport@1` (AB#9763) writes the gap report of a number range for one fiscal year (missing numbers
+  as intervals, duplicate numbers with every document, irregular numbers) to the target path. A thin mapping of the
+  engine method `ITenantRepository.GetNumberRangeGapReportAsync`, read with the session of the node's identity (default
+  `Caller`; without a verified principal the pipeline's service account, which sees only the documents its data
+  permissions allow, or without one the system session, which sees every document of the range); the session is closed
+  before the next node runs. Needs the engine-mongodb packages of the same change. `SessionIdentityClassificationTests` classifies the new
+  site and accepts the marker `// Session identity:` besides the work item markers. Docs: `docs/nodes-extract.md`,
+  `docs/developer-guide.md`. Tests: `GetNumberRangeGapReportNodeTests`.
 - `AnthropicAiQuery@1` and `LlmQuery@1` option `attachmentPaths` (AB#10103): data paths with base64 images or PDFs
   (or arrays of them) the model reads itself, e.g. a photographed receipt when OCR yields no usable text. The type
   comes from the bytes: JPEG and PNG go as `image` blocks, PDF as a native `document` block (no rendering in the

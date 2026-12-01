@@ -64,6 +64,7 @@
         <PackageReference Include="IronOcr.Linux" Version="2026.10.4" />
         <PackageReference Include="IronOcr.MacOs" Version="2026.10.4" />
         <PackageReference Include="IronOcr.MacOs.ARM" Version="2026.10.4" />
+        <PackageReference Include="Meshmakers.Octo.Sdk.PostgreSqlNodes" Version="$(OctoCommVersion)" />
         <PackageReference Include="Meshmakers.Octo.Sdk.SimulationNodes" Version="$(OctoCommVersion)" />
         <!-- Phase 3 cut: adapter base classes + pipeline framework moved out of
              Sdk.Common to dedicated packages in octo-communication-sdk. -->

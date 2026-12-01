@@ -316,6 +316,32 @@
 */}}
 - name: OCTO_ADAPTER__SERVICETOKENENFORCEMENT
   value: {{ .Values.serviceTokenEnforcement | default "Enforce" | quote }}
+{{/*
+  AB#9824 — runtime read guard of the pipeline nodes: Warn logs and counts unbounded
+  runtime-entity reads (no take or take above maxTake), Off does nothing. Never changes
+  a read. Always rendered so the mode is readable in `kubectl describe pod`.
+*/}}
+{{- $readGuard := .Values.runtimeReadGuard | default dict }}
+{{- /* An unquoted `mode: Off` in a values file is the YAML 1.1 bool false: render it as Off (true as Warn) instead of letting `default` turn it into Warn. */}}
+{{- $readGuardMode := $readGuard.mode }}
+{{- if kindIs "bool" $readGuardMode }}{{- $readGuardMode = ternary "Warn" "Off" $readGuardMode }}{{- end }}
+- name: OCTO_RUNTIMEREADGUARD__MODE
+  value: {{ $readGuardMode | default "Warn" | toString | quote }}
+{{- /* A missing or null maxTake is the default 1000. Anything that is not a whole number of at least 1 fails the
+  render: int64 would turn 'abc' or 0 into 0, and with MaxTake 0 every read counts as unbounded. */}}
+{{- $readGuardMaxTake := 1000 }}
+{{- if and (hasKey $readGuard "maxTake") (not (kindIs "invalid" $readGuard.maxTake)) }}
+{{- $readGuardMaxTake = $readGuard.maxTake }}
+{{- end }}
+{{- if or (kindIs "bool" $readGuardMaxTake) (kindIs "map" $readGuardMaxTake) (kindIs "slice" $readGuardMaxTake) (and (kindIs "string" $readGuardMaxTake) (not (regexMatch "^[0-9]+$" $readGuardMaxTake))) }}
+{{- fail (printf "runtimeReadGuard.maxTake must be a whole number of at least 1, got '%v'" $readGuardMaxTake) }}
+{{- end }}
+{{- if lt (int64 $readGuardMaxTake) 1 }}
+{{- fail (printf "runtimeReadGuard.maxTake must be a whole number of at least 1, got '%v'" $readGuardMaxTake) }}
+{{- end }}
+{{- /* Helm reads the numbers of a values file as float64 (1000000 would render as 1e+06): render an integer. */}}
+- name: OCTO_RUNTIMEREADGUARD__MAXTAKE
+  value: {{ $readGuardMaxTake | int64 | quote }}
 {{- if .Values.authUri }}
 - name: OCTO_ADAPTER__AUTHORITYURL
   value: {{ .Values.authUri | quote }}

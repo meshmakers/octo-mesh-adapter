@@ -65,6 +65,10 @@ public class GenerateAndStoreReportNode(
         // logging the error and stopping the branch, exactly as before the output format existed.
         Exception? outputFormatFailure = null;
 
+        // True while the request is being sent and its answer read: only a failure in there is a failed report
+        // request. Later code (storing the answer) runs after the service has already stored the report.
+        var inRequestPhase = false;
+
         try
         {
             var isRelatedCkTypeConfigured = CkTypeIdHelper.TryResolveRtCkTypeId(c.RelatedCkTypeId, c.RelatedCkTypeIdPath, dataContext,
@@ -108,13 +112,18 @@ public class GenerateAndStoreReportNode(
             }
             else
             {
+                // A service that echoes the request in an error body must not leak the token into the log or the
+                // failure message.
+                nodeContext.RegisterSecret(accessToken);
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
             }
 
             // Send the request
+            inRequestPhase = true;
             using var response = await httpClient.SendAsync(request);
 
             var responseContent = await response.Content.ReadAsStringAsync();
+            inRequestPhase = false;
 
             if (response.IsSuccessStatusCode)
             {
@@ -193,9 +202,18 @@ public class GenerateAndStoreReportNode(
                     requestedFormat.ToString(), $"{(int)response.StatusCode} {response.StatusCode}", responseContent);
             }
         }
+        catch (TaskCanceledException ex) when (isNonDefaultFormat && inRequestPhase)
+        {
+            // The pipeline hands nodes no cancellation token, so a cancelled HTTP call is the client's timeout
+            // (see HttpRequestSender), a failed report request and not a cancellation of the execution.
+            nodeContext.Error(ex, "Error making HTTP request");
+            outputFormatFailure = MeshAdapterPipelineExecutionException.ReportRequestFailed(nodeContext,
+                requestedFormat.ToString(), "timeout",
+                "the report service did not answer before the HTTP client timed out");
+        }
         catch (OperationCanceledException) when (isNonDefaultFormat)
         {
-            // cancellation stays cancellation, it is not a report failure
+            // a real cancellation stays a cancellation, it is not a report failure
             throw;
         }
         catch (Exception ex)
@@ -206,8 +224,11 @@ public class GenerateAndStoreReportNode(
                 return;
             }
 
-            outputFormatFailure = MeshAdapterPipelineExecutionException.ReportRequestFailed(nodeContext,
-                requestedFormat.ToString(), ex.GetType().Name, ex.Message);
+            outputFormatFailure = inRequestPhase
+                ? MeshAdapterPipelineExecutionException.ReportRequestFailed(nodeContext,
+                    requestedFormat.ToString(), ex.GetType().Name, ex.Message)
+                : MeshAdapterPipelineExecutionException.ReportAnsweredButNodeFailed(nodeContext,
+                    requestedFormat.ToString(), ex.GetType().Name, ex.Message);
         }
 
         if (outputFormatFailure != null)

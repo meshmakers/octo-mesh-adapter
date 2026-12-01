@@ -110,7 +110,7 @@ public class GenerateAndStoreReportNodeTests : NodeTestBase
         A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
     }
 
-    // AB#10289: the report format is chosen per call. The default is never sent; any other format must be
+    // The report format is chosen per call. The default is never sent; any other format must be
     // confirmed by the report service, because an older service ignores the parameter and stores a PDF.
 
     private const string StoredId = "0123456789abcdef01234567";
@@ -273,10 +273,57 @@ public class GenerateAndStoreReportNodeTests : NodeTestBase
     {
         var (dataContext, nodeContext, next) = PrepareTest(Config() with { OutputFormat = ReportOutputFormatDto.Xlsx });
         var handler = new SequencedHttpMessageHandler(
-            SequencedHttpMessageHandler.Throws(new TaskCanceledException("cancelled")));
+            SequencedHttpMessageHandler.Throws(new OperationCanceledException("cancelled")));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             CreateNode(next, handler, "adapter-token").ProcessObjectAsync(dataContext, nodeContext));
+    }
+
+    [Fact]
+    public async Task OtherFormat_WithAnHttpTimeout_FailsTheExecutionAsATimeout()
+    {
+        var (dataContext, nodeContext, next) = PrepareTest(Config() with { OutputFormat = ReportOutputFormatDto.Xlsx });
+        var handler = new SequencedHttpMessageHandler(SequencedHttpMessageHandler.Throws(
+            new TaskCanceledException("timed out", new TimeoutException())));
+
+        var ex = await Assert.ThrowsAnyAsync<PipelineExecutionException>(() =>
+            CreateNode(next, handler, "adapter-token").ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.Contains("timeout", ex.Message);
+        Assert.Contains("'Xlsx'", ex.Message);
+        A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task OtherFormat_WithAnErrorBodyThatEchoesTheToken_NeverCarriesTheToken()
+    {
+        const string token = "adapter-token-0123456789abcdef";
+        var (dataContext, nodeContext, next) = PrepareTest(Config() with { OutputFormat = ReportOutputFormatDto.PdfA });
+        var handler = new SequencedHttpMessageHandler(SequencedHttpMessageHandler.Status(
+            HttpStatusCode.InternalServerError, $"upstream said: Authorization: Bearer {token} rejected"));
+
+        var ex = await Assert.ThrowsAnyAsync<PipelineExecutionException>(() =>
+            CreateNode(next, handler, token).ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.DoesNotContain(token, ex.Message);
+        Assert.Contains("500", ex.Message);
+    }
+
+    [Fact]
+    public async Task OtherFormat_WhenStoringTheAnswerFails_SaysTheReportMayBeStored_NotThatTheRequestFailed()
+    {
+        var (dataContext, nodeContext, next) = PrepareTest(Config() with { OutputFormat = ReportOutputFormatDto.Xlsx });
+        A.CallTo(() => dataContext.Set(A<string>._, A<JsonNode?>._, A<DocumentModes>._,
+            A<ValueKinds>._, A<TargetValueWriteModes>._)).Throws(new InvalidOperationException("target is read-only"));
+        var handler = new SequencedHttpMessageHandler(SequencedHttpMessageHandler.Json(Answer("Xlsx")));
+
+        var ex = await Assert.ThrowsAnyAsync<PipelineExecutionException>(() =>
+            CreateNode(next, handler, "adapter-token").ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.Contains("may already be stored", ex.Message);
+        Assert.Contains("target is read-only", ex.Message);
+        Assert.DoesNotContain("request for output format 'Xlsx' failed", ex.Message);
+        A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
     }
 
     [Theory]

@@ -773,10 +773,11 @@ internal class MeshAdapterPipelineExecutionException : PipelineExecutionExceptio
         string? serviceMessage)
     {
         // The service answers {"errorMessage": ...}; any other body is quoted as it is, shortened.
-        var detail = serviceMessage;
+        // Redacted before it is parsed and cut: a cut could split a registered value so that it is no longer masked.
+        var detail = nodeContext.SecretRegistry?.Redact(serviceMessage) ?? serviceMessage;
         try
         {
-            if (JsonNode.Parse(serviceMessage ?? string.Empty) is JsonObject json &&
+            if (JsonNode.Parse(detail ?? string.Empty) is JsonObject json &&
                 json["errorMessage"]?.GetValue<string>() is { } errorMessage)
             {
                 detail = errorMessage;
@@ -795,6 +796,16 @@ internal class MeshAdapterPipelineExecutionException : PipelineExecutionExceptio
         return new MeshAdapterPipelineExecutionException(
             $"[{nodeContext.NodePath}]: The report request for output format '{requested}' failed ({failure}): " +
             $"{(string.IsNullOrWhiteSpace(detail) ? "no message from the report service" : detail)}");
+    }
+
+    public static Exception ReportAnsweredButNodeFailed(INodeContext nodeContext, string requested, string failure,
+        string message)
+    {
+        var detail = nodeContext.SecretRegistry?.Redact(message) ?? message;
+        return new MeshAdapterPipelineExecutionException(
+            $"[{nodeContext.NodePath}]: The report service answered the request for output format '{requested}', but " +
+            $"the node failed while processing the answer ({failure}): {detail}. The report may already be stored; " +
+            "check the target folder before running the pipeline again.");
     }
 
     public static Exception ReportOutputFormatNotConfirmed(INodeContext nodeContext, string requested,

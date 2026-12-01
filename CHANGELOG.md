@@ -6,6 +6,14 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Added
 
+- AB#10289 (Feature AB#8682): `GenerateAndStoreReport@1` has the optional property `outputFormat` (`Pdf` default,
+  `PdfA`, `Xlsx`, `Docx`, case-insensitive; null or left out is `Pdf`). Pdf sends no parameter, as before. Any other
+  format is sent as `outputFormat` and the report service must confirm exactly that format; a missing, null or
+  different confirmation, any failed request (status, exception, timeout) and a failure while processing the answer
+  fail the execution with an error naming the format and the cause, and nothing is stored at `targetPath`. For Pdf
+  the earlier behaviour is unchanged (HTTP errors are logged and stop the branch). A report parameter named
+  `outputFormat` (any case) is now refused with a configuration error, because it would select a format the node
+  does not verify; use the property.
 - AB#10172 (Feature AB#8674): the mesh adapter offers `PostgreSqlWrite@1` of `Meshmakers.Octo.Sdk.PostgreSqlNodes`
   (communication SDK): upsert or delete rows of an external PostgreSQL table by key columns, one batch in one
   transaction. An error rolls the batch back and fails the execution with the SQLSTATE. The password reaches no log,

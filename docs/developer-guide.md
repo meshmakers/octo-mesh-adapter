@@ -1474,17 +1474,17 @@ generic `MakeHttpRequest@1`: that node never carries the adapter's token.
 
 **Output format (`OutputFormat`).** Optional; `Pdf`, `PdfA`, `Xlsx` or `Docx`, case-insensitive; null or left out means `Pdf`. Left out
 (or null) the request is exactly the one of earlier versions and carries no format parameter, so existing pipelines stay
-valid. Any other format is sent as `&outputFormat=<name>`, and the node then requires the report service to confirm
+valid, unless a report parameter is named `outputFormat` (see below). Any other format is sent as `&outputFormat=<name>`, and the node then requires the report service to confirm
 exactly that format in its answer (`outputFormat` next to `fileSystemRtId` and `reportUri`). An answer with no, a
 different, or a null confirmation (or one that is not JSON) fails the pipeline execution with a message naming the
-requested and the confirmed format: an older report service ignores the parameter and stores a PDF, and that must not
+requested format and the confirmed one when it is a known format name: an older report service ignores the parameter and stores a PDF, and that must not
 pass as a workbook. Nothing is written to `TargetPath` in that case. For a non-Pdf format every failed request fails the execution as well: any non-success status (400 for an unknown format, 401/403, 500, ...)
 or an exception while sending or reading (an HTTP timeout included; a real cancellation excepted) throws an error naming the requested format, the status and the service's
 message, writes nothing to `TargetPath` and does not call the next node. The error says what is known: a failure while preparing the request
-(for example an unreadable parameter path) says nothing was sent; a timeout, and a failure after the service answered (storing the answer),
-say the report may already be stored, so check the target folder before running the pipeline again. A Pdf (or unset) request keeps the earlier behaviour: an HTTP error or
+(for example an unreadable parameter path) says nothing was sent;
+a timeout, a connection failure after sending, and a failure after the service answered say the report may already be stored, so check the target folder before running the pipeline again. A Pdf (or unset) request keeps the earlier behaviour: an HTTP error or
 exception is logged and stops that branch without failing the execution. A report parameter named `outputFormat` (any case) is refused, because it would
-select a format the node does not verify: use the `OutputFormat` property.
+select a format the node does not verify: use the `OutputFormat` property. This applies to Pdf requests too and is a breaking change for a pipeline that passed such a parameter before (CHANGELOG, Breaking).
 
 ```yaml
 transformations:

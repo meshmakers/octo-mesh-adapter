@@ -122,6 +122,66 @@ public class PipelineDeployMethodClientTests
         Assert.DoesNotContain("assets.example.com", message);
     }
 
+    // ------------------------------------------------------------------ AB#10404: refused URIs
+
+    [Theory]
+    [InlineData("http://leakhost.example.com/")]
+    [InlineData("HTTP://asset-repo.octo.svc/")]
+    [InlineData("https://leakuser:leakpw@assets.example.com/")]
+    [InlineData(@"https://assets.example.com\evil/")]
+    [InlineData(" https://assets.example.com/ ")]
+    public void ARefusedUri_IsNeitherTheMethodPathNorTheRestPath_AndCreateNeverNamesTheValue(string uri)
+    {
+        var factory = Factory(uri);
+
+        Assert.False(factory.IsConfigured);
+        Assert.True(factory.IsRefused);
+        Assert.NotNull(factory.RefusalReason);
+        var e = Assert.Throws<InvalidOperationException>(() => factory.Create("t1", "token"));
+        Assert.Contains("refused (value not shown)", e.Message);
+        Assert.DoesNotContain("leak", e.Message);
+        Assert.DoesNotContain("assets.example.com", e.Message);
+    }
+
+    [Theory]
+    [InlineData("http://octo-mesh-asset-rep-services.octo.svc.cluster.local/")]
+    [InlineData("http://octo-mesh-asset-rep-services.octo.svc/")]
+    [InlineData("http://asset-repo:8080/")]
+    [InlineData("https://assets.example.com:8443/base/")]
+    public void AClusterInternalOrHttpsUri_IsTheMethodPath(string uri)
+    {
+        var factory = Factory(uri);
+
+        Assert.True(factory.IsConfigured);
+        Assert.False(factory.IsRefused);
+        Assert.Null(factory.RefusalReason);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void AnUnsetUri_IsNotRefused(string? uri)
+    {
+        Assert.False(Factory(uri).IsRefused);
+    }
+
+    [Theory]
+    [InlineData("http://leakhost.example.com/", "must use https")]
+    [InlineData("https://leakuser:leakpw@assets.example.com/", "without user info")]
+    public async Task StartupLogsOneErrorLineForARefusedUri_NeverTheValue(string uri, string reasonPart)
+    {
+        var logger = new CapturingLogger();
+
+        await new PipelineDeployPathStartupLog(Factory(uri), logger).StartAsync(CancellationToken.None);
+
+        var (level, message) = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Error, level);
+        Assert.StartsWith(PipelineDeployPathStartupLog.RefusedPathMessagePrefix, message);
+        Assert.Contains(reasonPart, message);
+        Assert.DoesNotContain("leak", message);
+        Assert.DoesNotContain("assets.example.com", message);
+    }
+
     private static ServiceAccountPipelineDeployMethodFactory Factory(string? uri) =>
         new(Options.Create(new AdapterOptions { AssetRepositoryServicesUri = uri }));
 

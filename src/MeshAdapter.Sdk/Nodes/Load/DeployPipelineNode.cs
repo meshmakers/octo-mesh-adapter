@@ -146,6 +146,17 @@ internal class DeployPipelineNode(
             return;
         }
 
+        // AB#10404: an asset repository URI that breaks the https-unless-cluster-internal rule is refused before the
+        // service account's token is even acquired: no token goes to that URI, and there is no silent fallback to the
+        // REST call either (the operator meant the method path). The message never carries the value.
+        if (deployMethodFactory.IsRefused)
+        {
+            nodeContext.Error(
+                $"Pipeline {targetPipelineRtId} is not deployed: Adapter:AssetRepositoryServicesUri is refused " +
+                $"(value not shown): {deployMethodFactory.RefusalReason}.");
+            return;
+        }
+
         // AB#8699: the controller call runs as exactly the configured service account. Its token is
         // RETURNED and handed to a client of its own — never written into the process-wide
         // IServiceClientAccessToken, which is the adapter's own identity and shared by every pipeline.

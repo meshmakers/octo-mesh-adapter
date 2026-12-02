@@ -4,6 +4,10 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Security
+
+- AB#10404: the asset repository URI `DeployPipeline@1` sends the service account's token to must be https unless the host is cluster-internal (`*.svc`, `*.svc.cluster.local`, bare service name); the host has only letters, digits, `.` and `-` with an optional numeric port, no user info, query, fragment or blank. The chart refuses other values at render time (also a per-adapter ValueOverride of `assetRepositoryServiceUri`); the adapter refuses a value set outside the chart: one ERROR line at startup without the value, and the node fails without acquiring or sending the token and without falling back to REST. Same rule as the operator chart (octo-helm-core #56) and the communication operator.
+
 ### Added
 
 - `DeployPipeline@1` deploys through the CK method `System.Communication/Pipeline.Deploy-1` when the adapter knows its

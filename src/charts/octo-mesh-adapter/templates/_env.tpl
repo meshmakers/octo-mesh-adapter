@@ -290,7 +290,7 @@
 */}}
 {{- with .Values.assetRepositoryServiceUri }}
 {{- if not (regexMatch "^https?://[^/\\s?#@]+(/[^\\s?#]*)?$" (toString .)) }}
-{{- fail (printf "assetRepositoryServiceUri must be an absolute http(s) URL without user info, query or fragment, got %q" (toString .)) }}
+{{- fail "assetRepositoryServiceUri is invalid: it must be an absolute http(s) URL without user info, query, fragment or blanks (the value is not printed, it may carry credentials)" }}
 {{- end }}
 - name: OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI
   value: {{ . | quote }}

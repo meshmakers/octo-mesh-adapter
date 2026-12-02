@@ -173,12 +173,20 @@ expect_contains "assetRepositoryServiceUri set" "$with_assets" '"http://octo-mes
 # 10. Not an absolute http(s) URL, or one with user info, a query, a fragment or text after a blank: the render fails.
 for bad in octo-asset-repo ftp://assets.example.com/ 'https://user:pw@assets.example.com/' \
   'https://assets.example.com/?x=1' 'https://assets.example.com/#f' 'https://assets.example.com/ trailing'; do
-  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "assetRepositoryServiceUri=$bad" >/dev/null 2>&1; then
+  if err="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "assetRepositoryServiceUri=$bad" 2>&1 >/dev/null)"; then
     fail "assetRepositoryServiceUri '$bad': the render must fail"
   else
     pass
+    # The error names the setting and the reason, never the rejected value (it may carry user info).
+    expect_contains "assetRepositoryServiceUri '$bad' error" "$err" "assetRepositoryServiceUri is invalid"
+    expect_absent "assetRepositoryServiceUri '$bad' error" "$err" "$bad"
   fi
 done
+# The user-info case once more on its own: neither the password nor the user may reach the Helm error.
+err="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" \
+  --set-string 'assetRepositoryServiceUri=https://leakuser:leakpw@assets.example.com/' 2>&1 >/dev/null || true)"
+expect_absent "assetRepositoryServiceUri user-info error" "$err" "leakpw"
+expect_absent "assetRepositoryServiceUri user-info error" "$err" "leakuser"
 
 echo "  $((checks - failures))/$checks checks passed"
 if ((failures > 0)); then

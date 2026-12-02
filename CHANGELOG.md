@@ -12,6 +12,16 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   refused call (`METHOD_FORBIDDEN`) or a declared error fails the node with the method's code and message. Chart:
   `OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI` is rendered only when set; a value that is not an absolute http(s) URL
   fails the render (`tests/chart/test-chart.sh`). Needs octo-communication-sdk with `AdapterOptions.AssetRepositoryServicesUri`.
+
+- AB#10274: tests pin that every non-system pipeline session (verified caller, service account, caller-less fall-back to
+  the service account) carries no principal kind and no write channel, from the identity resolver through to the session
+  the node opens. System.Communication 4.22.0 relies on it: its workload and Helm repository types refuse a non-system
+  session without `Interactive` or `Client` (message 144). System sessions (`identity: System`, `ApplyChanges@1`, a pipeline
+  without a service account) are not restricted by `writeAccess`; the controller's deploy-time elevation gate covers them.
+  Setting a principal kind for pipeline sessions has to be decided together with those types
+  (`PipelineIdentityMatrixTests.APipelineSession_CarriesNoPrincipalKind`,
+  `MeshEtlContextIdentitySelectionTests.NonSystemIdentities_PassTheResolversContextOnUnchanged`).
+
 - AB#10172 (Feature AB#8674): the mesh adapter offers `PostgreSqlWrite@1` of `Meshmakers.Octo.Sdk.PostgreSqlNodes`
   (communication SDK): upsert or delete rows of an external PostgreSQL table by key columns, one batch in one
   transaction. An error rolls the batch back and fails the execution with the SQLSTATE. The password reaches no log,

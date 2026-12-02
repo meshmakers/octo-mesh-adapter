@@ -159,6 +159,35 @@ else
   pass
 fi
 
+echo "octo-mesh-adapter chart: asset repository URI (AB#9563)"
+
+# 8. Default: no variable, so DeployPipeline@1 keeps the REST call of the communication controller.
+expect_absent "assetRepositoryServiceUri default" "$dedicated" "OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI"
+
+# 9. Set: rendered as a plain value; the node then deploys through Pipeline.Deploy-1.
+with_assets="$(render dedicated -f "$here/dedicated-values.yaml" \
+  --set assetRepositoryServiceUri=http://octo-mesh-asset-rep-services.octo.svc.cluster.local/)"
+expect_contains "assetRepositoryServiceUri set" "$with_assets" "OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI"
+expect_contains "assetRepositoryServiceUri set" "$with_assets" '"http://octo-mesh-asset-rep-services.octo.svc.cluster.local/"'
+
+# 10. Not an absolute http(s) URL, or one with user info, a query, a fragment or text after a blank: the render fails.
+for bad in octo-asset-repo ftp://assets.example.com/ 'https://user:pw@assets.example.com/' \
+  'https://assets.example.com/?x=1' 'https://assets.example.com/#f' 'https://assets.example.com/ trailing'; do
+  if err="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "assetRepositoryServiceUri=$bad" 2>&1 >/dev/null)"; then
+    fail "assetRepositoryServiceUri '$bad': the render must fail"
+  else
+    pass
+    # The error names the setting and the reason, never the rejected value (it may carry user info).
+    expect_contains "assetRepositoryServiceUri '$bad' error" "$err" "assetRepositoryServiceUri is invalid"
+    expect_absent "assetRepositoryServiceUri '$bad' error" "$err" "$bad"
+  fi
+done
+# The user-info case once more on its own: neither the password nor the user may reach the Helm error.
+err="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" \
+  --set-string 'assetRepositoryServiceUri=https://leakuser:leakpw@assets.example.com/' 2>&1 >/dev/null || true)"
+expect_absent "assetRepositoryServiceUri user-info error" "$err" "leakpw"
+expect_absent "assetRepositoryServiceUri user-info error" "$err" "leakuser"
+
 echo "  $((checks - failures))/$checks checks passed"
 if ((failures > 0)); then
   exit 1

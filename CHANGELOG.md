@@ -6,6 +6,13 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Added
 
+- `DeployPipeline@1` deploys through the CK method `System.Communication/Pipeline.Deploy-1` when the adapter knows its
+  asset repository (`Adapter:AssetRepositoryServicesUri`, chart value `assetRepositoryServiceUri`, AB#9563); without it
+  the REST call stays exactly as before (per adapter, no global flag; one INFO line at startup names the path). A
+  refused call (`METHOD_FORBIDDEN`) or a declared error fails the node with the method's code and message. Chart:
+  `OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI` is rendered only when set; a value that is not an absolute http(s) URL
+  fails the render (`tests/chart/test-chart.sh`). Needs octo-communication-sdk with `AdapterOptions.AssetRepositoryServicesUri`.
+
 - AB#10289 (Feature AB#8682): `GenerateAndStoreReport@1` has the optional property `outputFormat` (`Pdf` default,
   `PdfA`, `Xlsx`, `Docx`, case-insensitive; null or left out is `Pdf`). Pdf sends no parameter, as before. Any other
   format is sent as `outputFormat` and the report service must confirm exactly that format; a missing, null or
@@ -13,6 +20,7 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   fail the execution with an error naming the format and the cause, and nothing is stored at `targetPath`. For Pdf
   the earlier behaviour is unchanged (HTTP errors are logged and stop the branch). A report parameter named
   `outputFormat` is refused (see Breaking).
+
 - AB#10274: tests pin that every non-system pipeline session (verified caller, service account, caller-less fall-back to
   the service account) carries no principal kind and no write channel, from the identity resolver through to the session
   the node opens. System.Communication 4.22.0 relies on it: its workload and Helm repository types refuse a non-system

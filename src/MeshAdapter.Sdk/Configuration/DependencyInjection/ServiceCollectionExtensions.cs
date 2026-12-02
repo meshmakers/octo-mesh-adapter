@@ -205,6 +205,10 @@ public static class ServiceCollectionExtensions
         // AB#8699: DeployPipeline@1 calls the controller as its service account with a client of its own,
         // so the account's token never enters the process-wide holder below.
         services.AddSingleton<IServiceAccountCommunicationClientFactory, ServiceAccountCommunicationClientFactory>();
+        // AB#9563: with Adapter:AssetRepositoryServicesUri set, DeployPipeline@1 deploys through the CK method
+        // Pipeline.Deploy-1 instead (per adapter, no global flag); one INFO line at startup names the path.
+        services.AddSingleton<IServiceAccountPipelineDeployMethodFactory, ServiceAccountPipelineDeployMethodFactory>();
+        services.AddHostedService<PipelineDeployPathStartupLog>();
         services.AddSingleton<ICommunicationServiceClientAccessToken>(provider =>
             (ICommunicationServiceClientAccessToken)provider.GetRequiredService<IServiceClientAccessToken>());
         services.AddCkModelSystemNotificationV2();

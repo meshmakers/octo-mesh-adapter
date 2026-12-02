@@ -166,16 +166,19 @@ expect_absent "assetRepositoryServiceUri default" "$dedicated" "OCTO_ADAPTER__AS
 
 # 9. Set: rendered as a plain value; the node then deploys through Pipeline.Deploy-1.
 with_assets="$(render dedicated -f "$here/dedicated-values.yaml" \
-  --set assetRepositoryServiceUri=https://octo-asset-repo-services.octo.svc.cluster.local:5001/)"
+  --set assetRepositoryServiceUri=http://octo-mesh-asset-rep-services.octo.svc.cluster.local/)"
 expect_contains "assetRepositoryServiceUri set" "$with_assets" "OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI"
-expect_contains "assetRepositoryServiceUri set" "$with_assets" '"https://octo-asset-repo-services.octo.svc.cluster.local:5001/"'
+expect_contains "assetRepositoryServiceUri set" "$with_assets" '"http://octo-mesh-asset-rep-services.octo.svc.cluster.local/"'
 
-# 10. Not an absolute URL: the render fails.
-if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set assetRepositoryServiceUri=octo-asset-repo >/dev/null 2>&1; then
-  fail "assetRepositoryServiceUri relative: the render must fail"
-else
-  pass
-fi
+# 10. Not an absolute http(s) URL, or one with user info, a query, a fragment or text after a blank: the render fails.
+for bad in octo-asset-repo ftp://assets.example.com/ 'https://user:pw@assets.example.com/' \
+  'https://assets.example.com/?x=1' 'https://assets.example.com/#f' 'https://assets.example.com/ trailing'; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "assetRepositoryServiceUri=$bad" >/dev/null 2>&1; then
+    fail "assetRepositoryServiceUri '$bad': the render must fail"
+  else
+    pass
+  fi
+done
 
 echo "  $((checks - failures))/$checks checks passed"
 if ((failures > 0)); then

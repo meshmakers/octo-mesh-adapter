@@ -76,7 +76,8 @@ communicationControllerServiceUri: ""
 reportingServiceUri: ""
 
 # Base URI of the asset repository services (AB#9563), e.g.
-# "https://octo-asset-repo-services.octo.svc.cluster.local:5001/". The communication operator projects
+# "http://octo-mesh-asset-rep-services.octo.svc.cluster.local/" (octo-mesh service <release>-asset-rep-services,
+# port 80). The communication operator projects
 # the cluster's value (OperatorOptions.AssetRepositoryServiceUri). When set, DeployPipeline@1 deploys
 # through the CK method System.Communication/Pipeline.Deploy-1 (GraphQL of the asset repository);
 # when empty, no variable is rendered and the node keeps the REST call of the communication controller.

@@ -101,7 +101,10 @@ public class PipelineDeployMethodClientTests
     {
         var client = Factory("https://assets.example.com/").Create("deploy-tenant", "token");
 
-        Assert.IsType<PipelineDeployMethodClient>(client);
+        var methodClient = Assert.IsType<PipelineDeployMethodClient>(client);
+        var tenantClient = Assert.IsType<TenantClient>(methodClient.Tenant);
+        Assert.Equal("https://assets.example.com/", tenantClient.Options.EndpointUri);
+        Assert.Equal("deploy-tenant", tenantClient.Options.TenantId);
     }
 
     [Theory]

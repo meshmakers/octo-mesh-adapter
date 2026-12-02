@@ -33,6 +33,9 @@ internal interface IPipelineDeployMethod
 internal sealed class PipelineDeployMethodClient(ITenantClient tenantClient)
     : CkMethodClientBase(tenantClient), IPipelineDeployMethod
 {
+    /// <summary>The tenant client the calls go through (the factory's endpoint and tenant; read by tests).</summary>
+    internal ITenantClient Tenant => TenantClient;
+
     /// <summary>Qualified id of the CK method.</summary>
     public const string DeployMethodId = "System.Communication/Pipeline.Deploy-1";
 

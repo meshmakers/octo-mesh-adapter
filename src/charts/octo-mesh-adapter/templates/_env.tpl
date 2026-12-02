@@ -289,8 +289,8 @@
   node deploys through the CK method Pipeline.Deploy-1. The switch is per adapter, no global flag.
 */}}
 {{- with .Values.assetRepositoryServiceUri }}
-{{- if not (regexMatch "^https?://[^/[:space:]]+" .) }}
-{{- fail (printf "assetRepositoryServiceUri must be an absolute http(s) URL, got '%s'" .) }}
+{{- if not (regexMatch "^https?://[^/\\s?#@]+(/[^\\s?#]*)?$" (toString .)) }}
+{{- fail (printf "assetRepositoryServiceUri must be an absolute http(s) URL without user info, query or fragment, got %q" (toString .)) }}
 {{- end }}
 - name: OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI
   value: {{ . | quote }}

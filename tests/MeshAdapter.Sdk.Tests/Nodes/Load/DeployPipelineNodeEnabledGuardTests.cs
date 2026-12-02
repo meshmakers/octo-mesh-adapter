@@ -309,6 +309,26 @@ public class DeployPipelineNodeEnabledGuardTests : SessionNodeTestBase
         A.CallTo(() => _next(_dataContext, _nodeContext)).MustHaveHappenedOnceExactly();
     }
 
+    // ------------------------------------------------------------------ AB#10404: refused asset repository URI
+
+    [Fact]
+    public async Task WithARefusedAssetRepositoryUri_NothingIsDeployed_AndNoTokenIsAcquired()
+    {
+        // A plain-http public URI (set outside every chart) must not receive the service account's token, and the
+        // node must not fall back to the REST call either: it fails before the token is acquired.
+        A.CallTo(() => _methodFactory.IsRefused).Returns(true);
+        A.CallTo(() => _methodFactory.RefusalReason).Returns("it must use https");
+        GivenTargetPipeline(enabled: true);
+
+        await RunAsync();
+
+        A.CallTo(_tokenService).MustNotHaveHappened();
+        A.CallTo(() => _methodFactory.Create(A<string>._, A<string>._)).MustNotHaveHappened();
+        AnyDeployPipelineCall().MustNotHaveHappened();
+        A.CallTo(() => _next(_dataContext, _nodeContext)).MustNotHaveHappened();
+        TheNodeFailedWith("Adapter:AssetRepositoryServicesUri is refused (value not shown): it must use https");
+    }
+
     private void TheNodeFailedWith(string codeAndMessage) =>
         A.CallTo(() => _logger.Error(A<string>._, A<string>._, A<string>.That.Contains(codeAndMessage),
             A<object[]>._)).MustHaveHappenedOnceExactly();

@@ -188,6 +188,70 @@ err="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" \
 expect_absent "assetRepositoryServiceUri user-info error" "$err" "leakpw"
 expect_absent "assetRepositoryServiceUri user-info error" "$err" "leakuser"
 
+# 11. AB#10404: the adapter sends its service-account token to this URL, and the value comes from the operator's
+#     cluster context or a per-adapter ValueOverride (both are plain Helm values here). Same invariant as the operator
+#     chart (octo-helm-core #56): https unless the host is cluster-internal. One render per abuse case (reference:
+#     Ariadne's bypass probes on #56, AB#9563 comment 6718198). Each value goes through a values file as a YAML
+#     double-quoted scalar, so a backslash or a newline reaches the chart unchanged (--set-string swallows them).
+asset_values="$(mktemp "${TMPDIR:-/tmp}/ab10404-asset-values.XXXXXX")"
+trap 'rm -f "$asset_values"' EXIT
+render_asset() { # $1 = YAML double-quoted scalar body; prints stderr of a failed render, exit code of helm
+  printf 'assetRepositoryServiceUri: "%s"\n' "$1" >"$asset_values"
+  helm template dedicated "$chart" -f "$here/dedicated-values.yaml" -f "$asset_values" 2>&1 >/dev/null
+}
+expect_refused() { # $1 = label, $2 = YAML scalar body, $3 = a part of the value that must not reach the error
+  local err
+  if err="$(render_asset "$2")"; then
+    fail "assetRepositoryServiceUri $1: the render must fail"
+  else
+    pass
+    expect_contains "assetRepositoryServiceUri $1 error" "$err" "assetRepositoryServiceUri is invalid"
+    expect_absent "assetRepositoryServiceUri $1 error" "$err" "$3"
+  fi
+}
+expect_accepted() { # $1 = label, $2 = value (no YAML escapes)
+  local out
+  printf 'assetRepositoryServiceUri: "%s"\n' "$2" >"$asset_values"
+  if out="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" -f "$asset_values" 2>/dev/null)"; then
+    pass
+    expect_env "assetRepositoryServiceUri $1" "$out" OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI "$2"
+  else
+    fail "assetRepositoryServiceUri $1: the render must succeed"
+  fi
+}
+
+expect_refused "plain http to a public host" "http://leakhost.example.com/" "leakhost"
+expect_refused ".svc as a middle label of a public name" "http://a.svc.leakhost.com/" "leakhost"
+expect_refused "cluster suffix, port, then a public name" "http://a.svc.cluster.local:80.leakhost.com/" "leakhost"
+expect_refused "backslash in the host (http)" 'http://svc.ns.svc\\leakhost.com/' "leakhost"
+expect_refused "backslash in the host (https)" 'https://assets.example.com\\leakhost/' "leakhost"
+expect_refused "two ports" "http://leakhost.svc:80:80/" "leakhost"
+expect_refused "trailing dot" "http://leakhost.svc./" "leakhost"
+expect_refused "empty label" "http://leakhost..svc/" "leakhost"
+expect_refused "label starting with -" "http://-leakhost.svc/" "leakhost"
+expect_refused "percent-encoded dot" "http://leakhost%2esvc/" "leakhost"
+expect_refused ".svc only in the path" "http://leakhost.example.com/x.svc" "leakhost"
+expect_refused "upper-case label" "http://Leakhost.octo.svc/" "Leakhost"
+expect_refused "upper-case scheme" "HTTP://leakhost.octo.svc/" "leakhost"
+expect_refused "one slash only" "http:/leakhost.octo.svc/" "leakhost"
+expect_refused "blank in the host" "http://leak host.octo.svc/" "leak host"
+expect_refused "empty host (http)" "http://:8099/" ":8099"
+expect_refused "empty host (https)" "https://:8443/" ":8443"
+expect_refused "IPv6 literal (http)" "http://[::1]/" "[::1]"
+expect_refused "IPv6 literal (https)" "https://[2001:db8::99]/" "2001:db8::99"
+expect_refused "non-numeric port" "http://leakhost.octo.svc:abc/" "leakhost"
+expect_refused "integer IPv4 literal" "http://3405803783/" "3405803783"
+expect_refused "hex IPv4 literal" "http://0xcb007107/" "0xcb007107"
+expect_refused "user info over http" "http://leakuser:leakpw@asset-repo.octo.svc/" "leakpw"
+expect_refused "user info over https (user)" "https://leakuser:leakpw@assets.example.com/" "leakuser"
+expect_refused "query" "https://leakhost.example.com/?x=1" "leakhost"
+expect_refused "fragment" "https://leakhost.example.com/#f" "leakhost"
+expect_refused "trailing newline" 'http://leakhost.octo.svc/\n' "leakhost"
+expect_accepted "https to a public host with port and path" "https://assets.example.com:8443/base/"
+expect_accepted "http to *.svc.cluster.local" "http://octo-mesh-asset-rep-services.octo.svc.cluster.local/"
+expect_accepted "http to *.svc" "http://octo-mesh-asset-rep-services.octo.svc/"
+expect_accepted "http to a bare service name with port" "http://asset-repo:8080/"
+
 echo "  $((checks - failures))/$checks checks passed"
 if ((failures > 0)); then
   exit 1

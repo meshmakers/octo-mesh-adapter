@@ -188,6 +188,7 @@ public class GenerateAndStoreReportNodeTests : NodeTestBase
     [InlineData(null)]
     [InlineData("Pdf")]
     [InlineData("Docx")]
+    [InlineData("PdfA")]
     public async Task OtherFormat_WithAMissingOrDifferentConfirmation_FailsTheExecution_AndStoresNothing(string? confirmed)
     {
         var (dataContext, nodeContext, next) = PrepareTest(Config() with { OutputFormat = ReportOutputFormatDto.Xlsx });
@@ -199,7 +200,15 @@ public class GenerateAndStoreReportNodeTests : NodeTestBase
 
         Assert.Contains("'Xlsx'", ex.Message);
         Assert.Contains(confirmed == null ? "no output format" : $"'{confirmed}'", ex.Message);
-        Assert.Contains("too old", ex.Message);
+        if (confirmed is null or "Pdf")
+        {
+            Assert.Contains("too old", ex.Message);
+        }
+        else
+        {
+            Assert.DoesNotContain("too old", ex.Message);
+            Assert.Contains("not in the requested format", ex.Message);
+        }
         A.CallTo(() => dataContext.Set(A<string>._, A<JsonNode?>._, A<DocumentModes>._,
             A<ValueKinds>._, A<TargetValueWriteModes>._)).MustNotHaveHappened();
         A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();

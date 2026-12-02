@@ -1478,7 +1478,7 @@ valid, unless a report parameter is named `outputFormat` (see below). Any other 
 exactly that format in its answer (`outputFormat` next to `fileSystemRtId` and `reportUri`). An answer with no, a
 different, or a null confirmation (or one that is not JSON) fails the pipeline execution with a message naming the
 requested format and the confirmed one when it is a known format name: an older report service ignores the parameter and stores a PDF, and that must not
-pass as a workbook. Nothing is written to `TargetPath` in that case. For a non-Pdf format every failed request fails the execution as well: any non-success status (400 for an unknown format, 401/403, 500, ...)
+pass as a workbook. Only a missing or a `Pdf` confirmation adds the hint to update the report service; another confirmed format says the stored file is not in the requested format. Nothing is written to `TargetPath` in that case. For a non-Pdf format every failed request fails the execution as well: any non-success status (400 for an unknown format, 401/403, 500, ...)
 or an exception while sending or reading (an HTTP timeout included; a real cancellation excepted) throws an error naming the requested format, the status and the service's
 message, writes nothing to `TargetPath` and does not call the next node. The error says what is known: a failure while preparing the request
 (for example an unreadable parameter path) says nothing was sent;

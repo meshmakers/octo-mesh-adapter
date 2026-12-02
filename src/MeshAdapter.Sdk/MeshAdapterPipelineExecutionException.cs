@@ -827,16 +827,25 @@ internal class MeshAdapterPipelineExecutionException : PipelineExecutionExceptio
         string? confirmed)
     {
         // Only a known format name is quoted: the value comes from the service answer and is otherwise unchecked.
+        ReportOutputFormatDto? known = confirmed != null && !int.TryParse(confirmed, out _) &&
+                                       Enum.TryParse<ReportOutputFormatDto>(confirmed, true, out var parsed) &&
+                                       Enum.IsDefined(parsed)
+            ? parsed
+            : null;
         var confirmation = confirmed == null
             ? "no output format"
-            : !int.TryParse(confirmed, out _) &&
-              Enum.TryParse<ReportOutputFormatDto>(confirmed, true, out var known) && Enum.IsDefined(known)
+            : known != null
                 ? $"output format '{known}'"
                 : "an output format value that is no known format name";
+        // Only a missing or a Pdf confirmation points to a service that does not know the parameter.
+        var hint = confirmed == null || known == ReportOutputFormatDto.Pdf
+            ? "The report service is most likely too old to render this format and stored a PDF instead; update " +
+              "the report service or set OutputFormat to Pdf."
+            : "The stored file is not in the requested format; check the report service before running the " +
+              "pipeline again.";
         return new MeshAdapterPipelineExecutionException(
             $"[{nodeContext.NodePath}]: The report was requested in output format '{requested}', but the report " +
-            $"service confirmed {confirmation}. The report service is most likely too old to render this format " +
-            "and stored a PDF instead; update the report service or set OutputFormat to Pdf.");
+            $"service confirmed {confirmation}. {hint}");
     }
 
     public static Exception ReportFileNamePrefixMissing(INodeContext nodeContext)

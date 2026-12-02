@@ -13,6 +13,14 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   `OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI` is rendered only when set; a value that is not an absolute http(s) URL
   fails the render (`tests/chart/test-chart.sh`). Needs octo-communication-sdk with `AdapterOptions.AssetRepositoryServicesUri`.
 
+- AB#10289 (Feature AB#8682): `GenerateAndStoreReport@1` has the optional property `outputFormat` (`Pdf` default,
+  `PdfA`, `Xlsx`, `Docx`, case-insensitive; null or left out is `Pdf`). Pdf sends no parameter, as before. Any other
+  format is sent as `outputFormat` and the report service must confirm exactly that format; a missing, null or
+  different confirmation, any failed request (status, exception, timeout) and a failure while processing the answer
+  fail the execution with an error naming the format and the cause, and nothing is stored at `targetPath`. For Pdf
+  the earlier behaviour is unchanged (HTTP errors are logged and stop the branch). A report parameter named
+  `outputFormat` is refused (see Breaking).
+
 - AB#10274: tests pin that every non-system pipeline session (verified caller, service account, caller-less fall-back to
   the service account) carries no principal kind and no write channel, from the identity resolver through to the session
   the node opens. System.Communication 4.22.0 relies on it: its workload and Helm repository types refuse a non-system
@@ -21,7 +29,6 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   Setting a principal kind for pipeline sessions has to be decided together with those types
   (`PipelineIdentityMatrixTests.APipelineSession_CarriesNoPrincipalKind`,
   `MeshEtlContextIdentitySelectionTests.NonSystemIdentities_PassTheResolversContextOnUnchanged`).
-
 - AB#10172 (Feature AB#8674): the mesh adapter offers `PostgreSqlWrite@1` of `Meshmakers.Octo.Sdk.PostgreSqlNodes`
   (communication SDK): upsert or delete rows of an external PostgreSQL table by key columns, one batch in one
   transaction. An error rolls the batch back and fails the execution with the SQLSTATE. The password reaches no log,
@@ -43,6 +50,10 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Breaking
 
+- `GenerateAndStoreReport@1` refuses a report parameter named `outputFormat` (any case) with a configuration error,
+  for every output format (AB#10289). The report service now reads `outputFormat` as the output format, so such a
+  parameter would select a format the node does not verify. Migration: set the node property `outputFormat`, or rename
+  the report parameter in the report definition and the pipeline.
 - `IServiceAccountTokenService.AcquireServiceAccountIdentityAsync(credentials, cancellationToken)` now requires the
   pipeline's tenant: `AcquireServiceAccountIdentityAsync(credentials, pipelineTenantId, cancellationToken)` (AB#9776,
   security: the roles of a foreign tenant must never be applied to the pipeline's repository; an empty value or

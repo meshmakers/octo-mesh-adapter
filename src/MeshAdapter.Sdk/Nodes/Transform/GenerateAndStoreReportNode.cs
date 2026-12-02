@@ -7,6 +7,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 using Meshmakers.Common.Shared;
+using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 using Meshmakers.Octo.Sdk.MeshAdapter.Configuration;
 using Meshmakers.Octo.Sdk.ServiceClient;
@@ -55,6 +56,19 @@ public class GenerateAndStoreReportNode(
             return;
         }
 
+        // The default format is never sent: a request without the parameter is what every report service accepts.
+        var requestedFormat = c.OutputFormat ?? ReportOutputFormatDto.Pdf;
+        var isNonDefaultFormat = requestedFormat != ReportOutputFormatDto.Pdf;
+
+        // Thrown after the try block: its catch-all would otherwise log the failure and end the node quietly, and
+        // nodeContext.Error alone does not fail the execution. Only set for a non-Pdf request: a Pdf request keeps
+        // logging the error and stopping the branch, exactly as before the output format existed.
+        Exception? outputFormatFailure = null;
+
+        // Where a failure happened decides what it means: while preparing nothing was sent, while requesting the
+        // report request failed, after the answer the service has already stored the report.
+        var phase = ReportPhase.Preparing;
+
         try
         {
             var isRelatedCkTypeConfigured = CkTypeIdHelper.TryResolveRtCkTypeId(c.RelatedCkTypeId, c.RelatedCkTypeIdPath, dataContext,
@@ -75,6 +89,11 @@ public class GenerateAndStoreReportNode(
                           $"&reportFileNamePrefix={c.ReportFileNamePrefix}&relatedEntityId={relatedCkTypeId}@{relatedRtId}";
             }
 
+            if (isNonDefaultFormat)
+            {
+                url += $"&outputFormat={requestedFormat}";
+            }
+
             url += AppendReportParameters(dataContext, nodeContext, c.ReportParameters);
 
             nodeContext.Debug("Making HTTP POST request to {0}", url);
@@ -93,13 +112,18 @@ public class GenerateAndStoreReportNode(
             }
             else
             {
+                // A service that echoes the request in an error body must not leak the token into the log or the
+                // failure message.
+                nodeContext.RegisterSecret(accessToken);
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
             }
 
             // Send the request
+            phase = ReportPhase.Requesting;
             using var response = await httpClient.SendAsync(request);
 
             var responseContent = await response.Content.ReadAsStringAsync();
+            phase = ReportPhase.Answered;
 
             if (response.IsSuccessStatusCode)
             {
@@ -121,8 +145,25 @@ public class GenerateAndStoreReportNode(
                     // this is fine, the response is not JSON
                 }
 
-                // Store response in data context at the configured path
-                if (responseJson != null)
+                if (isNonDefaultFormat)
+                {
+                    var confirmed = GetConfirmedOutputFormat(responseJson);
+                    if (!string.Equals(confirmed, requestedFormat.ToString(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        // An older report service ignores the parameter and stores a PDF; passing that on as the
+                        // requested format would hand a PDF to a pipeline that asked for e.g. a workbook.
+                        outputFormatFailure = MeshAdapterPipelineExecutionException.ReportOutputFormatNotConfirmed(
+                            nodeContext, requestedFormat.ToString(), confirmed);
+                    }
+                }
+
+                // Store response in data context at the configured path; a mismatching answer does not describe
+                // the requested report and is not stored
+                if (outputFormatFailure != null)
+                {
+                    // fails after the try block
+                }
+                else if (responseJson != null)
                 {
                     dataContext.Set(c.TargetPath, responseJson, c.DocumentMode, c.TargetValueKind,
                         c.TargetValueWriteMode);
@@ -140,22 +181,99 @@ public class GenerateAndStoreReportNode(
                     "token for tenant '{1}' with the octo_api scope (AB#7581). Token present: {2}. Response: {3}",
                     response.StatusCode, meshEtlContext.TenantId, !string.IsNullOrWhiteSpace(accessToken),
                     responseContent);
-                return;
+                if (!isNonDefaultFormat)
+                {
+                    return;
+                }
+
+                outputFormatFailure = MeshAdapterPipelineExecutionException.ReportRequestFailed(nodeContext,
+                    requestedFormat.ToString(), $"{(int)response.StatusCode} {response.StatusCode}", responseContent);
             }
             else
             {
                 nodeContext.Error("HTTP request failed. Status: {0}, Response: {1}",
                     response.StatusCode, responseContent);
-                return;
+                if (!isNonDefaultFormat)
+                {
+                    return;
+                }
+
+                outputFormatFailure = MeshAdapterPipelineExecutionException.ReportRequestFailed(nodeContext,
+                    requestedFormat.ToString(), $"{(int)response.StatusCode} {response.StatusCode}", responseContent);
             }
+        }
+        catch (TaskCanceledException ex) when (isNonDefaultFormat && phase == ReportPhase.Requesting)
+        {
+            // The pipeline hands nodes no cancellation token, so a cancelled HTTP call is the client's timeout
+            // (see HttpRequestSender), a failed report request and not a cancellation of the execution.
+            nodeContext.Error(ex, "Error making HTTP request");
+            outputFormatFailure = MeshAdapterPipelineExecutionException.ReportRequestFailed(nodeContext,
+                requestedFormat.ToString(), "timeout",
+                "the report service did not answer before the HTTP client timed out; the report may already be " +
+                "stored, check the target folder before running the pipeline again");
+        }
+        catch (OperationCanceledException) when (isNonDefaultFormat)
+        {
+            // a real cancellation stays a cancellation, it is not a report failure
+            throw;
         }
         catch (Exception ex)
         {
             nodeContext.Error(ex, "Error making HTTP request");
-            return;
+            if (!isNonDefaultFormat)
+            {
+                return;
+            }
+
+            outputFormatFailure = phase switch
+            {
+                ReportPhase.Preparing => MeshAdapterPipelineExecutionException.ReportNotPrepared(nodeContext,
+                    requestedFormat.ToString(), ex.GetType().Name, ex.Message),
+                ReportPhase.Requesting => MeshAdapterPipelineExecutionException.ReportRequestFailed(nodeContext,
+                    requestedFormat.ToString(), ex.GetType().Name, ex.Message,
+                    "The request may have reached the report service, so the report may already be stored; check " +
+                    "the target folder before running the pipeline again"),
+                _ => MeshAdapterPipelineExecutionException.ReportAnsweredButNodeFailed(nodeContext,
+                    requestedFormat.ToString(), ex.GetType().Name, ex.Message)
+            };
+        }
+
+        if (outputFormatFailure != null)
+        {
+            throw outputFormatFailure;
         }
 
         await next(dataContext, nodeContext);
+    }
+
+    /// <summary>
+    /// The output format the report service confirmed, or null when the answer is not a JSON object or does not carry
+    /// a text value in <c>outputFormat</c> (matched case-insensitively).
+    /// </summary>
+    private static string? GetConfirmedOutputFormat(JsonNode? response)
+    {
+        if (response is not JsonObject responseObject)
+        {
+            return null;
+        }
+
+        foreach (var (name, value) in responseObject)
+        {
+            if (string.Equals(name, "outputFormat", StringComparison.OrdinalIgnoreCase) &&
+                value is JsonValue jsonValue && jsonValue.TryGetValue<string>(out var text))
+            {
+                return text;
+            }
+        }
+
+        return null;
+    }
+
+    private enum ReportPhase
+    {
+        Preparing,
+        Requesting,
+        Answered
     }
 
     private static bool ValidateConfiguration(GenerateAndStoreReportNodeConfiguration config, INodeContext nodeContext)
@@ -173,6 +291,12 @@ public class GenerateAndStoreReportNode(
             if (string.IsNullOrWhiteSpace(pathParam.Name))
             {
                 throw MeshAdapterPipelineExecutionException.PathParameterNameMissing(nodeContext);
+            }
+
+            // Would reach the report service as a second outputFormat and select a format the node never verifies.
+            if (string.Equals(pathParam.Name.Trim(), "outputFormat", StringComparison.OrdinalIgnoreCase))
+            {
+                throw MeshAdapterPipelineExecutionException.ReportParameterNameReserved(nodeContext, pathParam.Name);
             }
 
             if (string.IsNullOrWhiteSpace(pathParam.Value) && string.IsNullOrWhiteSpace(pathParam.ValuePath))

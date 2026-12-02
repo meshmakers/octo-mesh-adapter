@@ -230,7 +230,9 @@ public class GenerateAndStoreReportNode(
                 ReportPhase.Preparing => MeshAdapterPipelineExecutionException.ReportNotPrepared(nodeContext,
                     requestedFormat.ToString(), ex.GetType().Name, ex.Message),
                 ReportPhase.Requesting => MeshAdapterPipelineExecutionException.ReportRequestFailed(nodeContext,
-                    requestedFormat.ToString(), ex.GetType().Name, ex.Message),
+                    requestedFormat.ToString(), ex.GetType().Name, ex.Message,
+                    "The request may have reached the report service, so the report may already be stored; check " +
+                    "the target folder before running the pipeline again"),
                 _ => MeshAdapterPipelineExecutionException.ReportAnsweredButNodeFailed(nodeContext,
                     requestedFormat.ToString(), ex.GetType().Name, ex.Message)
             };

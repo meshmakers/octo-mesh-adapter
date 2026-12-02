@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.Common.Services;
@@ -770,7 +771,7 @@ internal class MeshAdapterPipelineExecutionException : PipelineExecutionExceptio
     }
 
     public static Exception ReportRequestFailed(INodeContext nodeContext, string requested, string failure,
-        string? serviceMessage)
+        string? serviceMessage, string? hint = null)
     {
         // The service answers {"errorMessage": ...}; any other body is quoted as it is, shortened.
         // Redacted before it is parsed and cut: a cut could split a registered value so that it is no longer masked.
@@ -799,7 +800,8 @@ internal class MeshAdapterPipelineExecutionException : PipelineExecutionExceptio
 
         return new MeshAdapterPipelineExecutionException(
             $"[{nodeContext.NodePath}]: The report request for output format '{requested}' failed ({failure}): " +
-            $"{(string.IsNullOrWhiteSpace(detail) ? "no message from the report service" : detail)}");
+            $"{(string.IsNullOrWhiteSpace(detail) ? "no message from the report service" : detail)}" +
+            (hint == null ? string.Empty : $". {hint}"));
     }
 
     public static Exception ReportNotPrepared(INodeContext nodeContext, string requested, string failure,
@@ -824,9 +826,13 @@ internal class MeshAdapterPipelineExecutionException : PipelineExecutionExceptio
     public static Exception ReportOutputFormatNotConfirmed(INodeContext nodeContext, string requested,
         string? confirmed)
     {
+        // Only a known format name is quoted: the value comes from the service answer and is otherwise unchecked.
         var confirmation = confirmed == null
             ? "no output format"
-            : $"output format '{confirmed}'";
+            : !int.TryParse(confirmed, out _) &&
+              Enum.TryParse<ReportOutputFormatDto>(confirmed, true, out var known) && Enum.IsDefined(known)
+                ? $"output format '{known}'"
+                : "an output format value that is no known format name";
         return new MeshAdapterPipelineExecutionException(
             $"[{nodeContext.NodePath}]: The report was requested in output format '{requested}', but the report " +
             $"service confirmed {confirmation}. The report service is most likely too old to render this format " +

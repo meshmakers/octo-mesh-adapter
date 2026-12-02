@@ -265,6 +265,25 @@ public class GenerateAndStoreReportNodeTests : NodeTestBase
             CreateNode(next, handler, "adapter-token").ProcessObjectAsync(dataContext, nodeContext));
 
         Assert.Contains("connection refused", ex.Message);
+        Assert.Contains("may already be stored", ex.Message);
+        A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
+    }
+
+    [Theory]
+    [InlineData("adapter-token")]
+    [InlineData("1")]
+    [InlineData("Odt")]
+    public async Task OtherFormat_WithAConfirmationThatIsNoFormatName_NeverQuotesIt(string confirmed)
+    {
+        var (dataContext, nodeContext, next) = PrepareTest(Config() with { OutputFormat = ReportOutputFormatDto.Xlsx });
+        var handler = new SequencedHttpMessageHandler(SequencedHttpMessageHandler.Json(Answer(confirmed)));
+
+        var ex = await Assert.ThrowsAnyAsync<PipelineExecutionException>(() =>
+            CreateNode(next, handler, "adapter-token").ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.DoesNotContain($"'{confirmed}'", ex.Message);
+        Assert.DoesNotContain("adapter-token", ex.Message);
+        Assert.Contains("no known format name", ex.Message);
         A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
     }
 

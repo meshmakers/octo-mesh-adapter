@@ -1467,10 +1467,19 @@ public class ServiceAccountTokenServiceTests
         public const string KeyId = "test-signing-key";
 
         /// <summary>The stub identity service's signing key.</summary>
-        public static readonly RSA SigningKey = RSA.Create(2048);
+        public static readonly RSA SigningKey = CreateKey();
 
         /// <summary>A key the stub does NOT publish - a token signed with it is a forgery.</summary>
-        public static readonly RSA ForeignKey = RSA.Create(2048);
+        public static readonly RSA ForeignKey = CreateKey();
+
+        // RSA.Create generates its key lazily on first use; classes that first use it in parallel would each generate
+        // a different key, so the key is forced here, in the type initializer.
+        private static RSA CreateKey()
+        {
+            var key = RSA.Create(2048);
+            key.ExportParameters(false);
+            return key;
+        }
 
         public static string Jwks()
         {

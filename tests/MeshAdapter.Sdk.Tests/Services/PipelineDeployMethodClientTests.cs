@@ -127,6 +127,9 @@ public class PipelineDeployMethodClientTests
     [Theory]
     [InlineData("http://leakhost.example.com/")]
     [InlineData("HTTP://asset-repo.octo.svc/")]
+    // AB#10420: a bare service name and a short *.svc name over plain http.
+    [InlineData("http://asset-repo:8080/")]
+    [InlineData("http://leakhost.octo.svc/")]
     [InlineData("https://leakuser:leakpw@assets.example.com/")]
     [InlineData(@"https://assets.example.com\evil/")]
     [InlineData(" https://assets.example.com/ ")]
@@ -145,8 +148,7 @@ public class PipelineDeployMethodClientTests
 
     [Theory]
     [InlineData("http://octo-mesh-asset-rep-services.octo.svc.cluster.local/")]
-    [InlineData("http://octo-mesh-asset-rep-services.octo.svc/")]
-    [InlineData("http://asset-repo:8080/")]
+    [InlineData("http://asset-repo.octo.svc.cluster.local:8080/")]
     [InlineData("https://assets.example.com:8443/base/")]
     public void AClusterInternalOrHttpsUri_IsTheMethodPath(string uri)
     {

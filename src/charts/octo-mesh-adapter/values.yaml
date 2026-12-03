@@ -81,6 +81,8 @@ reportingServiceUri: ""
 # the cluster's value (OperatorOptions.AssetRepositoryServiceUri). When set, DeployPipeline@1 deploys
 # through the CK method System.Communication/Pipeline.Deploy-1 (GraphQL of the asset repository);
 # when empty, no variable is rendered and the node keeps the REST call of the communication controller.
+# Plain http only to <service>.<namespace>.svc.cluster.local (AB#10404, AB#10420: no bare service name, no short *.svc
+# name); any other host needs https, the render fails otherwise (also for a per-adapter ValueOverride).
 assetRepositoryServiceUri: ""
 
 # Base URL of the AI service's central-key LLM gateway (AB#8691), e.g.

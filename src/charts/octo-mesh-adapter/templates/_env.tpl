@@ -356,6 +356,36 @@
 {{- /* Helm reads the numbers of a values file as float64 (1000000 would render as 1e+06): render an integer. */}}
 - name: OCTO_RUNTIMEREADGUARD__MAXTAKE
   value: {{ $readGuardMaxTake | int64 | quote }}
+{{- /*
+  AB#10093 - mode of the runtime engine's default writer rule (octo-construction-kit-engine,
+  DataPermissions:DefaultWriters:Mode): a caller without a role of the type's writer set may not write an
+  entity of a type no enforced data policy governs. The communication operator projects the cluster's mode
+  (OperatorOptions.DefaultWriteMode) as dataPermissions.defaultWriteMode; a per-adapter ValueOverride wins.
+  Always rendered (unset, null or "" = AuditOnly, the engine default) so the mode is readable in
+  `kubectl describe pod`. Anything but Off, AuditOnly or Enforce as a string fails the render; an unquoted Off in
+  a values file is the YAML boolean false and fails with a hint instead of silently switching the rule off.
+*/}}
+{{- $dataPermissions := .Values.dataPermissions | default dict }}
+{{- if not (kindIs "map" $dataPermissions) }}
+{{- fail (printf "dataPermissions must be a map with the key defaultWriteMode, got '%v'" $dataPermissions) }}
+{{- end }}
+{{- range $k, $_ := $dataPermissions }}
+{{- if ne $k "defaultWriteMode" }}
+{{- fail (printf "dataPermissions.%s is not a known value: the default writer mode is set only by dataPermissions.defaultWriteMode (Off, AuditOnly or Enforce)" $k) }}
+{{- end }}
+{{- end }}
+{{- $defaultWriteMode := $dataPermissions.defaultWriteMode }}
+{{- if kindIs "bool" $defaultWriteMode }}
+{{- fail (printf "dataPermissions.defaultWriteMode must be Off, AuditOnly or Enforce as a string, got the YAML boolean '%v' (write \"Off\" in quotes)" $defaultWriteMode) }}
+{{- end }}
+{{- if or (kindIs "invalid" $defaultWriteMode) (and (kindIs "string" $defaultWriteMode) (eq $defaultWriteMode "")) }}
+{{- $defaultWriteMode = "AuditOnly" }}
+{{- end }}
+{{- if not (and (kindIs "string" $defaultWriteMode) (has $defaultWriteMode (list "Off" "AuditOnly" "Enforce"))) }}
+{{- fail (printf "dataPermissions.defaultWriteMode must be Off, AuditOnly or Enforce, got '%v'" $defaultWriteMode) }}
+{{- end }}
+- name: OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE
+  value: {{ $defaultWriteMode | quote }}
 {{- if .Values.authUri }}
 - name: OCTO_ADAPTER__AUTHORITYURL
   value: {{ .Values.authUri | quote }}

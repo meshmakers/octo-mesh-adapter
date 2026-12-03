@@ -290,8 +290,15 @@
   AB#10404 - the adapter sends its service-account token to this URL, and the value reaches the chart both from
   the operator's cluster context and from a per-adapter ValueOverride (Path assetRepositoryServiceUri), so the
   chart enforces the same invariant as the operator chart (octo-helm-core #56), the operator and the adapter:
-  https unless the host is cluster-internal (<label>(.<label>)*.svc, <label>(.<label>)*.svc.cluster.local or a
-  bare service name; lower-case DNS labels, the first starting with a letter). The authority is a host of
+  https unless the host is cluster-internal (<service>.<namespace>(.<label>)*.svc.cluster.local; lower-case DNS
+  labels, the first starting with a letter). A bare service name and a short *.svc name are refused, they go
+  through the DNS search domains and can resolve off-cluster.
+  Residual risk the URL cannot close: every name with fewer than ndots (5) dots,
+  <service>.<namespace>.svc.cluster.local included, is first tried with the search domains of the pod and the
+  node, also for an existing Service, so a search domain with a wildcard record can answer before the cluster
+  DNS; an ExternalName Service under that name points at an external host. Prefer https; a cluster domain other
+  than cluster.local needs https.
+  The authority is a host of
   [A-Za-z0-9.-] plus an optional numeric port, so user info, a backslash, a blank, an empty host and an IPv6
   literal fail for https too; the scheme is lower case. The error messages never print the value.
 */}}
@@ -302,8 +309,8 @@
 {{- end }}
 {{- if hasPrefix "http://" $assetRepoUri }}
 {{- $assetRepoHost := regexReplaceAll ":[0-9]+$" (regexReplaceAll "^http://([^/]+).*$" $assetRepoUri "${1}") "" }}
-{{- if not (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?((\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*\\.svc(\\.cluster\\.local)?)?$" $assetRepoHost) }}
-{{- fail "assetRepositoryServiceUri is invalid: it must use https unless the host is cluster-internal (*.svc, *.svc.cluster.local or a bare service name), because the adapter sends its service-account token there (the value is not printed)" }}
+{{- if not (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+\\.svc\\.cluster\\.local$" $assetRepoHost) }}
+{{- fail "assetRepositoryServiceUri is invalid: it must use https unless the host is cluster-internal (<service>.<namespace>.svc.cluster.local), because the adapter sends its service-account token there (the value is not printed)" }}
 {{- end }}
 {{- end }}
 - name: OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI

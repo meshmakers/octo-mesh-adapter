@@ -82,6 +82,7 @@ public class AssetRepositoryUriPolicyTests
     // Abuse case 3: no namespace label.
     [InlineData("http://asset-repo.svc.cluster.local/", "PlainHttpToPublicHost")]
     [InlineData("http://svc.cluster.local/", "PlainHttpToPublicHost")]
+    // A cluster domain other than cluster.local needs https.
     [InlineData("http://asset-repo.octo.svc.k8s.example/", "PlainHttpToPublicHost")]
     // Not set.
     [InlineData("", "NotSet")]

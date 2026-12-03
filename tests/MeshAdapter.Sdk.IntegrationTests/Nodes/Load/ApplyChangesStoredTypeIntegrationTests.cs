@@ -127,12 +127,19 @@ public class ApplyChangesStoredTypeIntegrationTests(PipelineExecutionFixture fix
             raw.GetAttributeValueOrDefault("SettingValue")?.ToString());
     }
 
-    /// <summary>The answer with the rtId and the ids of the run (execution GUIDs, timestamps) masked.</summary>
-    private static string Masked(string answer, OctoObjectId rtId) =>
-        System.Text.RegularExpressions.Regex.Replace(
-            System.Text.RegularExpressions.Regex.Replace(answer.Replace(rtId.ToString(), "<rtId>"),
-                "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "<guid>"),
+    /// <summary>
+    ///     The answer with the rtId and the ids of the run masked: execution GUIDs, ISO timestamps and the short time
+    ///     ("14:07", "2:07 PM") an operation message starts with.
+    /// </summary>
+    private static string Masked(string answer, OctoObjectId rtId)
+    {
+        var masked = answer.Replace(rtId.ToString(), "<rtId>");
+        masked = System.Text.RegularExpressions.Regex.Replace(masked,
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "<guid>");
+        masked = System.Text.RegularExpressions.Regex.Replace(masked,
             @"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?Z?", "<time>");
+        return System.Text.RegularExpressions.Regex.Replace(masked, @"\b\d{1,2}:\d{2}( [AP]M)?\b", "<time>");
+    }
 
     /// <summary>The failure of a run, as its exception chain (types and messages).</summary>
     private async Task<string> FailureOfAsync(string yaml, OctoObjectId rtId)

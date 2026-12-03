@@ -69,13 +69,13 @@ public class AssetRepositoryUriPolicyTests
     [InlineData("http://asset-repo.octo.svc.cluster.local:8080/base/", "Accepted")]
     [InlineData("http://web-0.web.octo.svc.cluster.local/", "Accepted")]
     [InlineData("https://asset-repo/", "Accepted")]
-    // AB#10420 abuse case 1: a bare service name can resolve off-cluster through the DNS search domains.
+    // abuse case: a bare service name can resolve off-cluster through the DNS search domains.
     [InlineData("http://asset-repo:8080/", "PlainHttpToPublicHost")]
     [InlineData("http://asset-repo", "PlainHttpToPublicHost")]
-    // AB#10420 abuse case 2: a short *.svc name goes through the search list too.
+    // abuse case: a short *.svc name goes through the search list too.
     [InlineData("http://octo-mesh-asset-rep-services.octo.svc/", "PlainHttpToPublicHost")]
     [InlineData("http://asset-repo.octo.svc:8080/", "PlainHttpToPublicHost")]
-    // AB#10420 abuse case 3: no namespace label.
+    // abuse case: no namespace label.
     [InlineData("http://asset-repo.svc.cluster.local/", "PlainHttpToPublicHost")]
     [InlineData("http://svc.cluster.local/", "PlainHttpToPublicHost")]
     [InlineData("http://asset-repo.octo.svc.k8s.example/", "PlainHttpToPublicHost")]

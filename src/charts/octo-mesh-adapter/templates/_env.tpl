@@ -291,7 +291,7 @@
   the operator's cluster context and from a per-adapter ValueOverride (Path assetRepositoryServiceUri), so the
   chart enforces the same invariant as the operator chart (octo-helm-core #56), the operator and the adapter:
   https unless the host is cluster-internal (<service>.<namespace>(.<label>)*.svc.cluster.local; lower-case DNS
-  labels, the first starting with a letter). AB#10420: a bare service name and a short *.svc name are refused, they go
+  labels, the first starting with a letter). A bare service name and a short *.svc name are refused, they go
   through the DNS search domains and can resolve off-cluster. The authority is a host of
   [A-Za-z0-9.-] plus an optional numeric port, so user info, a backslash, a blank, an empty host and an IPv6
   literal fail for https too; the scheme is lower case. The error messages never print the value.

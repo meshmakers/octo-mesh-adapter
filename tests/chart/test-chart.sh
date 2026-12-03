@@ -250,7 +250,7 @@ expect_refused "trailing newline" 'http://leakhost.octo.svc/\n' "leakhost"
 expect_accepted "https to a public host with port and path" "https://assets.example.com:8443/base/"
 expect_accepted "http to <svc>.<ns>.svc.cluster.local" "http://octo-mesh-asset-rep-services.octo.svc.cluster.local/"
 expect_accepted "http to <svc>.<ns>.svc.cluster.local with port and path" "http://asset-repo.octo.svc.cluster.local:8080/base/"
-# AB#10420: a bare service name and a short *.svc name resolve through the DNS search domains and can reach an
+# A bare service name and a short *.svc name resolve through the DNS search domains and can reach an
 # off-cluster host; no namespace label is refused too. The same values arrive as a per-adapter ValueOverride.
 expect_refused "http to a bare service name" "http://leakhost/" "leakhost"
 expect_refused "http to a bare service name with port" "http://leakhost:8080/" "leakhost"

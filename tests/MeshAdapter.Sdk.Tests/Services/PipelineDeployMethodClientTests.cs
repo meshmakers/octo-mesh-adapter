@@ -127,7 +127,7 @@ public class PipelineDeployMethodClientTests
     [Theory]
     [InlineData("http://leakhost.example.com/")]
     [InlineData("HTTP://asset-repo.octo.svc/")]
-    // AB#10420: a bare service name and a short *.svc name over plain http.
+    // A bare service name and a short *.svc name over plain http.
     [InlineData("http://asset-repo:8080/")]
     [InlineData("http://leakhost.octo.svc/")]
     [InlineData("https://leakuser:leakpw@assets.example.com/")]

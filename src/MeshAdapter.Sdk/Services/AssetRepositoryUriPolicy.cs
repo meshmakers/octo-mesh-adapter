@@ -34,7 +34,7 @@ internal enum AssetRepositoryUriVerdict
 ///             <c>http</c> only to a cluster-internal host of the form
 ///             <c>&lt;service&gt;.&lt;namespace&gt;(.&lt;label&gt;)*.svc.cluster.local</c>, lower-case DNS labels, the first one
 ///             starting with a letter (so integer or hex IPv4 literals such as <c>3405803783</c> fail). A bare service name
-///             and a short <c>*.svc</c> name are refused since AB#10420: they go through the DNS search domains and can
+///             and a short <c>*.svc</c> name are refused now: they go through the DNS search domains and can
 ///             resolve off-cluster. Residual risks the URL cannot show: an ExternalName Service under that name, and the
 ///             search-domain lookup of a Service that does not exist (<c>ndots:5</c>); a cluster domain other than
 ///             <c>cluster.local</c> needs https.

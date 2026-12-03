@@ -145,10 +145,13 @@ runtimeReadGuard:
 #   AuditOnly - default (empty renders it, same as the engine default): nothing is refused, would-be refusals are logged.
 #   Enforce   - such writes are refused (message 178 RtDefaultWriteDenied).
 #   Off       - no check and no log; emergency exit only. Quote it ("Off"): unquoted it is a YAML boolean and fails.
-# The communication operator projects the cluster's mode (operator.defaultWriteMode of its chart); a per-adapter
-# ValueOverride (Path dataPermissions.defaultWriteMode) wins. Any other value or key fails the render.
+# The communication operator projects the cluster's mode (operator.defaultWriteMode of its chart) and passes it as the
+# lower bound minimumWriteMode with --set: a per-adapter ValueOverride (Path dataPermissions.defaultWriteMode) may raise
+# the mode (Off < AuditOnly < Enforce), never lower it below the cluster's. Any other value or key fails the render.
 dataPermissions:
   defaultWriteMode: ""
+  # Set by the communication operator only (the cluster's mode, AuditOnly when the cluster sets none); empty = no bound.
+  minimumWriteMode: ""
 
 # Client id of the adapter's own confidential OAuth client (AB#5072). Written
 # by the communication controller as a `ValueOverride` at deploy time from the

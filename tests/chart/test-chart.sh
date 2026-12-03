@@ -168,6 +168,21 @@ for bad in enforce LogOnly true 1 "Enforce "; do
 done
 err="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" -f /dev/stdin <<<'dataPermissions: {defaultWriteMode: Off}' 2>&1 >/dev/null || true)"
 if grep -qF 'in quotes' <<<"$err"; then pass; else fail "default writer mode unquoted Off: expected the YAML boolean hint, got '$err'"; fi
+# Odin's decision on AB#10093: the operator's lower bound (--set, beats every values file) wins over a lower
+# per-adapter mode; a higher per-adapter mode stays.
+for case in "Enforce Off Enforce" "Enforce AuditOnly Enforce" "AuditOnly Off AuditOnly" "AuditOnly Enforce Enforce" "Off Off Off" "Off Enforce Enforce" "Enforce '' Enforce"; do
+  read -r floor mode want <<<"$case"
+  [[ "$mode" == "''" ]] && mode=""
+  out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set "dataPermissions.minimumWriteMode=$floor" <<<"dataPermissions: {\"defaultWriteMode\": \"$mode\", \"minimumWriteMode\": \"Off\"}")"
+  expect_env "dedicated (bound $floor, adapter '$mode')" "$out" OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE "$want"
+done
+for bad in enforce LogOnly true 1; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "dataPermissions.minimumWriteMode=$bad" >/dev/null 2>&1; then
+    fail "write mode bound '$bad': the render must fail"
+  else
+    pass
+  fi
+done
 for bad in "dataPermissions.defaultWritesMode=Enforce" "dataPermissions.defaultWriters.mode=Enforce" "dataPermissions=Enforce"; do
   if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "$bad" >/dev/null 2>&1; then
     fail "default writer mode key '$bad': the render must fail"

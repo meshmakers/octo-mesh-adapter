@@ -360,7 +360,10 @@
   AB#10093 - mode of the runtime engine's default writer rule (octo-construction-kit-engine,
   DataPermissions:DefaultWriters:Mode): a caller without a role of the type's writer set may not write an
   entity of a type no enforced data policy governs. The communication operator projects the cluster's mode
-  (OperatorOptions.DefaultWriteMode) as dataPermissions.defaultWriteMode; a per-adapter ValueOverride wins.
+  (OperatorOptions.DefaultWriteMode) as dataPermissions.defaultWriteMode (lowest layer) and passes it as the lower
+  bound dataPermissions.minimumWriteMode with --set, which no values file overrides. The adapter runs the higher of
+  the two (Off < AuditOnly < Enforce): a per-adapter ValueOverride may raise the mode, never lower it below the
+  cluster's (Odin's decision on AB#10093). No bound (an operator without it) = no lower bound.
   Always rendered (unset, null or "" = AuditOnly, the engine default) so the mode is readable in
   `kubectl describe pod`. Anything but Off, AuditOnly or Enforce as a string fails the render; an unquoted Off in
   a values file is the YAML boolean false and fails with a hint instead of silently switching the rule off.
@@ -370,7 +373,7 @@
 {{- fail (printf "dataPermissions must be a map with the key defaultWriteMode, got '%v'" $dataPermissions) }}
 {{- end }}
 {{- range $k, $_ := $dataPermissions }}
-{{- if ne $k "defaultWriteMode" }}
+{{- if not (has $k (list "defaultWriteMode" "minimumWriteMode")) }}
 {{- fail (printf "dataPermissions.%s is not a known value: the default writer mode is set only by dataPermissions.defaultWriteMode (Off, AuditOnly or Enforce)" $k) }}
 {{- end }}
 {{- end }}
@@ -381,8 +384,19 @@
 {{- if or (kindIs "invalid" $defaultWriteMode) (and (kindIs "string" $defaultWriteMode) (eq $defaultWriteMode "")) }}
 {{- $defaultWriteMode = "AuditOnly" }}
 {{- end }}
-{{- if not (and (kindIs "string" $defaultWriteMode) (has $defaultWriteMode (list "Off" "AuditOnly" "Enforce"))) }}
+{{- $writeModes := list "Off" "AuditOnly" "Enforce" }}
+{{- if not (and (kindIs "string" $defaultWriteMode) (has $defaultWriteMode $writeModes)) }}
 {{- fail (printf "dataPermissions.defaultWriteMode must be Off, AuditOnly or Enforce, got '%v'" $defaultWriteMode) }}
+{{- end }}
+{{- $minimumWriteMode := $dataPermissions.minimumWriteMode }}
+{{- if not (or (kindIs "invalid" $minimumWriteMode) (and (kindIs "string" $minimumWriteMode) (eq $minimumWriteMode ""))) }}
+{{- if not (and (kindIs "string" $minimumWriteMode) (has $minimumWriteMode $writeModes)) }}
+{{- fail (printf "dataPermissions.minimumWriteMode must be Off, AuditOnly or Enforce, got '%v' (the communication operator sets it)" $minimumWriteMode) }}
+{{- end }}
+{{- $rank := dict "Off" 0 "AuditOnly" 1 "Enforce" 2 }}
+{{- if lt (get $rank $defaultWriteMode) (get $rank $minimumWriteMode) }}
+{{- $defaultWriteMode = $minimumWriteMode }}
+{{- end }}
 {{- end }}
 - name: OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE
   value: {{ $defaultWriteMode | quote }}

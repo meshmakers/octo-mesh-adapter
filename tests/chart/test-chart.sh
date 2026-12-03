@@ -141,6 +141,77 @@ done
 read_guard_null="$(render dedicated -f "$here/dedicated-values.yaml" --set runtimeReadGuard.maxTake=null)"
 expect_env "dedicated (read guard maxTake null)" "$read_guard_null" OCTO_RUNTIMEREADGUARD__MAXTAKE 1000
 
+# AB#10093 - default writer mode of the runtime engine: AuditOnly by default for every adapter (also a pool member),
+# the operator's projection or a ValueOverride renders as given, anything else fails the render.
+for label in member dedicated; do
+  [[ "$label" == member ]] && out="$member_operator" || out="$dedicated"
+  expect_env "$label (default writer mode default)" "$out" OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE AuditOnly
+done
+for mode in Off AuditOnly Enforce; do
+  out="$(render dedicated -f "$here/dedicated-values.yaml" --set "dataPermissions.defaultWriteMode=$mode")"
+  expect_env "dedicated (default writer mode $mode)" "$out" OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE "$mode"
+  if [[ "$(grep -c 'name: OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE' <<<"$out")" == 1 ]]; then pass; else fail "default writer mode $mode: rendered more or less than once"; fi
+done
+out="$(render dedicated -f "$here/dedicated-values.yaml" --set dataPermissions.defaultWriteMode=null)"
+expect_env "dedicated (default writer mode null)" "$out" OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE AuditOnly
+# The operator's context file (quoted strings, lowest layer) and a ValueOverride on top: the override wins.
+out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set dataPermissions.defaultWriteMode=AuditOnly <<<'dataPermissions: {"defaultWriteMode": "Enforce"}')"
+expect_env "dedicated (ValueOverride over the operator's mode)" "$out" OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE AuditOnly
+out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin <<<'dataPermissions: {"defaultWriteMode": "Enforce"}')"
+expect_env "dedicated (operator's mode Enforce)" "$out" OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE Enforce
+for bad in enforce LogOnly true 1 "Enforce "; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "dataPermissions.defaultWriteMode=$bad" >/dev/null 2>&1; then
+    fail "default writer mode '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+err="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" -f /dev/stdin <<<'dataPermissions: {defaultWriteMode: Off}' 2>&1 >/dev/null || true)"
+if grep -qF 'in quotes' <<<"$err"; then pass; else fail "default writer mode unquoted Off: expected the YAML boolean hint, got '$err'"; fi
+# Odin's decision on AB#10093: the operator's lower bound (--set, beats every values file) wins over a lower
+# per-adapter mode; a higher per-adapter mode stays.
+for case in "Enforce Off Enforce" "Enforce AuditOnly Enforce" "AuditOnly Off AuditOnly" "AuditOnly Enforce Enforce" "Off Off Off" "Off Enforce Enforce" "Enforce '' Enforce"; do
+  read -r floor mode want <<<"$case"
+  [[ "$mode" == "''" ]] && mode=""
+  out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set "dataPermissions.minimumWriteMode=$floor" <<<"dataPermissions: {\"defaultWriteMode\": \"$mode\", \"minimumWriteMode\": \"Off\"}")"
+  expect_env "dedicated (bound $floor, adapter '$mode')" "$out" OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE "$want"
+done
+for bad in enforce LogOnly true 1; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "dataPermissions.minimumWriteMode=$bad" >/dev/null 2>&1; then
+    fail "write mode bound '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+# A typed bound (plain --set: YAML boolean or integer) never renders Off; it fails the render.
+for bad in false true 0 2; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "dataPermissions.minimumWriteMode=$bad" >/dev/null 2>&1; then
+    fail "typed write mode bound '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+# dataPermissions that is neither unset nor a map fails (no silent fallback to an empty map).
+for bad in false 0; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "dataPermissions=$bad" >/dev/null 2>&1; then
+    fail "dataPermissions=$bad: the render must fail"
+  else
+    pass
+  fi
+done
+if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "dataPermissions=" >/dev/null 2>&1; then
+  fail "dataPermissions empty string: the render must fail"
+else
+  pass
+fi
+for bad in "dataPermissions.defaultWritesMode=Enforce" "dataPermissions.defaultWriters.mode=Enforce" "dataPermissions=Enforce"; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "$bad" >/dev/null 2>&1; then
+    fail "default writer mode key '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+
 echo "octo-mesh-adapter chart: LLM gateway URL (AB#8691)"
 
 # 5. Default: no gateway variable, so a keySource: Central node fails closed before any request.

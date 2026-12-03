@@ -143,6 +143,23 @@ runtimeReadGuard:
   # The largest take that counts as bounded (same default as the asset repository's guard).
   maxTake: 1000
 
+# AB#10093: mode of the runtime engine's default writer rule in this adapter (octo-construction-kit-engine
+# docs/data-permissions.md, DataPermissions:DefaultWriters:Mode): a caller without a role of the type's writer set
+# (TenantManagement, Development, DataModelManagement, CommunicationManagement; DashboardManagement for System.UI,
+# BotManagement for System.Bot, ReportingManagement for System.Reporting) may not write an entity of a type no enforced
+# data policy governs; writes through a writeAccess channel stay role-free. Rendered as
+# OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE.
+#   AuditOnly - default (empty renders it, same as the engine default): nothing is refused, would-be refusals are logged.
+#   Enforce   - such writes are refused (message 178 RtDefaultWriteDenied).
+#   Off       - no check and no log; emergency exit only. Quote it ("Off"): unquoted it is a YAML boolean and fails.
+# The communication operator projects the cluster's mode (operator.defaultWriteMode of its chart) and passes it as the
+# lower bound minimumWriteMode with --set: a per-adapter ValueOverride (Path dataPermissions.defaultWriteMode) may raise
+# the mode (Off < AuditOnly < Enforce), never lower it below the cluster's. Any other value or key fails the render.
+dataPermissions:
+  defaultWriteMode: ""
+  # Set by the communication operator only (the cluster's mode, AuditOnly when the cluster sets none); empty = no bound.
+  minimumWriteMode: ""
+
 # Client id of the adapter's own confidential OAuth client (AB#5072). Written
 # by the communication controller as a `ValueOverride` at deploy time from the
 # `ServiceAccountConfiguration` it provisions per adapter (AB#5027). Empty =

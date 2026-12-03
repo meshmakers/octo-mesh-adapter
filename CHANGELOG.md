@@ -6,6 +6,16 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Security
 
+- AB#10093: the chart renders the mode of the runtime engine's default writer rule as
+  `OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE` (engine `DataPermissions:DefaultWriters:Mode`): in `Enforce` a caller
+  without a role of the type's writer set cannot write entities of a type no enforced data policy governs (message 178);
+  `AuditOnly` (default, same as the engine default) only logs. Values: `dataPermissions.defaultWriteMode` (`Off`,
+  `AuditOnly`, `Enforce`; unset or `""` = `AuditOnly`) and `dataPermissions.minimumWriteMode`, the lower bound the
+  communication operator sets with `--set` from the cluster's mode: the adapter runs the higher of the two, so a
+  per-adapter value can raise the mode but never lower it below the cluster's. Any other value, a YAML boolean (write
+  `"Off"` in quotes), a number, another key under `dataPermissions` or a `dataPermissions` that is not a map fails the
+  render (`tests/chart/test-chart.sh`). The adapter picks the engine with the rule up through `OctoCoreLibVersion`.
+
 - AB#10404: the asset repository URI `DeployPipeline@1` sends the service account's token to must be https unless the host is cluster-internal (`*.svc`, `*.svc.cluster.local`, bare service name); the host has only letters, digits, `.` and `-` with an optional numeric port, no user info, query, fragment or blank. The chart refuses other values at render time (also a per-adapter ValueOverride of `assetRepositoryServiceUri`); the adapter refuses a value set outside the chart: one ERROR line at startup without the value, and the node fails without acquiring or sending the token and without falling back to REST. Same rule as the operator chart (octo-helm-core #56) and the communication operator.
 
 ### Added

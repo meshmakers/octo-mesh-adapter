@@ -368,7 +368,10 @@
   `kubectl describe pod`. Anything but Off, AuditOnly or Enforce as a string fails the render; an unquoted Off in
   a values file is the YAML boolean false and fails with a hint instead of silently switching the rule off.
 */}}
-{{- $dataPermissions := .Values.dataPermissions | default dict }}
+{{- $dataPermissions := .Values.dataPermissions }}
+{{- if kindIs "invalid" $dataPermissions }}
+{{- $dataPermissions = dict }}
+{{- end }}
 {{- if not (kindIs "map" $dataPermissions) }}
 {{- fail (printf "dataPermissions must be a map with the key defaultWriteMode, got '%v'" $dataPermissions) }}
 {{- end }}

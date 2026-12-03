@@ -183,6 +183,27 @@ for bad in enforce LogOnly true 1; do
     pass
   fi
 done
+# A typed bound (plain --set: YAML boolean or integer) never renders Off; it fails the render.
+for bad in false true 0 2; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "dataPermissions.minimumWriteMode=$bad" >/dev/null 2>&1; then
+    fail "typed write mode bound '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+# dataPermissions that is neither unset nor a map fails (no silent fallback to an empty map).
+for bad in false 0; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "dataPermissions=$bad" >/dev/null 2>&1; then
+    fail "dataPermissions=$bad: the render must fail"
+  else
+    pass
+  fi
+done
+if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "dataPermissions=" >/dev/null 2>&1; then
+  fail "dataPermissions empty string: the render must fail"
+else
+  pass
+fi
 for bad in "dataPermissions.defaultWritesMode=Enforce" "dataPermissions.defaultWriters.mode=Enforce" "dataPermissions=Enforce"; do
   if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "$bad" >/dev/null 2>&1; then
     fail "default writer mode key '$bad': the render must fail"

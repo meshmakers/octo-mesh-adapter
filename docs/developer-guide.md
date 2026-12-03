@@ -2555,6 +2555,20 @@ Detection sits in the engine's runtime reads, so every node is covered, includin
 are reported with node type `unknown`, at most once per tenant, CK type and hour. Details:
 `octo-construction-kit-engine-mongodb/docs/runtime-read-guard.md`; operator page: Technology Guide, Query Limits.
 
+### DefaultWriters (data permissions)
+
+**Configuration Section**: `"DataPermissions:DefaultWriters"` (octo-construction-kit-engine, read by `AddRuntimeEngine`;
+helm `dataPermissions.defaultWriteMode`, lower bound `dataPermissions.minimumWriteMode`), AB#10093
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `Mode` | text | `AuditOnly` | Default writer rule: a caller without a role of the type's writer set may not write an entity of a type no enforced data policy governs. `Off`: not evaluated. `AuditOnly`: the write passes, a warning per type and operation of a write call names subject, principal kind, roles, type and path. `Enforce`: refused with message 178 `RtDefaultWriteDenied`. Env `OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE` |
+
+The chart renders the variable always. The communication operator passes the cluster's mode as
+`dataPermissions.minimumWriteMode` (`--set`); the chart renders the higher of it and `dataPermissions.defaultWriteMode`,
+and the operator refuses a rendered release below the bound. Rules, writer sets and the survey: engine
+`docs/data-permissions.md`, "Default writer rule"; operator page: Technology Guide, Users and Roles, Default writer roles.
+
 ### Build Configurations
 
 | Configuration | Description |

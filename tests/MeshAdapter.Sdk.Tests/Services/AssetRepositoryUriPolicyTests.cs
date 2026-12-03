@@ -24,7 +24,7 @@ public class AssetRepositoryUriPolicyTests
     [InlineData("http://a.svc:80:80/", "Malformed")]
     // Trailing dot, empty label, label starting with '-'.
     [InlineData("http://a.svc./", "Malformed")]
-    [InlineData("http://a..svc/", "PlainHttpToPublicHost")]
+    [InlineData("http://asset-repo..svc.cluster.local/", "PlainHttpToPublicHost")]
     [InlineData("http://-a.svc/", "Malformed")]
     // Percent-encoded dot in the host.
     [InlineData("http://a%2esvc/", "Malformed")]
@@ -32,7 +32,11 @@ public class AssetRepositoryUriPolicyTests
     [InlineData("http://public.example.com/x.svc", "PlainHttpToPublicHost")]
     [InlineData("http://public.example.com/.svc.cluster.local/", "PlainHttpToPublicHost")]
     // Upper-case label and upper-case scheme.
-    [InlineData("http://Asset-Repo.octo.svc/", "PlainHttpToPublicHost")]
+    [InlineData("http://Asset-Repo.octo.svc.cluster.local/", "PlainHttpToPublicHost")]
+    // Upper-case cluster suffix, a suffix extended by a public domain, a trailing dot (absolute name).
+    [InlineData("http://asset-repo.octo.svc.Cluster.Local/", "PlainHttpToPublicHost")]
+    [InlineData("http://asset-repo.octo.svc.cluster.local.evil.com/", "PlainHttpToPublicHost")]
+    [InlineData("http://asset-repo.octo.svc.cluster.local./", "Malformed")]
     [InlineData("HTTP://asset-repo.octo.svc/", "Malformed")]
     [InlineData("Https://assets.example.com/", "Malformed")]
     // One slash only.
@@ -69,13 +73,13 @@ public class AssetRepositoryUriPolicyTests
     [InlineData("http://asset-repo.octo.svc.cluster.local:8080/base/", "Accepted")]
     [InlineData("http://web-0.web.octo.svc.cluster.local/", "Accepted")]
     [InlineData("https://asset-repo/", "Accepted")]
-    // abuse case: a bare service name can resolve off-cluster through the DNS search domains.
+    // Abuse case 1: a bare service name can resolve off-cluster through the DNS search domains.
     [InlineData("http://asset-repo:8080/", "PlainHttpToPublicHost")]
     [InlineData("http://asset-repo", "PlainHttpToPublicHost")]
-    // abuse case: a short *.svc name goes through the search list too.
+    // Abuse case 2: a short *.svc name goes through the search list too.
     [InlineData("http://octo-mesh-asset-rep-services.octo.svc/", "PlainHttpToPublicHost")]
     [InlineData("http://asset-repo.octo.svc:8080/", "PlainHttpToPublicHost")]
-    // abuse case: no namespace label.
+    // Abuse case 3: no namespace label.
     [InlineData("http://asset-repo.svc.cluster.local/", "PlainHttpToPublicHost")]
     [InlineData("http://svc.cluster.local/", "PlainHttpToPublicHost")]
     [InlineData("http://asset-repo.octo.svc.k8s.example/", "PlainHttpToPublicHost")]

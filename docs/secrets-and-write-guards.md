@@ -100,6 +100,13 @@ cache, model type `MeshAdapterIntegrationTest/ReplacedAccount` with the static m
 there is no controller/lease/event hub in that harness, so the hand-over from the method invocation to the node is
 covered only by the controller and communication-sdk tests.
 
+**Stored-type invariant (engine, AB#10489/AB#10499).** `ApplyChanges@2` on a caller session never writes an entity
+stored as another type than the one the pipeline names: the engine answers such a write like a missing entity and
+writes nothing, with or without data-policy rules. `ApplyChangesStoredTypeIntegrationTests` (real orchestrator +
+MongoDB, test types `MeshAdapterIntegrationTest/GuardedSetting` - `writeAccess` limited to an unused channel - and
+`OpenSetting`, one collection) covers the sibling-named update, the stored-type control (message 144) and an unguarded
+entity that stays writable.
+
 **Where the marker comes from.** The controller's method invoker sets `ExecutePipelineRequest.MethodInvocation`
 (direct path) or `LeaseDto.MethodInvocation` (lease path). Direct path: communication-sdk
 `FromExecutePipelineCommandNode` copies it unconditionally to `ExecutePipelineOptions.MethodInvocation`. Lease path:

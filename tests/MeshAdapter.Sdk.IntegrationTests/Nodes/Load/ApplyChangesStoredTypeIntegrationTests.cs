@@ -5,6 +5,7 @@ using MeshAdapter.Sdk.IntegrationTests.Fixtures;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts.Services;
 using Meshmakers.Octo.Runtime.Contracts;
+using Meshmakers.Octo.Runtime.Contracts.DataPermissions;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
@@ -19,7 +20,7 @@ using Meshmakers.Octo.Sdk.MeshAdapter.Services;
 namespace MeshAdapter.Sdk.IntegrationTests.Nodes.Load;
 
 /// <summary>
-///     AB#10499 (Tyr's closure condition 6 of AB#10489): <c>ApplyChanges@2</c> on a pipeline caller's session never
+///     AB#10499 (closure condition of AB#10489): <c>ApplyChanges@2</c> on a pipeline caller's session never
 ///     writes an entity stored as another type. <c>MeshAdapterIntegrationTest/GuardedSetting</c> (writeAccess: one
 ///     in-process channel only) and the unguarded <c>OpenSetting</c> share the collection of their root; a caller
 ///     without any role names <c>OpenSetting</c> with the rtId of a stored <c>GuardedSetting</c>. The tenant has no
@@ -56,6 +57,7 @@ public class ApplyChangesStoredTypeIntegrationTests(PipelineExecutionFixture fix
     public async Task UpdateNamedAsTheSibling_WithTheRtIdOfAGuardedEntity_IsAnsweredLikeAMissingEntity_AndWritesNothing()
     {
         fixture.EnsureInitialized();
+        await AssertTheTenantHasNoDataPolicyRuleAsync();
         var guardedRtId = await StoreAsync(GuardedType, "keep");
 
         var siblingAnswer = await FailureOfAsync(Pipeline("UPDATE", OpenType), guardedRtId);
@@ -75,7 +77,7 @@ public class ApplyChangesStoredTypeIntegrationTests(PipelineExecutionFixture fix
 
         var answer = await FailureOfAsync(Pipeline("UPDATE", GuardedType), guardedRtId);
 
-        answer.Should().Contain("144");
+        answer.Should().Contain("Error 144").And.Contain("restricted by the 'writeAccess'").And.Contain("GuardedSetting");
         (await ReadRawAsync(guardedRtId)).Should().Be((GuardedType, "keep"));
     }
 
@@ -91,6 +93,14 @@ public class ApplyChangesStoredTypeIntegrationTests(PipelineExecutionFixture fix
     }
 
     // ---- helpers ------------------------------------------------------------------------------------------------
+
+    /// <summary>The case of the closure condition: a tenant without any data-policy rule.</summary>
+    private async Task AssertTheTenantHasNoDataPolicyRuleAsync()
+    {
+        var repository = fixture.GetSystemContext().GetSystemTenantRepository();
+        var table = await fixture.GetService<IDataPermissionResolver>().GetPolicyTableAsync(repository);
+        table.HasRules.Should().BeFalse("the stored-type invariant must hold without any data-policy rule");
+    }
 
     private async Task<OctoObjectId> StoreAsync(string ckTypeId, string value)
     {

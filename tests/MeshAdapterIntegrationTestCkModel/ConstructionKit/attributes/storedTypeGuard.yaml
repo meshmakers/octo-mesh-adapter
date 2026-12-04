@@ -1,0 +1,5 @@
+$schema: https://schemas.meshmakers.cloud/construction-kit-elements.schema.json
+attributes:
+  # AB#10499: the stored-type invariant through ApplyChanges (GuardedSetting / OpenSetting)
+  - id: SettingValue
+    valueType: String

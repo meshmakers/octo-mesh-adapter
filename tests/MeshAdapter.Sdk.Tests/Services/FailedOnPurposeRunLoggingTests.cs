@@ -39,6 +39,7 @@ public class FailedOnPurposeRunLoggingTests
     private const string FailCode = "GAP_SEND_FAILED";
     private const string ReportedMessage = FailCode + ": " + FailMessage;
     private const string OutputBeforeFail = "{\"sent\":0}";
+    private const string FailNodePath = "PipelineExecution/Fail@1";
 
     private readonly RecordingLoggerProvider _logs = new();
     private readonly IPipelineExecutionReporter _reporter = A.Fake<IPipelineExecutionReporter>();
@@ -63,17 +64,33 @@ public class FailedOnPurposeRunLoggingTests
         services.AddSingleton(_reporter);
         _provider = services.BuildServiceProvider();
 
-        var registration = new PipelineRegistration(TenantId, _dataFlowRtId, _pipelineRtEntityId, false,
-            FailingPipeline(), A.Fake<IGlobalConfiguration>(), new Dictionary<string, object?>());
-        PipelineRegistration? found = registration;
-        A.CallTo(() => _registry.TryGetPipelineRegistration(TenantId, _pipelineRtEntityId, out found!))
-            .Returns(true);
+        RegisterPipeline(FailingPipeline());
         A.CallTo(() => _registry.RegisterPipelinesAsync(TenantId, A<ICollection<PipelineConfigurationDto>>._,
                 A<List<DeploymentUpdateErrorMessageDto>>._))
             .Returns(true);
         A.CallTo(() => _contextCreator.CreateEtlContext<IMeshEtlContext>(A<PipelineRegistration>._,
                 A<ExecutePipelineOptions>._, A<Guid>._))
             .Returns(Task.FromResult(_etlContext));
+    }
+
+    private void RegisterPipeline(NodeDefinitionRoot pipeline)
+    {
+        var registration = new PipelineRegistration(TenantId, _dataFlowRtId, _pipelineRtEntityId, false,
+            pipeline, A.Fake<IGlobalConfiguration>(), new Dictionary<string, object?>());
+        PipelineRegistration? found = registration;
+        A.CallTo(() => _registry.TryGetPipelineRegistration(TenantId, _pipelineRtEntityId, out found!))
+            .Returns(true);
+    }
+
+    private static NodeDefinitionRoot BrokenPipeline()
+    {
+        return new NodeDefinitionRoot
+        {
+            Transformations = new List<NodeConfiguration>
+            {
+                new FailNodeConfiguration { Message = FailMessage, MessagePath = "$.reason" }
+            }
+        };
     }
 
     private static NodeDefinitionRoot FailingPipeline()
@@ -103,14 +120,47 @@ public class FailedOnPurposeRunLoggingTests
             TriggerContext().ExecuteAsync(new ExecutePipelineOptions(DateTime.UtcNow), new JsonObject()));
 
         Assert.Equal(ReportedMessage, failure.Message);
+        Assert.Equal(FailNodePath, failure.NodePath);
         A.CallTo(() => _reporter.ReportExecutionEndAsync(A<Guid>._, PipelineExecutionStatus.Failed, A<DateTime>._,
                 A<int>._, ReportedMessage, OutputBeforeFail, PipelineExecutionFailureKind.Failed))
             .MustHaveHappenedOnceExactly();
-        AssertOneWarningWithNodePathAndMessage(failure.NodePath);
+        AssertOneWarningWithNodePathAndMessage();
+    }
+
+    [Fact]
+    public async Task TriggerContext_AnOrdinaryFailure_IsStillLoggedAsAnErrorWithItsException()
+    {
+        RegisterPipeline(BrokenPipeline());
+
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() =>
+            TriggerContext().ExecuteAsync(new ExecutePipelineOptions(DateTime.UtcNow), new JsonObject()));
+
+        Assert.IsNotType<PipelineFailedOnPurposeException>(failure);
+        AssertTheFailureIsLoggedAsAnErrorWithItsException();
+    }
+
+    [Fact]
+    public async Task HttpRoute_AnOrdinaryFailure_IsStillLoggedAsAnErrorWithItsException()
+    {
+        RegisterPipeline(BrokenPipeline());
+
+        var (statusCode, _) = await SendHttpRequestAsync();
+
+        Assert.Equal(StatusCodes.Status500InternalServerError, statusCode);
+        AssertTheFailureIsLoggedAsAnErrorWithItsException();
     }
 
     [Fact]
     public async Task HttpRoute_AnswersWithTheMessage_AndLogsOneWarningAndNoError()
+    {
+        var (statusCode, response) = await SendHttpRequestAsync();
+
+        Assert.Equal(StatusCodes.Status500InternalServerError, statusCode);
+        Assert.Equal(ReportedMessage, response["errorMessage"]!.GetValue<string>());
+        AssertOneWarningWithNodePathAndMessage();
+    }
+
+    private async Task<(int StatusCode, JsonNode Response)> SendHttpRequestAsync()
     {
         var httpRequestService = new HttpRequestService(
             Microsoft.Extensions.Options.Options.Create(new AdapterOptions { DedicatedTenantId = TenantId }),
@@ -139,9 +189,7 @@ public class FailedOnPurposeRunLoggingTests
         await node.StopAsync(triggerContext);
 
         var response = JsonNode.Parse(Encoding.UTF8.GetString(responseBody.ToArray()))!;
-        Assert.Equal(StatusCodes.Status500InternalServerError, httpContext.Response.StatusCode);
-        Assert.Contains(ReportedMessage, response["errorMessage"]!.GetValue<string>());
-        AssertOneWarningWithNodePathAndMessage(nodePath: null);
+        return (httpContext.Response.StatusCode, response);
     }
 
     [Fact]
@@ -166,21 +214,25 @@ public class FailedOnPurposeRunLoggingTests
         Assert.False(outcome.Success);
         Assert.Equal(PipelineExecutionFailureKind.Failed, outcome.FailureKind);
         Assert.Equal(ReportedMessage, outcome.StatusMessage);
-        AssertOneWarningWithNodePathAndMessage(nodePath: null);
+        AssertOneWarningWithNodePathAndMessage();
     }
 
-    private void AssertOneWarningWithNodePathAndMessage(string? nodePath)
+    private void AssertOneWarningWithNodePathAndMessage()
     {
         var entries = _logs.Entries;
         var failWarning = Assert.Single(entries,
             entry => entry.Level == LogLevel.Warning && entry.Message.Contains(ReportedMessage));
         Assert.Null(failWarning.Exception);
-        Assert.Contains("Fail", failWarning.Message);
-        if (nodePath != null)
-        {
-            Assert.Contains(nodePath, failWarning.Message);
-        }
-
+        Assert.Contains(FailNodePath, failWarning.Message);
         Assert.DoesNotContain(entries, entry => entry.Level >= LogLevel.Error);
+    }
+
+    private void AssertTheFailureIsLoggedAsAnErrorWithItsException()
+    {
+        var errorEntries = _logs.Entries.Where(entry => entry.Level >= LogLevel.Error).ToList();
+        Assert.NotEmpty(errorEntries);
+        Assert.All(errorEntries, errorEntry => Assert.NotNull(errorEntry.Exception));
+        Assert.DoesNotContain(_logs.Entries, entry => entry.Level == LogLevel.Warning &&
+                                                       entry.Message.Contains("failed by node"));
     }
 }

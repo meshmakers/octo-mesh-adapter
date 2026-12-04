@@ -191,7 +191,7 @@ public class LlmQueryEngineTests
         Assert.Equal(ChatRole.Tool, secondRound[2].Role);
         var result = Assert.IsType<FunctionResultContent>(Assert.Single(secondRound[2].Contents));
         Assert.Equal("call-1", result.CallId);
-        Assert.Equal("3 hits" + Environment.NewLine, result.Result);
+        Assert.Equal("3 hits\n", result.Result);
         Assert.Null(result.Exception);
     }
 
@@ -235,7 +235,7 @@ public class LlmQueryEngineTests
         await RunAsync(OptionsWithTools());
 
         var result = Assert.IsType<FunctionResultContent>(Assert.Single(_chat.Calls[1].Messages[2].Contents));
-        Assert.Equal("called with Bearer ***" + Environment.NewLine, result.Result);
+        Assert.Equal("called with Bearer ***\n", result.Result);
     }
 
     [Fact]

@@ -34,6 +34,13 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   `MeshAdapter.PagedRuntimeRead` with node, tenant, CK type, total and pages, so large totals stay visible; a cap on the
   total stays with AB#8911. Interface reads (`ckInterfaceId`, take required) and aggregation queries are unchanged.
 
+### Fixed
+
+- AB#10354 (unrelated portability fix): the prompt text `AnthropicAiQuery`/`LlmQuery` send to the model (prompt
+  builder, context, JSON schema repair prompt, MCP tool result text) breaks lines with `\n` on every host; it used
+  `Environment.NewLine`, so an adapter on Windows sent `\r\n`. Linux hosts send the same bytes as before (golden
+  request files unchanged); the golden request tests now also pass on Windows.
+
 ### Added
 
 - `DeployPipeline@1` deploys through the CK method `System.Communication/Pipeline.Deploy-1` when the adapter knows its

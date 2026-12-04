@@ -8,6 +8,8 @@ using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
+using Meshmakers.Octo.Runtime.Engine.Repositories.Query;
+using Meshmakers.Octo.MeshAdapter.Nodes.PipelineDataTransferObjects;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
@@ -202,6 +204,90 @@ public class GetAssociationTargetsNodeTests : SessionNodeTestBase
 
         Assert.Contains("associationRoleId", ex.Message);
         A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
+    }
+
+    // ---- AB#10354: bounded reads per origin ----------------------------------------------------------------------
+
+    private sealed class FakeMultipleOriginResultSet : Dictionary<RtEntityId, IResultSet<RtEntity>>,
+        IMultipleOriginResultSet<RtEntity>;
+
+    [Fact]
+    public async Task ThreeOrigins_0_10_2500Targets_GroupedOutputComplete_ReadsBounded_ExhaustedOriginsNotReadAgain()
+    {
+        var empty = new OctoObjectId("0000000000000000000000a1");
+        var ten = new OctoObjectId("0000000000000000000000a2");
+        var many = new OctoObjectId("0000000000000000000000a3");
+        List<RtEntity> Targets(int count, int offset) => Enumerable.Range(offset, count)
+            .Select(i => new RtEntity(TestTargetCkTypeId, new OctoObjectId(i.ToString("x24")))).ToList();
+        var targets = new Dictionary<OctoObjectId, List<RtEntity>>
+        {
+            [empty] = [], [ten] = Targets(10, 1), [many] = Targets(2500, 100)
+        };
+        var rounds = new List<(OctoObjectId[] Origins, int? Skip, int? Take)>();
+
+        A.CallTo(() => TenantRepository.GetRtAssociationTargetsAsync(Session, A<IEnumerable<OctoObjectId>>._,
+                A<RtCkId<CkTypeId>>._, A<RtCkId<CkAssociationRoleId>>._, A<RtCkId<CkTypeId>>._,
+                A<GraphDirections>._, A<IReadOnlyList<OctoObjectId>?>._, A<RtEntityQueryOptions>._, A<int?>._,
+                A<int?>._))
+            .ReturnsLazily(call =>
+            {
+                var origins = call.Arguments.Get<IEnumerable<OctoObjectId>>(1)!.ToArray();
+                var skip = call.Arguments.Get<int?>(8);
+                var take = call.Arguments.Get<int?>(9);
+                rounds.Add((origins, skip, take));
+                var result = new FakeMultipleOriginResultSet();
+                foreach (var origin in origins.Where(o => targets[o].Count > 0))
+                {
+                    IEnumerable<RtEntity> page = targets[origin].Skip(skip ?? 0);
+                    if (take is { } t)
+                    {
+                        page = page.Take(t);
+                    }
+
+                    result.Add(new RtEntityId(TestOriginCkTypeId, origin),
+                        new ResultSet<RtEntity>(page.ToList(), targets[origin].Count, null, null));
+                }
+
+                return Task.FromResult<IMultipleOriginResultSet<RtEntity>>(result);
+            });
+
+        const string json = """
+            { "items": [ { "rtId": "0000000000000000000000a1" }, { "rtId": "0000000000000000000000a2" },
+                         { "rtId": "0000000000000000000000a3" } ] }
+            """;
+        using var doc = JsonDocument.Parse(json);
+        using var dataContext = new DataContextImpl(doc.RootElement);
+        var config = new GetAssociationTargetsNodeConfiguration
+        {
+            OriginRtIdPath = "$.items[*].rtId",
+            OriginCkTypeId = TestOriginCkTypeId,
+            TargetCkTypeId = TestTargetCkTypeId,
+            AssociationRoleId = TestAssociationRoleId,
+            GraphDirection = GraphDirectionsDto.Outbound,
+            TargetPath = "$.result"
+        };
+        var (nodeContext, next) = PrepareNode(dataContext, config, "GetAssociationTargets");
+
+        await new GetAssociationTargetsNode(next, EtlContext, CkCache).ProcessObjectAsync(dataContext, nodeContext);
+
+        // Every read is bounded per origin; the exhausted origins are not read again.
+        Assert.All(rounds, r => Assert.True(r.Take is not null and <= 1000));
+        Assert.Equal([empty, ten, many], rounds[0].Origins);
+        Assert.Equal(3, rounds.Count);
+        Assert.Equal([many], rounds[1].Origins);
+        Assert.Equal(1000, rounds[1].Skip);
+        Assert.Equal([many], rounds[2].Origins);
+        Assert.Equal(2000, rounds[2].Skip);
+
+        // The grouped output: same targets, same order, no duplicates, none missing.
+        var groups = dataContext.Get<JsonArray>("$.result")!;
+        Assert.Equal(2, groups.Count);
+        Assert.Equal(ten.ToString(), groups[0]!["OriginRtId"]!.GetValue<string>());
+        Assert.Equal(10, groups[0]!["Items"]!.AsArray().Count);
+        Assert.Equal(many.ToString(), groups[1]!["OriginRtId"]!.GetValue<string>());
+        Assert.Equal(2500, groups[1]!["TotalCount"]!.GetValue<long>());
+        Assert.Equal(targets[many].Select(e => e.RtId.ToString()),
+            groups[1]!["Items"]!.AsArray().Select(i => i!["RtId"]!.GetValue<string>()));
     }
 
     private static (INodeContext nodeContext, NodeDelegate next) PrepareNode<TConfig>(

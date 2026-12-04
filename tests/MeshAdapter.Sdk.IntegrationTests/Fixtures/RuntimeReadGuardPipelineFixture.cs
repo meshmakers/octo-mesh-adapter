@@ -69,6 +69,94 @@ public class RuntimeReadGuardPipelineFixture : IdentityCredentialPipelineFixture
         await session.CommitTransactionAsync();
     }
 
+    /// <summary>The number of <see cref="ControlType" /> entities <see cref="EnsureDuplicateSortKeyControlsAsync" /> adds.</summary>
+    public const int DuplicateSortKeyCount = 7;
+
+    private bool _duplicateSortKeyControls;
+
+    /// <summary>
+    ///     AB#10354: adds <see cref="DuplicateSortKeyCount" /> controls that share one ControlName (a non-unique sort key),
+    ///     once per fixture.
+    /// </summary>
+    public async Task EnsureDuplicateSortKeyControlsAsync()
+    {
+        if (_duplicateSortKeyControls)
+        {
+            return;
+        }
+
+        var repository = GetSystemContext().GetSystemTenantRepository();
+        var type = new RtCkId<CkTypeId>(ControlType);
+        for (var i = 0; i < DuplicateSortKeyCount; i++)
+        {
+            var control = await repository.CreateTransientRtEntityByRtCkIdAsync(type);
+            control.SetAttributeValue("ControlName", AttributeValueTypesDto.String, "control-same");
+            await InsertAsync(type, control);
+        }
+
+        _duplicateSortKeyControls = true;
+    }
+
+    /// <summary>The number of users <see cref="EnsurePagingRolesAsync" /> assigns to its second role.</summary>
+    public const int PagingRoleUserCount = 5;
+
+    private (string Empty, string Many)? _pagingRoles;
+
+    /// <summary>
+    ///     AB#10354: a role without users and a role with <see cref="PagingRoleUserCount" /> assigned users, once per
+    ///     fixture.
+    /// </summary>
+    public async Task<(string Empty, string Many)> EnsurePagingRolesAsync()
+    {
+        if (_pagingRoles is { } roles)
+        {
+            return roles;
+        }
+
+        var empty = await CreateRoleAsync("PagingEmptyRole");
+        var repository = GetSystemContext().GetSystemTenantRepository();
+        var roleType = new RtCkId<CkTypeId>(RoleCkTypeId);
+        var userType = new RtCkId<CkTypeId>(UserCkTypeId);
+        var role = await repository.CreateTransientRtEntityByRtCkIdAsync(roleType);
+        role.SetAttributeValue("Name", AttributeValueTypesDto.String, "PagingManyRole");
+        role.SetAttributeValue("NormalizedName", AttributeValueTypesDto.String, "PAGINGMANYROLE");
+        var inserts = new List<EntityUpdateInfo<RtEntity>> { EntityUpdateInfo<RtEntity>.CreateInsert(roleType, role) };
+        var associations = new List<AssociationUpdateInfo>();
+        for (var i = 0; i < PagingRoleUserCount; i++)
+        {
+            var name = $"paging-user-{i}";
+            var user = await repository.CreateTransientRtEntityByRtCkIdAsync(userType);
+            user.SetAttributeValue("UserName", AttributeValueTypesDto.String, name);
+            user.SetAttributeValue("NormalizedUserName", AttributeValueTypesDto.String, name.ToUpperInvariant());
+            user.SetAttributeValue("Email", AttributeValueTypesDto.String, $"{name}@example.invalid");
+            user.SetAttributeValue("NormalizedEmail", AttributeValueTypesDto.String,
+                $"{name}@example.invalid".ToUpperInvariant());
+            user.SetAttributeValue("EmailConfirmed", AttributeValueTypesDto.Boolean, true);
+            user.SetAttributeValue("PhoneNumberConfirmed", AttributeValueTypesDto.Boolean, false);
+            user.SetAttributeValue("TwoFactorEnabled", AttributeValueTypesDto.Boolean, false);
+            user.SetAttributeValue("LockoutEnabled", AttributeValueTypesDto.Boolean, true);
+            user.SetAttributeValue("AccessFailedCount", AttributeValueTypesDto.Integer, 0);
+            user.SetAttributeValue("ResetPasswordOnLogin", AttributeValueTypesDto.Boolean, false);
+            inserts.Add(EntityUpdateInfo<RtEntity>.CreateInsert(userType, user));
+            associations.Add(AssociationUpdateInfo.CreateInsert(new RtEntityId(userType, user.RtId),
+                new RtEntityId(roleType, role.RtId), new RtCkId<CkAssociationRoleId>(AssignedRoleId)));
+        }
+
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        var result = new OperationResult();
+        await repository.ApplyChangesAsync(session, inserts, associations, result);
+        if (result.HasErrors || result.HasFatalErrors)
+        {
+            throw new InvalidOperationException("Seeding the paging users failed: " +
+                                                string.Join(", ", result.Messages.Select(m => m.MessageText)));
+        }
+
+        await session.CommitTransactionAsync();
+        _pagingRoles = (empty, role.RtId.ToString());
+        return _pagingRoles.Value;
+    }
+
     /// <summary>Stores a <c>System/SimpleRtQuery</c> on <see cref="ControlType" /> (no page size of its own).</summary>
     public async Task<string> CreateControlQueryAsync()
     {
@@ -127,7 +215,10 @@ public class RuntimeReadGuardPipelineFixture : IdentityCredentialPipelineFixture
     private sealed class GuardLoggerProvider(List<GuardLogEntry> sink) : ILoggerProvider
     {
         public ILogger CreateLogger(string categoryName) =>
-            categoryName.EndsWith(".RuntimeReadGuard", StringComparison.Ordinal) ? new GuardLogger(sink) : NullLogger;
+            categoryName.EndsWith(".RuntimeReadGuard", StringComparison.Ordinal) ||
+            categoryName.EndsWith(".RtReadPaging", StringComparison.Ordinal) // AB#10354: the paged-read event
+                ? new GuardLogger(sink)
+                : NullLogger;
 
         public void Dispose()
         {

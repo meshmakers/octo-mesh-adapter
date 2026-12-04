@@ -239,6 +239,11 @@ public static class ServiceCollectionExtensions
         services.AddOptions<RuntimeReadGuardOptions>().Configure<IServiceProvider>((options, provider) =>
             provider.GetService<IConfiguration>()?.GetSection(RuntimeReadGuardOptions.SectionName).Bind(options));
 
+        // AB#10354: GetRtEntitiesByType@1, GetRtEntitiesByWellKnownNameType@1, GetQueryById@1 (simple queries) and
+        // GetAssociationTargets@1 read in pages of at most RuntimeReadGuard:MaxTake when their take is missing or larger,
+        // so every read they send stays below the guard's limit.
+        services.AddSingleton<RtReadPaging>();
+
         services.AddOctoServiceInfrastructure();
 
         // AB#5538: Secret markers in the data context reflect the key ring (keyMissing for an unknown

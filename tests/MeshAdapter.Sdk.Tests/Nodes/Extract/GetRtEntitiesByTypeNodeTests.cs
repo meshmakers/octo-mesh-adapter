@@ -7,6 +7,7 @@ using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
+using Meshmakers.Octo.Runtime.Engine.Repositories.Query;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
@@ -229,5 +230,115 @@ public class GetRtEntitiesByTypeNodeTests : SessionNodeTestBase
             .MustHaveHappenedOnceExactly();
 
         VerifyNextCalled(next, dataContext, nodeContext);
+    }
+
+    // ---- AB#10354: bounded pages ---------------------------------------------------------------------------------
+
+    /// <summary>
+    ///     Serves the type's entities from memory for both read overloads (with and without count) and records the
+    ///     skip/take of every read the node sends.
+    /// </summary>
+    private List<(int? Skip, int? Take)> GivenTypeWithEntities(int count)
+    {
+        var all = Enumerable.Range(1, count)
+            .Select(i => new RtEntity(TestCkTypeId, new OctoObjectId(i.ToString("x24")))).ToList();
+        var calls = new List<(int? Skip, int? Take)>();
+
+        IResultSet<RtEntity> Slice(int? skip, int? take, bool countTotal)
+        {
+            calls.Add((skip, take));
+            IEnumerable<RtEntity> items = all.Skip(skip ?? 0);
+            if (take is { } t)
+            {
+                items = items.Take(t);
+            }
+
+            var page = items.ToList();
+            return new ResultSet<RtEntity>(page, countTotal ? all.Count : (skip ?? 0) + page.Count, null, null);
+        }
+
+        A.CallTo(() => TenantRepository.GetRtEntitiesByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
+                A<RtEntityQueryOptions>._, A<int?>._, A<int?>._))
+            .ReturnsLazily((IOctoSession _, RtCkId<CkTypeId> _, RtEntityQueryOptions _, int? skip, int? take) =>
+                Task.FromResult(Slice(skip, take, true)));
+        A.CallTo(() => TenantRepository.GetRtEntitiesByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
+                A<RtEntityQueryOptions>._, A<int?>._, A<int?>._, A<bool>._))
+            .ReturnsLazily((IOctoSession _, RtCkId<CkTypeId> _, RtEntityQueryOptions _, int? skip, int? take,
+                bool countTotal) => Task.FromResult(Slice(skip, take, countTotal)));
+        return calls;
+    }
+
+    private async Task<IResultSet<RtEntity>?> RunAsync(GetRtEntitiesByTypeNodeConfiguration config)
+    {
+        var (dataContext, nodeContext, next) = PrepareTest<GetRtEntitiesByTypeNodeConfiguration>(config);
+        IResultSet<RtEntity>? result = null;
+        A.CallTo(() => dataContext.Set("$.result", A<IResultSet<RtEntity>?>._, A<DocumentModes>._,
+                A<ValueKinds>._, A<TargetValueWriteModes>._))
+            .Invokes((string _, IResultSet<RtEntity>? value, DocumentModes _, ValueKinds _,
+                TargetValueWriteModes _) => result = value);
+
+        await CreateNode(next).ProcessObjectAsync(dataContext, nodeContext);
+        return result;
+    }
+
+    [Fact]
+    public async Task MissingTake_2500Entities_ReturnsAll_AndEveryEngineReadHasTakeAtMostThePageSize()
+    {
+        var calls = GivenTypeWithEntities(2500);
+
+        var result = await RunAsync(new GetRtEntitiesByTypeNodeConfiguration
+        {
+            CkTypeId = TestCkTypeId, TargetPath = "$.result"
+        });
+
+        Assert.Equal(2500, result!.Items.Select(e => e.RtId).Distinct().Count());
+        Assert.Equal(2500, result.Items.Count());
+        Assert.Equal(2500, result.TotalCount);
+        Assert.All(calls, c => Assert.True(c.Take is not null and <= 1000));
+        Assert.Equal([(0, 1000), (1000, 1000), (2000, 1000)], calls);
+    }
+
+    [Fact]
+    public async Task Take5_IsOneReadAsBefore()
+    {
+        var calls = GivenTypeWithEntities(2500);
+
+        var result = await RunAsync(new GetRtEntitiesByTypeNodeConfiguration
+        {
+            CkTypeId = TestCkTypeId, TargetPath = "$.result", Take = 5
+        });
+
+        Assert.Equal(5, result!.Items.Count());
+        Assert.Equal([((int?)null, (int?)5)], calls);
+    }
+
+    [Fact]
+    public async Task Take5000Skip100_ReturnsEntities101To5100_InBoundedPages()
+    {
+        var calls = GivenTypeWithEntities(6000);
+
+        var result = await RunAsync(new GetRtEntitiesByTypeNodeConfiguration
+        {
+            CkTypeId = TestCkTypeId, TargetPath = "$.result", Skip = 100, Take = 5000
+        });
+
+        Assert.Equal(Enumerable.Range(101, 5000).Select(i => new OctoObjectId(i.ToString("x24"))),
+            result!.Items.Select(e => e.RtId));
+        Assert.All(calls, c => Assert.True(c.Take <= 1000));
+        Assert.Equal(5, calls.Count);
+    }
+
+    [Fact]
+    public async Task ConfiguredPageSize_IsUsed()
+    {
+        var calls = GivenTypeWithEntities(600);
+        var (dataContext, nodeContext, next) = PrepareTest<GetRtEntitiesByTypeNodeConfiguration>(
+            new GetRtEntitiesByTypeNodeConfiguration { CkTypeId = TestCkTypeId, TargetPath = "$.result" });
+        var paging = new RtReadPaging(() => 250, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+
+        await new GetRtEntitiesByTypeNode(next, EtlContext, CkCache, paging)
+            .ProcessObjectAsync(dataContext, nodeContext);
+
+        Assert.Equal([(0, 250), (250, 250), (500, 250)], calls);
     }
 }

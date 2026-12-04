@@ -1,0 +1,282 @@
+using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Runtime.Contracts;
+using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
+using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
+using Meshmakers.Octo.Runtime.Engine.MongoDb.RuntimeQueries;
+using Meshmakers.Octo.Runtime.Engine.Repositories.Query;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace Meshmakers.Octo.Sdk.MeshAdapter.Common;
+
+/// <summary>
+///     Reads runtime entities in bounded pages (AB#10354). A node whose configuration has no <c>take</c>, or one above
+///     the page size, still returns its complete result, but every read it sends to the engine has a take of at most
+///     <see cref="PageSize" />, so the read guard of AB#9824 sees no unbounded read and Enforce (AB#8903) can be
+///     switched on without changing tenant pipelines.
+///     <para>
+///         The page size is <c>RuntimeReadGuard:MaxTake</c> of the adapter - the limit up to which the guard counts a
+///         read as bounded (default 1000; a value below 1 falls back to the default, as in the guard). A take at or
+///         below the page size is one read with exactly the caller's skip and take, as before. A paged read reads the
+///         first page with the counting overload (its total is the total of the result) and the next ones without a
+///         count, and stops at a short page, at the caller's take or at the total.
+///     </para>
+///     <para>
+///         Pages are read in a total order: the engine adds the <c>_id</c> tiebreak to every page (AB#8960) except
+///         where a legacy-shape index provides the caller's sort; for that case a paged read with a caller sort gets
+///         <c>rtId</c> as its last sort key (<see cref="EnsureTiebreak" />), so no entity is returned twice or missed
+///         across pages.
+///     </para>
+///     <para>
+///         Large totals stay visible: a read that needed more than one page logs one information event
+///         (<see cref="PagedReadEvent" />) with node, tenant, CK type, total and pages. It is not the guard's warning;
+///         a cap on the total stays with AB#8911.
+///     </para>
+/// </summary>
+public sealed class RtReadPaging
+{
+    /// <summary>The event of a read that needed more than one page.</summary>
+    public static readonly EventId PagedReadEvent = new(41101, "MeshAdapter.PagedRuntimeRead");
+
+    /// <summary>The sort key that makes every sort total.</summary>
+    internal const string TiebreakAttribute = "rtId";
+
+    /// <summary>Paging with the default page size and no log; for nodes created without dependency injection.</summary>
+    public static RtReadPaging Default { get; } = new(() => RuntimeReadGuardOptions.DefaultMaxTake,
+        NullLogger<RtReadPaging>.Instance);
+
+    private readonly Func<int> _pageSize;
+    private readonly ILogger _logger;
+
+    /// <summary>Creates the paging with the page size of the adapter's read guard options.</summary>
+    public RtReadPaging(IOptionsMonitor<RuntimeReadGuardOptions> options, ILogger<RtReadPaging> logger)
+        : this(() => options.CurrentValue.MaxTake, logger)
+    {
+    }
+
+    /// <summary>Creates the paging with a page size source (tests).</summary>
+    internal RtReadPaging(Func<int> pageSize, ILogger logger)
+    {
+        _pageSize = pageSize;
+        _logger = logger;
+    }
+
+    /// <summary>The largest take of one read: <c>RuntimeReadGuard:MaxTake</c>, or 1000 when it is below 1.</summary>
+    public int PageSize
+    {
+        get
+        {
+            var value = _pageSize();
+            return value > 0 ? value : RuntimeReadGuardOptions.DefaultMaxTake;
+        }
+    }
+
+    /// <summary>True when a read with <paramref name="take" /> needs paging: no take, or one above the page size.</summary>
+    public bool NeedsPaging(int? take) => take is not { } t || t > PageSize;
+
+    /// <summary>
+    ///     Makes the caller's sort total for a paged read: appends <c>rtId</c> (in the direction of the last caller key)
+    ///     when there is a caller sort that
+    ///     does not contain <c>rtId</c> yet. Without a caller sort the engine orders pages by <c>_id</c>; a geospatial
+    ///     filter orders by distance and gets nothing.
+    /// </summary>
+    public static void EnsureTiebreak(RtEntityQueryOptions queryOptions)
+    {
+        if (queryOptions.SortOrders is not { Count: > 0 } sortOrders || queryOptions.GeospatialFilters is { Count: > 0 })
+        {
+            return;
+        }
+
+        if (sortOrders.Any(s => string.Equals(s.AttributePath, TiebreakAttribute, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        // In the direction of the last caller key, as the engine's own tiebreak (AB#8960): one index {..., attr, _id}
+        // then serves the page in either direction.
+        var last = sortOrders.Last().SortOrder;
+        queryOptions.SortOrder(TiebreakAttribute,
+            last == SortOrders.Descending ? SortOrders.Descending : SortOrders.Ascending);
+    }
+
+    /// <summary>
+    ///     Reads a result of runtime entities (or graph items) in pages.
+    /// </summary>
+    /// <param name="skip">The caller's skip, or null.</param>
+    /// <param name="take">The caller's take, or null for all.</param>
+    /// <param name="queryOptions">The query options; with paging a tiebreak is added (<see cref="EnsureTiebreak" />).</param>
+    /// <param name="readPage">
+    ///     Reads one page: skip, take and whether this read must count the total (true for the single read and the
+    ///     first page). A counting read returns the total in <see cref="IResultSet{TDocument}.TotalCount" />.
+    /// </param>
+    /// <param name="signal">Who reads what, for the paged-read event.</param>
+    public async Task<IResultSet<TEntity>> ReadAsync<TEntity>(int? skip, int? take, RtEntityQueryOptions queryOptions,
+        Func<int?, int?, bool, Task<IResultSet<TEntity>>> readPage, PagedReadSignal signal)
+    {
+        if (!NeedsPaging(take))
+        {
+            return await readPage(skip, take, true);
+        }
+
+        var pageSize = PageSize;
+        EnsureTiebreak(queryOptions);
+
+        var offset = skip ?? 0;
+        long? remaining = take;
+        var items = new List<TEntity>();
+        long totalCount = 0;
+        var pages = 0;
+        while (true)
+        {
+            var pageTake = remaining is { } r ? (int)Math.Min(pageSize, r) : pageSize;
+            var first = pages == 0;
+            var page = await readPage(offset, pageTake, first);
+            pages++;
+            var pageItems = page.Items.ToList();
+            items.AddRange(pageItems);
+            if (first)
+            {
+                totalCount = page.TotalCount;
+            }
+
+            if (pageItems.Count < pageTake)
+            {
+                break;
+            }
+
+            offset += pageItems.Count;
+            remaining -= pageItems.Count;
+            // The total of the first page ends the read without an empty last read; a total that contradicts the pages
+            // read so far (below them) never ends it early.
+            if (remaining is <= 0 || offset == totalCount)
+            {
+                break;
+            }
+        }
+
+        Report(signal, totalCount, pages, pageSize);
+        return new ResultSet<TEntity>(items, totalCount, null, null);
+    }
+
+    /// <summary>
+    ///     Reads the association targets of several origins in pages per origin: round n reads skip n x page size and
+    ///     take page size for every origin whose previous page was full and below its total; the others are not read
+    ///     again. The targets of an origin are appended in round order; the origins keep the order of the first round
+    ///     and the total of their first page. Without a caller sort no sort is added, so the targets keep the
+    ///     association order; with one, <c>rtId</c> is added as the last key (<see cref="EnsureTiebreak" />).
+    /// </summary>
+    /// <param name="originRtIds">The origins.</param>
+    /// <param name="queryOptions">The query options of the targets.</param>
+    /// <param name="readRound">Reads one round for the given origins with skip and take per origin.</param>
+    /// <param name="signal">Who reads what, for the paged-read event.</param>
+    public async Task<IReadOnlyList<PagedOriginResult>> ReadPerOriginAsync(IReadOnlyCollection<OctoObjectId> originRtIds,
+        RtEntityQueryOptions queryOptions,
+        Func<IReadOnlyCollection<OctoObjectId>, int, int, Task<IMultipleOriginResultSet<RtEntity>>> readRound,
+        PagedReadSignal signal)
+    {
+        var pageSize = PageSize;
+        EnsureTiebreak(queryOptions);
+
+        var results = new List<PagedOriginResult>();
+        var byOrigin = new Dictionary<OctoObjectId, PagedOriginResult>();
+        IReadOnlyCollection<OctoObjectId> pending = originRtIds;
+        var round = 0;
+        long totalRead = 0;
+        while (pending.Count > 0)
+        {
+            var requested = pending as HashSet<OctoObjectId> ?? pending.ToHashSet();
+            var roundResult = await readRound(pending, round * pageSize, pageSize);
+            var next = new HashSet<OctoObjectId>();
+            foreach (var (key, page) in roundResult)
+            {
+                if (!requested.Contains(key.RtId))
+                {
+                    // An origin this round did not ask for: nothing to merge it into.
+                    continue;
+                }
+
+                var pageItems = page.Items.ToList();
+                totalRead += pageItems.Count;
+                if (!byOrigin.TryGetValue(key.RtId, out var result))
+                {
+                    if (round > 0)
+                    {
+                        continue;
+                    }
+
+                    result = new PagedOriginResult(key, page.TotalCount);
+                    byOrigin[key.RtId] = result;
+                    results.Add(result);
+                }
+
+                result.Items.AddRange(pageItems);
+                // A full page is followed by the next one unless the origin's total says it is complete (a total that
+                // contradicts a full page never ends the read early).
+                if (pageItems.Count == pageSize && result.Items.Count != result.TotalCount)
+                {
+                    next.Add(key.RtId);
+                }
+            }
+
+            round++;
+            pending = next;
+        }
+
+        Report(signal, totalRead, round, pageSize);
+        return results;
+    }
+
+    private void Report(PagedReadSignal signal, long totalCount, int pages, int pageSize)
+    {
+        if (pages <= 1)
+        {
+            return;
+        }
+
+        try
+        {
+            _logger.LogInformation(PagedReadEvent,
+                "Paged runtime-entity read on CK type {CkTypeId} in tenant {TenantId}: {TotalCount} entities in " +
+                "{Pages} reads of at most {PageSize}; node {NodeType} at {NodePath}. Each read was bounded; the whole " +
+                "result was loaded into the adapter.",
+                signal.CkTypeId, signal.TenantId, totalCount, pages, pageSize, signal.NodeType, signal.NodePath);
+        }
+        catch
+        {
+            // Observability only: a failing log never fails the read.
+        }
+    }
+}
+
+/// <summary>Who reads what: the properties of the paged-read event of <see cref="RtReadPaging" />.</summary>
+/// <param name="NodeType">The node type, e.g. <c>GetRtEntitiesByType@1</c>.</param>
+/// <param name="NodePath">The path of the node in the pipeline.</param>
+/// <param name="TenantId">The tenant that is read.</param>
+/// <param name="CkTypeId">The CK type that is read (for association reads the target type).</param>
+public sealed record PagedReadSignal(string NodeType, string NodePath, string TenantId, string CkTypeId)
+{
+    /// <summary>Creates the signal of a node.</summary>
+    public static PagedReadSignal For(string nodeType, INodeContext nodeContext, string tenantId, object ckTypeId) =>
+        new(nodeType, nodeContext.NodePath.ToString(), tenantId, ckTypeId.ToString() ?? string.Empty);
+}
+
+/// <summary>The merged targets of one origin of <see cref="RtReadPaging.ReadPerOriginAsync" />.</summary>
+public sealed class PagedOriginResult
+{
+    internal PagedOriginResult(RtEntityId origin, long totalCount)
+    {
+        Origin = origin;
+        TotalCount = totalCount;
+    }
+
+    /// <summary>The origin.</summary>
+    public RtEntityId Origin { get; }
+
+    /// <summary>The total of the origin's targets, from its first page.</summary>
+    public long TotalCount { get; }
+
+    /// <summary>The targets of every page, in page order.</summary>
+    public List<RtEntity> Items { get; } = [];
+}

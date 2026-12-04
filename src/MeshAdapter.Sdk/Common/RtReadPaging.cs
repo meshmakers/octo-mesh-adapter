@@ -164,8 +164,11 @@ public sealed class RtReadPaging
     ///     Reads the association targets of several origins in pages per origin: round n reads skip n x page size and
     ///     take page size for every origin whose previous page was full and below its total; the others are not read
     ///     again. The targets of an origin are appended in round order; the origins keep the order of the first round
-    ///     and the total of their first page. Without a caller sort no sort is added, so the targets keep the
-    ///     association order; with one, <c>rtId</c> is added as the last key (<see cref="EnsureTiebreak" />).
+    ///     and the total of their first page. With a caller sort, <c>rtId</c> is added as the last key
+    ///     (<see cref="EnsureTiebreak" />). Without one, origins whose targets fit into one page keep the association
+    ///     order of the former single read; an origin that needs more pages is read again from the start in
+    ///     <c>rtId</c> order, because the association order is not total and skip-based pages could repeat or miss a
+    ///     target.
     /// </summary>
     /// <param name="originRtIds">The origins.</param>
     /// <param name="queryOptions">The query options of the targets.</param>
@@ -204,7 +207,7 @@ public sealed class RtReadPaging
         var directions = new List<List<PagedOriginResult>>();
         foreach (var readRound in readRounds)
         {
-            var (results, rounds) = await ReadDirectionAsync(originRtIds, readRound, pageSize);
+            var (results, rounds) = await ReadDirectionAsync(originRtIds, queryOptions, readRound, pageSize);
             directions.Add(results);
             reads += rounds;
             paged |= rounds > 1;
@@ -221,19 +224,63 @@ public sealed class RtReadPaging
         return merged;
     }
 
+    /// <summary>
+    ///     Reads one direction in rounds. Round 0 reads every origin with the caller's options. Without a caller sort
+    ///     the association order is not total, so skip-based pages could repeat or miss a target: the origins that need
+    ///     more than one page are read again from the start in <c>rtId</c> order (the sort is added to
+    ///     <paramref name="queryOptions" /> for those rounds and removed afterwards). Origins whose targets fit into one
+    ///     page keep the association order of the former single read.
+    /// </summary>
     private static async Task<(List<PagedOriginResult> Results, int Rounds)> ReadDirectionAsync(
-        IReadOnlyCollection<OctoObjectId> originRtIds,
+        IReadOnlyCollection<OctoObjectId> originRtIds, RtEntityQueryOptions queryOptions,
         Func<IReadOnlyCollection<OctoObjectId>, int, int, Task<IMultipleOriginResultSet<RtEntity>>> readRound,
         int pageSize)
     {
         var results = new List<PagedOriginResult>();
         var byOrigin = new Dictionary<OctoObjectId, PagedOriginResult>();
         IReadOnlyCollection<OctoObjectId> pending = originRtIds;
+        var unsorted = queryOptions.SortOrders is not { Count: > 0 };
+        SortOrderItem? addedTiebreak = null;
         var round = 0;
-        while (pending.Count > 0)
+        var offset = 0;
+        try
         {
-            var requested = pending as HashSet<OctoObjectId> ?? pending.ToHashSet();
-            var roundResult = await readRound(pending, round * pageSize, pageSize);
+            while (pending.Count > 0)
+            {
+                var next = await ReadRoundAsync(pending, offset, round == 0);
+                round++;
+                offset += pageSize;
+                if (round == 1 && unsorted && next.Count > 0)
+                {
+                    // Every origin still pending needs more than one page: start it again in rtId order.
+                    queryOptions.SortOrder(TiebreakAttribute, SortOrders.Ascending);
+                    addedTiebreak = queryOptions.SortOrders!.Last();
+                    foreach (var origin in next)
+                    {
+                        byOrigin[origin].Items.Clear();
+                    }
+
+                    offset = 0;
+                }
+
+                pending = next;
+            }
+        }
+        finally
+        {
+            if (addedTiebreak is not null)
+            {
+                queryOptions.SortOrders!.Remove(addedTiebreak);
+            }
+        }
+
+        return (results, round);
+
+        async Task<HashSet<OctoObjectId>> ReadRoundAsync(IReadOnlyCollection<OctoObjectId> origins, int skip,
+            bool firstRound)
+        {
+            var requested = origins as HashSet<OctoObjectId> ?? origins.ToHashSet();
+            var roundResult = await readRound(origins, skip, pageSize);
             var next = new HashSet<OctoObjectId>();
             foreach (var (key, page) in roundResult)
             {
@@ -246,7 +293,7 @@ public sealed class RtReadPaging
                 var pageItems = page.Items.ToList();
                 if (!byOrigin.TryGetValue(key.RtId, out var result))
                 {
-                    if (round > 0)
+                    if (!firstRound)
                     {
                         continue;
                     }
@@ -265,11 +312,8 @@ public sealed class RtReadPaging
                 }
             }
 
-            round++;
-            pending = next;
+            return next;
         }
-
-        return (results, round);
     }
 
     /// <summary>The engine's merge of the directions of <c>GraphDirections.Any</c>, on the complete targets.</summary>

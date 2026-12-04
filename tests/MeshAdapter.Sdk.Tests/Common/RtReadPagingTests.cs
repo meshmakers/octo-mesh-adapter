@@ -280,12 +280,11 @@ public class RtReadPagingTests
         Assert.Equal(2500, result[1].TotalCount);
 
         Assert.All(rounds, r => Assert.True(r.Take <= 1000));
+        // Unsorted: the origin with more than one page is read again from the start in rtId order.
         Assert.Equal([empty, ten, many], rounds[0].Origins);
-        Assert.Equal([many], rounds[1].Origins);
-        Assert.Equal(1000, rounds[1].Skip);
-        Assert.Equal([many], rounds[2].Origins);
-        Assert.Equal(2000, rounds[2].Skip);
-        Assert.Equal(3, rounds.Count);
+        Assert.Equal(4, rounds.Count);
+        Assert.All(rounds.Skip(1), r => Assert.Equal([many], r.Origins));
+        Assert.Equal([0, 1000, 2000], rounds.Skip(1).Select(r => r.Skip));
     }
 
     [Fact]
@@ -302,7 +301,36 @@ public class RtReadPagingTests
         await Paging().ReadPerOriginAsync([origin], RtEntityQueryOptions.Create(), [large, small], Signal);
         var entry = Assert.Single(_logger.Entries);
         Assert.Contains(new KeyValuePair<string, object?>("TotalCount", 1203L), entry.Properties);
-        Assert.Contains(new KeyValuePair<string, object?>("Pages", 3), entry.Properties);
+        Assert.Contains(new KeyValuePair<string, object?>("Pages", 4), entry.Properties);
+    }
+
+    [Fact]
+    public async Task PerOrigin_Unsorted_OriginWithMorePages_IsReadAgainInRtIdOrder_OneTimeSortIsRemovedAfterwards()
+    {
+        // CodeRabbit round 1: without a sort the association order is not total, so skip-based pages could repeat or
+        // miss a target. An origin that needs more than one page is read again from skip 0 with an rtId sort; an
+        // origin that fits into one page keeps the order of its single read; the caller's options are left as given.
+        var small = new OctoObjectId("0000000000000000000000e1");
+        var large = new OctoObjectId("0000000000000000000000e2");
+        var targets = new Dictionary<OctoObjectId, List<RtEntity>> { [small] = Entities(3), [large] = Entities(1500) };
+        var options = RtEntityQueryOptions.Create();
+        var sorts = new List<string>();
+        var rounds = new List<(OctoObjectId[] Origins, int Skip, int Take)>();
+        var engine = AssociationEngine(targets, rounds);
+
+        var result = await Paging().ReadPerOriginAsync([small, large], options, (origins, skip, take) =>
+        {
+            sorts.Add(string.Join(",", options.SortOrders?.Select(s => s.AttributePath) ?? []));
+            return engine(origins, skip, take);
+        }, Signal);
+
+        Assert.Equal(["", "rtId", "rtId"], sorts);
+        Assert.Equal([(0, 1000), (0, 1000), (1000, 1000)], rounds.Select(r => (r.Skip, r.Take)));
+        Assert.Equal([large], rounds[1].Origins);
+        Assert.Equal(targets[small].Select(e => e.RtId), result[0].Items.Select(e => e.RtId));
+        Assert.Equal(1500, result[1].Items.Count);
+        Assert.Equal(1500, result[1].Items.Select(e => e.RtId).Distinct().Count());
+        Assert.True(options.SortOrders is not { Count: > 0 }, "the added rtId sort is removed again");
     }
 
     [Fact]

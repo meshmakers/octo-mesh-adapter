@@ -30,7 +30,8 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   not read again; `graphDirection: Any` reads inbound and outbound each in its own rounds and merges them per origin
   as the engine does (inbound first, every target once, totals summed). A paged read with a caller sort gets `rtId` as its last sort key (a total order across pages); an
   unsorted paged read is ordered by `_id` (the set is unchanged; the order of an unsorted read without take may differ
-  from the former natural order). A read that needed more than one page logs one information event 41101
+  from the former natural order); for `GetAssociationTargets@1` without `sortOrders` an origin whose targets fit into
+  one page keeps the association order, an origin with more targets is read again from the start in `rtId` order. A read that needed more than one page logs one information event 41101
   `MeshAdapter.PagedRuntimeRead` with node, tenant, CK type, total and pages, so large totals stay visible; a cap on the
   total stays with AB#8911. Interface reads (`ckInterfaceId`, take required) and aggregation queries are unchanged.
 

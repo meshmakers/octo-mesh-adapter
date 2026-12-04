@@ -272,12 +272,11 @@ public class GetAssociationTargetsNodeTests : SessionNodeTestBase
 
         // Every read is bounded per origin; the exhausted origins are not read again.
         Assert.All(rounds, r => Assert.True(r.Take is not null and <= 1000));
+        // Unsorted: the origin with more than one page is read again from the start in rtId order (CodeRabbit).
         Assert.Equal([empty, ten, many], rounds[0].Origins);
-        Assert.Equal(3, rounds.Count);
-        Assert.Equal([many], rounds[1].Origins);
-        Assert.Equal(1000, rounds[1].Skip);
-        Assert.Equal([many], rounds[2].Origins);
-        Assert.Equal(2000, rounds[2].Skip);
+        Assert.Equal(4, rounds.Count);
+        Assert.All(rounds.Skip(1), r => Assert.Equal([many], r.Origins));
+        Assert.Equal([0, 1000, 2000], rounds.Skip(1).Select(r => r.Skip ?? -1));
 
         // The grouped output: same targets, same order, no duplicates, none missing.
         var groups = dataContext.Get<JsonArray>("$.result")!;
@@ -344,7 +343,8 @@ public class GetAssociationTargetsNodeTests : SessionNodeTestBase
         // Each direction on its own, every read bounded; the short outbound side is read once.
         Assert.DoesNotContain(reads, r => r.Direction == GraphDirections.Any);
         Assert.All(reads, r => Assert.True(r.Take is not null and <= 1000));
-        Assert.Equal([(GraphDirections.Inbound, 0, 1000), (GraphDirections.Inbound, 1000, 1000)],
+        Assert.Equal(
+            [(GraphDirections.Inbound, 0, 1000), (GraphDirections.Inbound, 0, 1000), (GraphDirections.Inbound, 1000, 1000)],
             reads.Where(r => r.Direction == GraphDirections.Inbound).Select(r => (r.Direction, r.Skip, r.Take)));
         Assert.Single(reads, r => r.Direction == GraphDirections.Outbound);
 

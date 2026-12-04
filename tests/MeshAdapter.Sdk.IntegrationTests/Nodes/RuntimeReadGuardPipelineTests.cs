@@ -193,6 +193,49 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     }
 
     [Fact]
+    public async Task GetAssociationTargets_AnyWithSortAndFieldFilter_PagedOutputEqualsTheEnginesUnboundedRead()
+    {
+        // AB#10354 AC5, review app round 1: field filters and sort orders keep working across pages. Any with a sort
+        // (ControlName descending) and a field filter, pages of two: the output equals one unbounded engine Any read
+        // with the same options (the engine sorts each direction and concatenates inbound, then outbound).
+        var origin = await fixture.EnsureRelatedControlsAsync();
+        var output = await AssertPagedSilentAsync("GetAssociationTargets@1", F.ControlType, $"""
+            transformations:
+              - type: GetAssociationTargets@1
+                originRtId: '{origin}'
+                originCkTypeId: {F.ControlType}
+                targetCkTypeId: {F.ControlType}
+                associationRoleId: {F.RelatedRoleId}
+                graphDirection: Any
+                fieldFilters:
+                  - attributePath: ControlName
+                    operator: NotEquals
+                    comparisonValue: related-out-0
+                sortOrders:
+                  - attributeName: ControlName
+                    sortOrder: Descending
+                targetPath: $.related
+            """, pageSize: 2);
+
+        var repository = fixture.GetSystemContext().GetSystemTenantRepository();
+        var type = new RtCkId<CkTypeId>(F.ControlType);
+        var options = RtEntityQueryOptions.Create().FieldNotEquals("ControlName", "related-out-0")
+            .SortOrder("ControlName", SortOrders.Descending);
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        var unbounded = await repository.GetRtAssociationTargetsAsync(session, [new OctoObjectId(origin)], type,
+            new RtCkId<CkAssociationRoleId>(F.RelatedRoleId), type, GraphDirections.Any, null, options, null, null);
+        await session.CommitTransactionAsync();
+        var engine = unbounded.Single().Value;
+
+        var group = JsonNode.Parse(output)!["related"]!.AsArray().Should().ContainSingle().Subject!;
+        var items = group["Items"]!.AsArray().Select(i => i!["RtId"]!.GetValue<string>()).ToList();
+        items.Should().Equal(engine.Items.Select(e => e.RtId.ToString()));
+        items.Should().HaveCount(5, "6 targets without the filtered one");
+        group["TotalCount"]!.GetValue<long>().Should().Be(engine.TotalCount);
+    }
+
+    [Fact]
     public async Task GetAssociationTargets_OneOrigin_LogsAndCountsNothing() =>
         // AB#10354: the node reads skip/take per origin in rounds of at most MaxTake.
         await AssertSilentAsync("GetAssociationTargets@1", $"""

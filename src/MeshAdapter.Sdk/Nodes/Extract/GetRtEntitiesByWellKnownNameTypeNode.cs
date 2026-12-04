@@ -13,13 +13,18 @@ using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Extract;
 
 /// <summary>
-/// Gets rt entities by type
+/// Gets rt entities by type and well-known name. Without <c>take</c>, or with one above the read guard's limit, the
+/// read runs in bounded pages (AB#10354, <see cref="RtReadPaging" />).
 /// </summary>
 [NodeConfiguration(typeof(GetRtEntitiesByWellKnownNameNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
 public class GetRtEntitiesByWellKnownNameTypeNode(NodeDelegate next, IMeshEtlContext etlContext,
-    ICkCacheService ckCacheService) : IPipelineNode
+    ICkCacheService ckCacheService, RtReadPaging? paging = null) : IPipelineNode
 {
+    private const string NodeType = "GetRtEntitiesByWellKnownName@1";
+
+    private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
+
     /// <summary>Resolved write-back values for one source item, keyed by well-known name.</summary>
     private sealed record Resolution(
         string RtId, string CkTypeId, int ModOperation, IReadOnlyDictionary<string, object?>? Attributes);
@@ -65,8 +70,13 @@ public class GetRtEntitiesByWellKnownNameTypeNode(NodeDelegate next, IMeshEtlCon
         using var targetSession = scope.IsCrossTenant ? await scope.OpenTargetSessionAsync() : null;
         var session = targetSession ?? await etlContext.GetSessionForAsync(c.Identity);
         session.StartTransaction();
-        var r = await scope.Repository.GetRtEntitiesByTypeAsync(session, ckTypeId, queryOptions, c.Skip,
-            c.Take);
+        // AB#10354: bounded pages when take is missing or above the read guard's limit.
+        var r = await _paging.ReadAsync(c.Skip, c.Take, queryOptions,
+            (skip, take, countTotal) => countTotal
+                ? scope.Repository.GetRtEntitiesByTypeAsync(session, ckTypeId, queryOptions, skip, take)
+                : scope.Repository.GetRtEntitiesByTypeAsync(session, ckTypeId, queryOptions, skip, take,
+                    includeTotalCount: false),
+            PagedReadSignal.For(NodeType, nodeContext, scope.TenantId, ckTypeId));
         await session.CommitTransactionAsync();
 
         // AB#7768: the attributes copied back into the items must not carry Hidden values.

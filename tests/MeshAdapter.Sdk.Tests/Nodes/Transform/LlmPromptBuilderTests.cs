@@ -38,7 +38,7 @@ public class LlmPromptBuilderTests
             """{"history":[{"role":"user","content":[{"type":"text","text":"first"},{"type":"image_url","image_url":{"url":"x"}},{"type":"TEXT","text":"second"},{"type":"text","text":""},{"type":"text","text":5}]}]}""");
 
         var message = Assert.Single(history!);
-        Assert.Equal("first" + Environment.NewLine + "second", message.Text);
+        Assert.Equal("first\nsecond", message.Text);
     }
 
     [Theory]

@@ -398,7 +398,7 @@ internal sealed class LlmMcpSession(
                 {
                     if (item.TryGetProperty("text", out var text))
                     {
-                        sb.AppendLine(text.GetString());
+                        sb.AppendLf(text.GetString());
                     }
                 }
 

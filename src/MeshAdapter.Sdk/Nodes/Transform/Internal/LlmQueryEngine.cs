@@ -132,9 +132,9 @@ internal sealed class LlmQueryEngine(
             var contextBuilder = new StringBuilder();
             if (!string.IsNullOrEmpty(mainContent))
             {
-                contextBuilder.AppendLine("Main Content:");
-                contextBuilder.AppendLine(mainContent);
-                contextBuilder.AppendLine();
+                contextBuilder.AppendLf("Main Content:");
+                contextBuilder.AppendLf(mainContent);
+                contextBuilder.AppendLf();
             }
 
             // AB#8658: with cacheSource only the main content is cached — dataPaths and the caller below
@@ -144,7 +144,7 @@ internal sealed class LlmQueryEngine(
 
             if (options.DataPaths is { Length: > 0 })
             {
-                contextBuilder.AppendLine("Additional Context:");
+                contextBuilder.AppendLf("Additional Context:");
 
                 foreach (var dataPath in options.DataPaths)
                 {
@@ -156,11 +156,11 @@ internal sealed class LlmQueryEngine(
                             continue;
                         }
 
-                        contextBuilder.AppendLine($"Data from {dataPath}:");
+                        contextBuilder.AppendLf($"Data from {dataPath}:");
 
                         if (kind == DataKind.String)
                         {
-                            contextBuilder.AppendLine(dataContext.Get<string>(dataPath));
+                            contextBuilder.AppendLf(dataContext.Get<string>(dataPath));
                         }
                         else
                         {
@@ -169,11 +169,11 @@ internal sealed class LlmQueryEngine(
                             // a JsonElement which re-serializes equivalently to the former node's
                             // JsonNode.ToJsonString(WriteIndented).
                             var value = dataContext.Get<object?>(dataPath);
-                            contextBuilder.AppendLine(
+                            contextBuilder.AppendLf(
                                 JsonSerializer.Serialize(value, LlmPromptBuilder.IndentedPromptOptions));
                         }
 
-                        contextBuilder.AppendLine();
+                        contextBuilder.AppendLf();
                     }
                     catch (Exception ex)
                     {
@@ -199,28 +199,28 @@ internal sealed class LlmQueryEngine(
             if (etlContext.VerifiedPrincipal is { } caller
                 && (caller.Name is not null || caller.Email is not null))
             {
-                contextBuilder.AppendLine(
+                contextBuilder.AppendLf(
                     "Calling user (the verified identity of the person you are talking to — address them " +
                     "personally, treat \"ich\"/\"meine\" as this user, and answer any question about who they " +
                     "are, their name, username or e-mail directly from here, never via tools. The data you " +
                     "can query is already scoped to what this user may see):");
                 if (caller.Name is not null)
                 {
-                    contextBuilder.AppendLine($"  name: {caller.Name}");
+                    contextBuilder.AppendLf($"  name: {caller.Name}");
                 }
 
                 if (caller.Email is not null)
                 {
-                    contextBuilder.AppendLine($"  email: {caller.Email}");
+                    contextBuilder.AppendLf($"  email: {caller.Email}");
                 }
 
                 if (caller.Roles is { Count: > 0 })
                 {
-                    contextBuilder.AppendLine($"  roles: {string.Join(", ", caller.Roles)}");
+                    contextBuilder.AppendLf($"  roles: {string.Join(", ", caller.Roles)}");
                 }
 
-                contextBuilder.AppendLine($"  tenant: {caller.TenantId ?? etlContext.TenantId}");
-                contextBuilder.AppendLine();
+                contextBuilder.AppendLf($"  tenant: {caller.TenantId ?? etlContext.TenantId}");
+                contextBuilder.AppendLf();
             }
 
             var fullContext = contextBuilder.ToString();

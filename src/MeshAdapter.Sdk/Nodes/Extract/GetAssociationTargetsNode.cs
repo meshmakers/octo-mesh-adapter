@@ -3,7 +3,9 @@ using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts.Services;
 using Meshmakers.Octo.MeshAdapter.Nodes.Extract;
 using Meshmakers.Octo.MeshAdapter.Nodes.PipelineDataTransferObjects;
+using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
+using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
@@ -11,11 +13,20 @@ using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Extract;
 
+/// <summary>
+/// Gets the association targets of one or more origins, grouped by origin. Every read is bounded (AB#10354): the
+/// targets are read in rounds of at most the read guard's limit per origin (<see cref="RtReadPaging" />); origins whose
+/// targets are complete are not read again. The node has no take; the grouped output is the complete result.
+/// </summary>
 [NodeConfiguration(typeof(GetAssociationTargetsNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
 internal class GetAssociationTargetsNode(NodeDelegate next, IMeshEtlContext etlContext,
-    ICkCacheService ckCacheService) : IPipelineNode
+    ICkCacheService ckCacheService, RtReadPaging? paging = null) : IPipelineNode
 {
+    private const string NodeType = "GetAssociationTargets@1";
+
+    private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
+
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
         var c = nodeContext.GetNodeConfiguration<GetAssociationTargetsNodeConfiguration>();
@@ -77,8 +88,20 @@ internal class GetAssociationTargetsNode(NodeDelegate next, IMeshEtlContext etlC
         using var session = await etlContext.GetSessionForAsync(c.Identity);
         session.StartTransaction();
 
-        var result = await etlContext.TenantRepository.GetRtAssociationTargetsAsync(session, originRtIds,
-            originCkTypeId, associationRoleId, targetCkTypeId, graphDirection.Value, null, queryOptions);
+        // AB#10354: skip/take per origin in rounds of at most the page size; exhausted origins drop out. Any is read
+        // per direction (inbound, then outbound) and merged like the engine merges it: the engine's Any read returns
+        // a page of each direction in one result, so a full page of one side could not be told from a short one.
+        GraphDirections[] directions = graphDirection.Value == GraphDirections.Any
+            ? [GraphDirections.Inbound, GraphDirections.Outbound]
+            : [graphDirection.Value];
+        var result = await _paging.ReadPerOriginAsync(originRtIds, queryOptions,
+            directions.Select(direction =>
+                    (Func<IReadOnlyCollection<OctoObjectId>, int, int, Task<IMultipleOriginResultSet<RtEntity>>>)(
+                        (origins, skip, take) => etlContext.TenantRepository.GetRtAssociationTargetsAsync(session,
+                            origins, originCkTypeId, associationRoleId, targetCkTypeId, direction, null, queryOptions,
+                            skip, take)))
+                .ToList(),
+            PagedReadSignal.For(NodeType, nodeContext, etlContext.TenantId, targetCkTypeId));
 
         if (result.Count == 0)
         {
@@ -90,11 +113,11 @@ internal class GetAssociationTargetsNode(NodeDelegate next, IMeshEtlContext etlC
         {
             resultDto.Add(new MultipleRtEntityResultDto
             {
-                OriginRtId =  r.Key.RtId,
-                OriginCkTypeId = r.Key.CkTypeId,
-                TotalCount = r.Value.TotalCount,
+                OriginRtId = r.Origin.RtId,
+                OriginCkTypeId = r.Origin.CkTypeId,
+                TotalCount = r.TotalCount,
                 // AB#7768: Hidden values never enter the data context.
-                Items = r.Value.Items.Select(e => RtAttributeAccessGuard.DropHidden(ckCacheService, etlContext.TenantId, e)).ToList()
+                Items = r.Items.Select(e => RtAttributeAccessGuard.DropHidden(ckCacheService, etlContext.TenantId, e)).ToList()
             });
         }
 

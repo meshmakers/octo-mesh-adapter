@@ -197,6 +197,42 @@ public class GetRtEntitiesByWellKnownNameTypeNodeTests : SessionNodeTestBase
         Assert.False(item.ContainsKey("$"));
     }
 
+    [Fact]
+    public async Task MissingTake_2500Entities_ReadsInBoundedPages_AndResolvesANameFromTheLastPage()
+    {
+        // AB#10354: without take the node reads the type in pages of at most 1000 and still sees every entity.
+        var all = Enumerable.Range(1, 2500)
+            .Select(i => new RtEntity(TestRtCkTypeId, new OctoObjectId(i.ToString("x24"))) { RtWellKnownName = $"wk-{i}" })
+            .ToList();
+        var calls = new List<(int? Skip, int? Take)>();
+        IResultSet<RtEntity> Slice(int? skip, int? take)
+        {
+            calls.Add((skip, take));
+            var page = all.Skip(skip ?? 0).Take(take ?? int.MaxValue).ToList();
+            return new ResultSet<RtEntity>(page, all.Count, null, null);
+        }
+
+        A.CallTo(() => TenantRepository.GetRtEntitiesByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
+                A<RtEntityQueryOptions>._, A<int?>._, A<int?>._))
+            .ReturnsLazily((IOctoSession _, RtCkId<CkTypeId> _, RtEntityQueryOptions _, int? skip, int? take) =>
+                Task.FromResult(Slice(skip, take)));
+        A.CallTo(() => TenantRepository.GetRtEntitiesByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
+                A<RtEntityQueryOptions>._, A<int?>._, A<int?>._, A<bool>._))
+            .ReturnsLazily((IOctoSession _, RtCkId<CkTypeId> _, RtEntityQueryOptions _, int? skip, int? take,
+                bool _) => Task.FromResult(Slice(skip, take)));
+
+        var input = new JsonObject { ["items"] = new JsonArray { new JsonObject { ["name"] = "wk-2500" } } };
+        using var doc = JsonDocument.Parse(input.ToJsonString());
+        using var dataContext = new DataContextImpl(doc.RootElement);
+        var (nodeContext, next) = PrepareNode(dataContext, DefaultConfig(), "GetRtEntitiesByWellKnownName");
+
+        await new GetRtEntitiesByWellKnownNameTypeNode(next, EtlContext, CkCache)
+            .ProcessObjectAsync(dataContext, nodeContext);
+
+        Assert.Equal([(0, 1000), (1000, 1000), (2000, 1000)], calls);
+        Assert.Equal(all[^1].RtId.ToString(), dataContext.Get<JsonObject>("$.items[0]")!["rtId"]!.GetValue<string>());
+    }
+
     private static (INodeContext nodeContext, NodeDelegate next) PrepareNode<TConfig>(
         IDataContext dataContext, TConfig config, string nodeName) where TConfig : INodeConfiguration
     {

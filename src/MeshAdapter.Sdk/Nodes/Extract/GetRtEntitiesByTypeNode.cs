@@ -18,13 +18,19 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Extract;
 /// <summary>
 /// Gets rt entities by type, or - with <c>ckInterfaceId</c> (AB#6933) - the entities of all types that implement a
 /// CK interface through the engine's one shared interface query (<c>GetRtEntitiesByInterfaceAsync</c>); the node
-/// itself contains no expansion, fan-out or merge.
+/// itself contains no expansion, fan-out or merge. A read by type without <c>take</c>, or with one above the read
+/// guard's limit, is read in bounded pages (AB#10354, <see cref="RtReadPaging" />).
 /// </summary>
 [NodeConfiguration(typeof(GetRtEntitiesByTypeNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
-public class GetRtEntitiesByTypeNode(NodeDelegate next, IMeshEtlContext etlContext, ICkCacheService ckCacheService)
+public class GetRtEntitiesByTypeNode(NodeDelegate next, IMeshEtlContext etlContext, ICkCacheService ckCacheService,
+    RtReadPaging? paging = null)
     : IPipelineNode
 {
+    private const string NodeType = "GetRtEntitiesByType@1";
+
+    private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
+
     /// <inheritdoc />
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
@@ -114,8 +120,15 @@ public class GetRtEntitiesByTypeNode(NodeDelegate next, IMeshEtlContext etlConte
                 (c.SortOrders ?? []).Select(s => s.AttributeName), "sort order");
             c.FieldFilters.GetFieldFilter(dataContext, queryOptions);
             c.SortOrders.GetSortOrders(queryOptions);
-            query = session => scope.Repository.GetRtEntitiesByTypeAsync(session, ckTypeId, queryOptions,
-                c.Skip, c.Take);
+            // AB#10354: without take (or above the read guard's limit) the type is read in bounded pages; a take at
+            // or below the page size is the single read as before.
+            var signal = PagedReadSignal.For(NodeType, nodeContext, scope.TenantId, ckTypeId);
+            query = session => _paging.ReadAsync(c.Skip, c.Take, queryOptions,
+                (skip, take, countTotal) => countTotal
+                    ? scope.Repository.GetRtEntitiesByTypeAsync(session, ckTypeId, queryOptions, skip, take)
+                    : scope.Repository.GetRtEntitiesByTypeAsync(session, ckTypeId, queryOptions, skip, take,
+                        includeTotalCount: false),
+                signal);
         }
 
         // AB#5028 — scoped: an ordinary read of tenant business data. AB#9768: with a target, the session the guard

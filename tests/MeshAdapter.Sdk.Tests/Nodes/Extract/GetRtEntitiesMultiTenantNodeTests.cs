@@ -436,4 +436,50 @@ public class GetRtEntitiesMultiTenantNodeTests : SessionNodeTestBase
         A.CallTo(() => TenantRepository.GetRtEntitiesByIdAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
             A<IReadOnlyList<OctoObjectId>>._, A<RtEntityQueryOptions>._, A<int?>._, A<int?>._)).MustNotHaveHappened();
     }
+
+    [Fact]
+    public async Task AB10354_EachTenantIsReadInBoundedPages()
+    {
+        // Tenant b holds 2500 invoices; a and c one each (constructor). Every read of every tenant is bounded.
+        var many = Enumerable.Range(1, 2500)
+            .Select(i => new RtEntity(InvoiceType, new OctoObjectId(i.ToString("x24")))).ToList();
+        var takes = new List<int?>();
+        IResultSet<RtEntity> Slice(int? skip, int? take, bool countTotal)
+        {
+            takes.Add(take);
+            var page = many.Skip(skip ?? 0).Take(take ?? int.MaxValue).ToList();
+            return new ResultSet<RtEntity>(page, countTotal ? many.Count : (skip ?? 0) + page.Count, null, null);
+        }
+
+        var b = _repositories["b"];
+        A.CallTo(() => b.GetRtEntitiesByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
+                A<RtEntityQueryOptions>._, A<int?>._, A<int?>._))
+            .ReturnsLazily((IOctoSession _, RtCkId<CkTypeId> _, RtEntityQueryOptions _, int? skip, int? take) =>
+                Task.FromResult(Slice(skip, take, true)));
+        A.CallTo(() => b.GetRtEntitiesByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
+                A<RtEntityQueryOptions>._, A<int?>._, A<int?>._, A<bool>._))
+            .ReturnsLazily((IOctoSession _, RtCkId<CkTypeId> _, RtEntityQueryOptions _, int? skip, int? take,
+                bool countTotal) => Task.FromResult(Slice(skip, take, countTotal)));
+
+        var (dataContext, nodeContext, next) =
+            PrepareTest(ByType(new TenantReadSetConfiguration { Relation = TenantRelation.Child }));
+        JsonObject? result = null;
+        A.CallTo(() => dataContext.Set("$.invoices", A<JsonObject?>._, A<DocumentModes>._, A<ValueKinds>._,
+                A<TargetValueWriteModes>._))
+            .Invokes((string _, JsonObject? value, DocumentModes _, ValueKinds _, TargetValueWriteModes _) =>
+                result = value);
+
+        await new GetRtEntitiesByTypeNode(next, EtlContext, CkCache).ProcessObjectAsync(dataContext, nodeContext);
+
+        Assert.Equal(3, takes.Count);
+        Assert.All(takes, t => Assert.True(t is not null and <= 1000));
+        foreach (var tenantId in new[] { "a", "c" })
+        {
+            var repository = _repositories[tenantId];
+            A.CallTo(() => repository.GetRtEntitiesByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
+                A<RtEntityQueryOptions>._, A<int?>._, 1000)).MustHaveHappenedOnceExactly();
+        }
+
+        Assert.Equal(2502, result!["Items"]!.AsArray().Count);
+    }
 }

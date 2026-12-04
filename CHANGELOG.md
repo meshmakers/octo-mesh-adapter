@@ -18,6 +18,30 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 - AB#10420 (security, follow-up of AB#10404): plain http to the asset repository URI is accepted only for `<service>.<namespace>(.<label>)*.svc.cluster.local`. A bare service name (`http://asset-repo/`) and a short `*.svc` name (`http://asset-repo.octo.svc/`) are refused now: they go through the DNS search domains of the node (`ndots:5`) and can resolve to an off-cluster host, which would receive the service-account token in clear text. No cluster uses them (every value is `*.svc.cluster.local` or https). Same rule in the operator, the mesh adapter, the adapter chart and the operator chart (octo-helm-core). Residual risk the URL cannot close: every name with fewer than `ndots` (5) dots, `<service>.<namespace>.svc.cluster.local` included, is first tried with the search domains of the pod and the node, also for an existing Service, so a search domain with a wildcard record can answer before the cluster DNS; an ExternalName Service under that name points at an external host. Prefer https; a cluster domain other than `cluster.local` needs https. Chart and adapter runtime refuse such a value (also as a per-adapter ValueOverride); tests: `AssetRepositoryUriPolicyTests`, `PipelineDeployMethodClientTests`, `tests/chart/test-chart.sh`.
 - AB#10404: the asset repository URI `DeployPipeline@1` sends the service account's token to must be https unless the host is cluster-internal (`*.svc`, `*.svc.cluster.local`, bare service name); the host has only letters, digits, `.` and `-` with an optional numeric port, no user info, query, fragment or blank. The chart refuses other values at render time (also a per-adapter ValueOverride of `assetRepositoryServiceUri`); the adapter refuses a value set outside the chart: one ERROR line at startup without the value, and the node fails without acquiring or sending the token and without falling back to REST. Same rule as the operator chart (octo-helm-core #56) and the communication operator.
 
+### Changed
+
+- AB#10354 (Feature AB#8793): `GetRtEntitiesByType@1` (by type, also per tenant under `targetTenants`),
+  `GetRtEntitiesByWellKnownName@1`, `GetQueryById@1` (simple runtime queries) and `GetAssociationTargets@1` read
+  in bounded pages when `take` is missing or above `RuntimeReadGuard:MaxTake` (helm `runtimeReadGuard.maxTake`,
+  default 1000): every read they send has a take of at most that page size, so the read guard of AB#9824 no longer
+  reports them (event 41001) and Enforce (AB#8903) needs no pipeline change. Results are unchanged: the same entities,
+  the same `TotalCount`; an explicit `skip`/`take` keeps its meaning, and a take at or below the page size is one read
+  as before. `GetAssociationTargets@1` reads skip/take per origin in rounds; origins whose targets are complete are
+  not read again; `graphDirection: Any` reads inbound and outbound each in its own rounds and merges them per origin
+  as the engine does (inbound first, every target once, totals summed). A paged read with a caller sort gets `rtId` as its last sort key (a total order across pages); an
+  unsorted paged read is ordered by `_id` (the set is unchanged; the order of an unsorted read without take may differ
+  from the former natural order); for `GetAssociationTargets@1` without `sortOrders` an origin whose targets fit into
+  one page keeps the association order, an origin with more targets is read again from the start in `rtId` order. A read that needed more than one page logs one information event 41101
+  `MeshAdapter.PagedRuntimeRead` with node, tenant, CK type, total and pages, so large totals stay visible; a cap on the
+  total stays with AB#8911. Interface reads (`ckInterfaceId`, take required) and aggregation queries are unchanged.
+
+### Fixed
+
+- AB#10354 (unrelated portability fix): the prompt text `AnthropicAiQuery`/`LlmQuery` send to the model (prompt
+  builder, context, JSON schema repair prompt, MCP tool result text) breaks lines with `\n` on every host; it used
+  `Environment.NewLine`, so an adapter on Windows sent `\r\n`. Linux hosts send the same bytes as before (golden
+  request files unchanged); the golden request tests now also pass on Windows.
+
 ### Added
 
 - `DeployPipeline@1` deploys through the CK method `System.Communication/Pipeline.Deploy-1` when the adapter knows its

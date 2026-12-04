@@ -196,20 +196,20 @@ internal static class AiJsonSchemaResponseProcessor
     internal static string BuildRepairPrompt(string brokenAnswer, IReadOnlyList<string> errors, string schemaJson)
     {
         var builder = new StringBuilder();
-        builder.AppendLine("The following JSON document is invalid.");
-        builder.AppendLine();
-        builder.AppendLine("ERRORS:");
+        builder.AppendLf("The following JSON document is invalid.");
+        builder.AppendLf();
+        builder.AppendLf("ERRORS:");
         foreach (var error in errors)
         {
-            builder.Append("- ").AppendLine(error);
+            builder.Append("- ").AppendLf(error);
         }
 
-        builder.AppendLine();
-        builder.AppendLine("JSON SCHEMA:");
-        builder.AppendLine(schemaJson);
-        builder.AppendLine();
-        builder.AppendLine("DOCUMENT:");
-        builder.AppendLine(brokenAnswer);
+        builder.AppendLf();
+        builder.AppendLf("JSON SCHEMA:");
+        builder.AppendLf(schemaJson);
+        builder.AppendLf();
+        builder.AppendLf("DOCUMENT:");
+        builder.AppendLf(brokenAnswer);
         return builder.ToString();
     }
 

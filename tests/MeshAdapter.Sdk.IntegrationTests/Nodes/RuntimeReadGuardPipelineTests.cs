@@ -11,7 +11,9 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration.Serializer;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Execution;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
+using Meshmakers.Octo.Runtime.Engine.MongoDb.RuntimeQueries;
 using Meshmakers.Octo.Sdk.MeshAdapter;
+using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services;
 using Microsoft.Extensions.Logging;
 using F = MeshAdapter.Sdk.IntegrationTests.Fixtures.RuntimeReadGuardPipelineFixture;
@@ -23,6 +25,8 @@ namespace MeshAdapter.Sdk.IntegrationTests.Nodes;
 ///     one warning (event 41001) per execution and node and counts <c>octo.engine.runtime_read.unbounded</c> once, with
 ///     the real orchestrator, the real nodes and MongoDB; a read with take within the limit logs and counts nothing;
 ///     the node's result is the same with the guard on (Warn) and off (Off), and Off logs and counts nothing.
+///     AB#10354: GetRtEntitiesByType@1, GetQueryById@1 (simple queries) and GetAssociationTargets@1 read in pages of at
+///     most MaxTake, so they log and count nothing and emit the paged-read event instead.
 /// </summary>
 /// <remarks>
 ///     Detection sits in the engine's runtime reads (engine-mongodb <c>RuntimeReadGuard</c>), so these tests prove the
@@ -41,13 +45,38 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     // ------------------------------------------------------------------------------------------- per node
 
     [Fact]
-    public async Task GetRtEntitiesByType_WithoutTake_WarnsOnce_AndCountsOnce() =>
-        await AssertReportedOnceAsync("GetRtEntitiesByType@1", $"""
+    public async Task GetRtEntitiesByType_WithoutTake_ReadsInBoundedPages_LogsAndCountsNothing_SameResult() =>
+        // AB#10354: without take the node reads in pages of at most MaxTake - no 41001, the same result.
+        await AssertPagedSilentAsync("GetRtEntitiesByType@1", F.ControlType, $"""
             transformations:
               - type: GetRtEntitiesByType@1
                 ckTypeId: {F.ControlType}
                 targetPath: $.controls
             """, output => output.Should().Contain("control-1"));
+
+    [Fact]
+    public async Task GetRtEntitiesByType_NonUniqueSortKey_ReturnsEveryEntityExactlyOnceAcrossPages()
+    {
+        // AB#10354 AC4: seven entities share one sort key value; with pages of two every entity comes exactly once.
+        await fixture.EnsureDuplicateSortKeyControlsAsync();
+        const string yaml = $"""
+            transformations:
+              - type: GetRtEntitiesByType@1
+                ckTypeId: {F.ControlType}
+                sortOrders:
+                  - attributeName: ControlName
+                    sortOrder: Ascending
+                targetPath: $.controls
+            """;
+
+        var paged = await AssertPagedSilentAsync("GetRtEntitiesByType@1", F.ControlType, yaml);
+
+        var rtIds = JsonNode.Parse(paged)!["controls"]!["Items"]!.AsArray()
+            .Select(i => i!["RtId"]!.GetValue<string>()).ToList();
+        rtIds.Should().OnlyHaveUniqueItems();
+        rtIds.Should().HaveCount(F.ControlCount + F.DuplicateSortKeyCount + fixture.RelatedControlCount +
+                                 fixture.ArchivedTargetsLiveControlCount);
+    }
 
     [Fact]
     public async Task GetRtEntitiesByType_WithTakeWithinTheLimit_LogsAndCountsNothing()
@@ -62,10 +91,11 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     }
 
     [Fact]
-    public async Task GetQueryById_SimpleQueryWithoutTake_WarnsOnce_AndCountsOnce()
+    public async Task GetQueryById_SimpleQueryWithoutTake_ReadsInBoundedPages_LogsAndCountsNothing_SameResult()
     {
+        // AB#10354: a simple query without take reads its entities in pages of at most MaxTake.
         var queryRtId = await fixture.CreateControlQueryAsync();
-        await AssertReportedOnceAsync("GetQueryById@1", $"""
+        await AssertPagedSilentAsync("GetQueryById@1", F.ControlType, $"""
             transformations:
               - type: GetQueryById@1
                 queryRtId: '{queryRtId}'
@@ -99,8 +129,158 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     }
 
     [Fact]
-    public async Task GetAssociationTargets_WarnsOnce_AndCountsOnce() =>
-        await AssertReportedOnceAsync("GetAssociationTargets@1", $"""
+    public async Task GetAssociationTargets_ThreeOrigins_ReadsBoundedPerOrigin_SameGroupedResult()
+    {
+        // AB#10354 AC5: origins with 0, 1 and 5 targets; with pages of two the grouped output is the same as with one
+        // page, and the guard logs and counts nothing.
+        var (emptyRole, manyRole) = await fixture.EnsurePagingRolesAsync();
+        var input = new JsonObject
+        {
+            ["roles"] = new JsonArray(emptyRole, fixture.ProbeRoleRtId, manyRole)
+        };
+        var output = await AssertPagedSilentAsync("GetAssociationTargets@1", "System.Identity/User", """
+            transformations:
+              - type: GetAssociationTargets@1
+                originRtIdPath: $.roles
+                originCkTypeId: System.Identity/Role
+                targetCkTypeId: System.Identity/User
+                associationRoleId: System.Identity/AssignedRole
+                graphDirection: Inbound
+                targetPath: $.users
+            """, input: input, pageSize: 2);
+
+        var groups = JsonNode.Parse(output)!["users"]!.AsArray();
+        var counts = groups.ToDictionary(g => g!["OriginRtId"]!.GetValue<string>(), g => g!["Items"]!.AsArray().Count);
+        counts[fixture.ProbeRoleRtId].Should().Be(1);
+        counts[manyRole].Should().Be(F.PagingRoleUserCount);
+        groups.SelectMany(g => g!["Items"]!.AsArray()).Select(i => i!["RtId"]!.GetValue<string>()).Should()
+            .OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public async Task GetAssociationTargets_GraphDirectionAny_PagedOutputEqualsTheEnginesUnboundedAnyRead()
+    {
+        // AB#10354 AC5, Kassandra round 1: Any is read per direction in pages and merged like the engine. One origin
+        // with 4 outbound and 3 inbound targets; one target is reachable on both ends (symmetric). With pages of two the
+        // output equals one unbounded Any read of the engine: same targets, same order, the shared one once, the
+        // totals summed.
+        var origin = await fixture.EnsureRelatedControlsAsync();
+        var output = await AssertPagedSilentAsync("GetAssociationTargets@1", F.ControlType, $"""
+            transformations:
+              - type: GetAssociationTargets@1
+                originRtId: '{origin}'
+                originCkTypeId: {F.ControlType}
+                targetCkTypeId: {F.ControlType}
+                associationRoleId: {F.RelatedRoleId}
+                graphDirection: Any
+                targetPath: $.related
+            """, pageSize: 2);
+
+        var repository = fixture.GetSystemContext().GetSystemTenantRepository();
+        var type = new RtCkId<CkTypeId>(F.ControlType);
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        var unbounded = await repository.GetRtAssociationTargetsAsync(session, [new OctoObjectId(origin)], type,
+            new RtCkId<CkAssociationRoleId>(F.RelatedRoleId), type, GraphDirections.Any, null,
+            RtEntityQueryOptions.Create(), null, null);
+        await session.CommitTransactionAsync();
+        var engine = unbounded.Single().Value;
+
+        var group = JsonNode.Parse(output)!["related"]!.AsArray().Should().ContainSingle().Subject!;
+        var items = group["Items"]!.AsArray().Select(i => i!["RtId"]!.GetValue<string>()).ToList();
+        items.Should().Equal(engine.Items.Select(e => e.RtId.ToString()));
+        items.Should().HaveCount(6, "4 outbound and 3 inbound targets, the shared one once");
+        group["TotalCount"]!.GetValue<long>().Should().Be(engine.TotalCount);
+    }
+
+    [Fact]
+    public async Task GetAssociationTargets_AnyWithSortAndFieldFilter_PagedOutputEqualsTheEnginesUnboundedRead()
+    {
+        // AB#10354 AC5, review app round 1: field filters and sort orders keep working across pages. Any with a sort
+        // (ControlName descending) and a field filter, pages of two: the output equals one unbounded engine Any read
+        // with the same options (the engine sorts each direction and concatenates inbound, then outbound).
+        var origin = await fixture.EnsureRelatedControlsAsync();
+        var output = await AssertPagedSilentAsync("GetAssociationTargets@1", F.ControlType, $"""
+            transformations:
+              - type: GetAssociationTargets@1
+                originRtId: '{origin}'
+                originCkTypeId: {F.ControlType}
+                targetCkTypeId: {F.ControlType}
+                associationRoleId: {F.RelatedRoleId}
+                graphDirection: Any
+                fieldFilters:
+                  - attributePath: ControlName
+                    operator: NotEquals
+                    comparisonValue: related-out-0
+                sortOrders:
+                  - attributeName: ControlName
+                    sortOrder: Descending
+                targetPath: $.related
+            """, pageSize: 2);
+
+        var repository = fixture.GetSystemContext().GetSystemTenantRepository();
+        var type = new RtCkId<CkTypeId>(F.ControlType);
+        var options = RtEntityQueryOptions.Create().FieldNotEquals("ControlName", "related-out-0")
+            .SortOrder("ControlName", SortOrders.Descending);
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        var unbounded = await repository.GetRtAssociationTargetsAsync(session, [new OctoObjectId(origin)], type,
+            new RtCkId<CkAssociationRoleId>(F.RelatedRoleId), type, GraphDirections.Any, null, options, null, null);
+        await session.CommitTransactionAsync();
+        var engine = unbounded.Single().Value;
+
+        var group = JsonNode.Parse(output)!["related"]!.AsArray().Should().ContainSingle().Subject!;
+        var items = group["Items"]!.AsArray().Select(i => i!["RtId"]!.GetValue<string>()).ToList();
+        items.Should().Equal(engine.Items.Select(e => e.RtId.ToString()));
+        items.Should().HaveCount(5, "6 targets without the filtered one");
+        group["TotalCount"]!.GetValue<long>().Should().Be(engine.TotalCount);
+    }
+
+    [Fact]
+    public async Task GetAssociationTargets_SortedWithArchivedTargets_TotalCountEqualsTheEnginesUnboundedRead()
+    {
+        // AB#10354 AC5, Kassandra (full round after the rebase): a sorted read without field filter and with a take
+        // goes to the engine's optimized path, whose total counts the edges (also those to archived targets). The
+        // paged output must keep the total of the former unbounded read: one origin, five outbound edges, two targets
+        // archived, sort ControlName descending, pages of two.
+        var origin = await fixture.EnsureOriginWithArchivedTargetsAsync();
+        var output = await AssertPagedSilentAsync("GetAssociationTargets@1", F.ControlType, $"""
+            transformations:
+              - type: GetAssociationTargets@1
+                originRtId: '{origin}'
+                originCkTypeId: {F.ControlType}
+                targetCkTypeId: {F.ControlType}
+                associationRoleId: {F.RelatedRoleId}
+                graphDirection: Outbound
+                sortOrders:
+                  - attributeName: ControlName
+                    sortOrder: Descending
+                targetPath: $.related
+            """, pageSize: 2);
+
+        var repository = fixture.GetSystemContext().GetSystemTenantRepository();
+        var type = new RtCkId<CkTypeId>(F.ControlType);
+        var options = RtEntityQueryOptions.Create().SortOrder("ControlName", SortOrders.Descending);
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        var unbounded = await repository.GetRtAssociationTargetsAsync(session, [new OctoObjectId(origin)], type,
+            new RtCkId<CkAssociationRoleId>(F.RelatedRoleId), type, GraphDirections.Outbound, null, options, null,
+            null);
+        await session.CommitTransactionAsync();
+        var engine = unbounded.Single().Value;
+
+        var group = JsonNode.Parse(output)!["related"]!.AsArray().Should().ContainSingle().Subject!;
+        var items = group["Items"]!.AsArray().Select(i => i!["RtId"]!.GetValue<string>()).ToList();
+        items.Should().Equal(engine.Items.Select(e => e.RtId.ToString()));
+        items.Should().HaveCount(F.ArchivedTargetsLiveTargetCount, "the archived targets are not returned");
+        group["TotalCount"]!.GetValue<long>().Should().Be(engine.TotalCount);
+        engine.TotalCount.Should().Be(F.ArchivedTargetsLiveTargetCount, "the unbounded read counts the live targets");
+    }
+
+    [Fact]
+    public async Task GetAssociationTargets_OneOrigin_LogsAndCountsNothing() =>
+        // AB#10354: the node reads skip/take per origin in rounds of at most MaxTake.
+        await AssertSilentAsync("GetAssociationTargets@1", $"""
             transformations:
               - type: GetAssociationTargets@1
                 originRtId: '{fixture.ProbeRoleRtId}'
@@ -109,7 +289,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
                 associationRoleId: System.Identity/AssignedRole
                 graphDirection: Inbound
                 targetPath: $.users
-            """, output => output.Should().Contain(IdentityCredentialPipelineFixture.ProbeUserName));
+            """);
 
     [Theory]
     [InlineData(1)]
@@ -282,6 +462,63 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
         warnOutput.Should().Be(offOutput);
         secondOutput.Should().Be(offOutput);
         checkOutput?.Invoke(warnOutput);
+    }
+
+    /// <summary>
+    ///     AB#10354: the node reads in bounded pages. With the default limit and with a limit of
+    ///     <paramref name="pageSize" /> (so that the seeded data needs more than one page) the guard logs and counts
+    ///     nothing, the result is the same, and the small limit emits the paged-read event (41101) with node type, CK
+    ///     type and total. Returns the output of the paged run.
+    /// </summary>
+    private async Task<string> AssertPagedSilentAsync(string nodeType, string ckTypeId, string yaml,
+        Action<string>? checkOutput = null, int pageSize = 1, JsonObject? input = null)
+    {
+        fixture.GuardOptions.Mode = "Warn";
+        var start = GuardWarningCount();
+        var count = CountFor(nodeType);
+        try
+        {
+            fixture.GuardOptions.MaxTake = RuntimeReadGuardOptions.DefaultMaxTake;
+            var singleStart = GuardLogCount();
+            var singlePage = await RunAsync(yaml, input);
+            // Kassandra round 2: one read (per direction of Any) is no paged read and emits no 41101.
+            PagedReadEvents(singleStart).Should().BeEmpty("the data fits into one page of the default limit");
+
+            fixture.GuardOptions.MaxTake = pageSize;
+            var pagedStart = GuardLogCount();
+            var paged = await RunAsync(yaml, input);
+
+            GuardWarnings(start).Should().BeEmpty("every read of the node is bounded (AB#10354)");
+            CountFor(nodeType).Should().Be(count);
+            paged.Should().Be(singlePage, "paging does not change the result");
+            var signal = PagedReadEvents(pagedStart).Should().ContainSingle().Subject;
+            signal.Level.Should().Be(LogLevel.Information);
+            signal.State["NodeType"].Should().Be(nodeType);
+            signal.State["CkTypeId"].Should().Be(ckTypeId);
+            ((long)signal.State["TotalCount"]!).Should().BeGreaterThan(pageSize);
+            checkOutput?.Invoke(paged);
+            return paged;
+        }
+        finally
+        {
+            fixture.GuardOptions.MaxTake = RuntimeReadGuardOptions.DefaultMaxTake;
+        }
+    }
+
+    private int GuardLogCount()
+    {
+        lock (fixture.GuardLog)
+        {
+            return fixture.GuardLog.Count;
+        }
+    }
+
+    private List<F.GuardLogEntry> PagedReadEvents(int start)
+    {
+        lock (fixture.GuardLog)
+        {
+            return fixture.GuardLog.Skip(start).Where(e => e.EventId.Id == RtReadPaging.PagedReadEvent.Id).ToList();
+        }
     }
 
     private async Task AssertSilentAsync(string nodeType, string yaml)

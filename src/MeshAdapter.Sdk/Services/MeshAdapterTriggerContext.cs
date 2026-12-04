@@ -216,7 +216,7 @@ internal class MeshAdapterTriggerContext(
             // AB#8037: an unacknowledged write (ApplyChanges under w:majority) is reported as a structured
             // kind, so the controller answers a pipeline method METHOD_OUTCOME_UNKNOWN; never a message marker
             failureKind = PipelineExecutionFailureKinds.Of(ex);
-            _logger.LogError(ex, "[{TenantId}] Pipeline execution failed for pipeline {PipelineRtEntityId}",
+            _logger.LogPipelineRunFailure(ex, "[{TenantId}] Pipeline execution failed for pipeline {PipelineRtEntityId}",
                 TenantId, PipelineRtEntityId);
             throw;
         }

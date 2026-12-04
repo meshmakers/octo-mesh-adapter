@@ -159,7 +159,7 @@ internal sealed class LeasedPipelineWorkItem(
         }
         catch (Exception e)
         {
-            logger.LogError(e,
+            logger.LogPipelineRunFailure(e,
                 "Leased pipeline {PipelineRtEntityId} of tenant '{TenantId}' failed in execution "
                 + "'{PipelineExecutionId}'",
                 registration.PipelineRtEntityId, tenantId, pipelineExecutionId);

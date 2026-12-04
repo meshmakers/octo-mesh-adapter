@@ -489,7 +489,7 @@ internal class FromMicrosoftGraphEmailNode(
                         // deliberate operator reset rather than as a mailbox that cannot be
                         // stamped at all (AB#5260).
                         failureCounts[messageId] = new AttemptMemory(attempts + 1, stamped);
-                        logger.LogError(ex,
+                        logger.LogPipelineRunFailure(ex,
                             "Pipeline run failed for mail '{Subject}' (attempt {Attempt}/{MaxAttempts}); message stays in '{Folder}'",
                             emailData.Subject, attempts + 1, nodeConfig.MaxAttemptsPerMessage, nodeConfig.FolderPath);
                         counts.Failed++;

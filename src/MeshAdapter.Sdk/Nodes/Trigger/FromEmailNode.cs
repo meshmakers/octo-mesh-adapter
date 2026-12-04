@@ -516,7 +516,7 @@ internal class FromEmailNode(ILogger<FromEmailNode> logger, IChannelCallerBinder
                             // AB#5337: swallowed on purpose so the poll finishes cleanly WITHOUT the
                             // write-back below. The mails keep their server-side state, which is the
                             // only durable record that they were never imported.
-                            logger.LogError(ex,
+                            logger.LogPipelineRunFailure(ex,
                                 "FromEmail: the pipeline run failed for a batch of {Count} mail(s); " +
                                 "their server-side flags are left untouched so the mails are not lost.",
                                 newEmails.Count);

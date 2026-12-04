@@ -84,7 +84,7 @@ internal class FromTeamsBotNode(
             {
                 // Never surface a 500 to Bot Framework (it would retry the same activity). Log and
                 // acknowledge with an empty 200; the reply, if any, is sent via TeamsBotReply.
-                logger.LogError(e, "FromTeamsBot: failed to process inbound activity");
+                logger.LogPipelineRunFailure(e, "FromTeamsBot: failed to process inbound activity");
                 await ReportStatusAsync(context, c.Route, isError: true, e.Message);
                 return null;
             }

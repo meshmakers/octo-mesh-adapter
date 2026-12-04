@@ -291,7 +291,7 @@ internal partial class HttpRequestService(
             // it look fine locally). The node's message is the one thing the caller can act on —
             // ListMailFolders@1 words it for the operator — so it becomes the error body.
             var message = ExtractNodeErrorMessage(ex);
-            logger.LogError(ex, "Route {Method} {Path} failed: {Message}", context.Request.Method, path, message);
+            logger.LogPipelineRunFailure(ex, "Route {Method} {Path} failed: {Message}", context.Request.Method, path, message);
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
             context.Response.ContentType = MimeTypes.MimeTypeJson;
             await context.Response.WriteAsync(new JsonObject { ["errorMessage"] = message }.ToJsonString());

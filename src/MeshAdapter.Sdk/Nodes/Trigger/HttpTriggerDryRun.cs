@@ -205,7 +205,7 @@ internal static class HttpTriggerDryRun
         }
         catch (Exception ex)
         {
-            context.NodeContext.Error(ex, "[{TenantId}] Dry run '{PipelineExecutionId}' failed after detached completion",
+            context.NodeContext.PipelineRunFailure(ex, "[{TenantId}] Dry run '{PipelineExecutionId}' failed after detached completion",
                 context.TenantId, executionId);
         }
     }

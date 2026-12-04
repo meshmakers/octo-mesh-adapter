@@ -161,6 +161,10 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Fixed
 
+- `GetAssociationTargets@1` no longer fails with "Origin RtIds are not set" when `originRtIdPath` resolves to no
+  runtime id, e.g. `$.items[*].rtId` over an empty `items` list (AB#8974). It now writes an empty array to
+  `targetPath`, runs no query and continues the pipeline. A node with neither `originRtId` nor `originRtIdPath` set
+  still fails with that error, and the other required settings are still checked first.
 - Cross-tenant follow-ups (AB#9854). The dry-run intent of an `ApplyChanges@2` sync with a failed target was lost
   (recorded as `null`): `failedTargets` carried the failure's exception, which System.Text.Json cannot serialise. It
   now carries per failed target only `tenantId` and `errorCode`; the plans of the other targets stay. A consolidated

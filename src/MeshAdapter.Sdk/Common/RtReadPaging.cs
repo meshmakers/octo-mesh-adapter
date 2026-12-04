@@ -169,21 +169,60 @@ public sealed class RtReadPaging
     /// </summary>
     /// <param name="originRtIds">The origins.</param>
     /// <param name="queryOptions">The query options of the targets.</param>
-    /// <param name="readRound">Reads one round for the given origins with skip and take per origin.</param>
+    /// <param name="readRound">Reads one round of one direction for the given origins with skip and take per origin.</param>
     /// <param name="signal">Who reads what, for the paged-read event.</param>
-    public async Task<IReadOnlyList<PagedOriginResult>> ReadPerOriginAsync(IReadOnlyCollection<OctoObjectId> originRtIds,
+    public Task<IReadOnlyList<PagedOriginResult>> ReadPerOriginAsync(IReadOnlyCollection<OctoObjectId> originRtIds,
         RtEntityQueryOptions queryOptions,
         Func<IReadOnlyCollection<OctoObjectId>, int, int, Task<IMultipleOriginResultSet<RtEntity>>> readRound,
+        PagedReadSignal signal) =>
+        ReadPerOriginAsync(originRtIds, queryOptions, [readRound], signal);
+
+    /// <summary>
+    ///     Reads the association targets of several origins in pages per origin and direction, then merges the
+    ///     directions per origin exactly as the engine merges <c>GraphDirections.Any</c> (inbound, then outbound). Every
+    ///     direction is read on its own in rounds, so a full page of one direction is never hidden behind the other
+    ///     (the engine's <c>Any</c> read returns up to two pages per origin in one result). With more than one direction
+    ///     the merge follows the engine: the origins in the order of the first direction, then those only a later one
+    ///     has; per origin the targets of the first direction, then those of the later ones, each target (by RtId) once;
+    ///     the total is the sum of the directions' totals. With one direction the result is that direction's, unchanged.
+    /// </summary>
+    /// <param name="originRtIds">The origins.</param>
+    /// <param name="queryOptions">The query options of the targets.</param>
+    /// <param name="readRounds">Per direction, in merge order: reads one round with skip and take per origin.</param>
+    /// <param name="signal">Who reads what, for the paged-read event.</param>
+    public async Task<IReadOnlyList<PagedOriginResult>> ReadPerOriginAsync(
+        IReadOnlyCollection<OctoObjectId> originRtIds, RtEntityQueryOptions queryOptions,
+        IReadOnlyList<Func<IReadOnlyCollection<OctoObjectId>, int, int, Task<IMultipleOriginResultSet<RtEntity>>>>
+            readRounds,
         PagedReadSignal signal)
     {
         var pageSize = PageSize;
         EnsureTiebreak(queryOptions);
 
+        var reads = 0;
+        var directions = new List<List<PagedOriginResult>>();
+        foreach (var readRound in readRounds)
+        {
+            var (results, rounds) = await ReadDirectionAsync(originRtIds, readRound, pageSize);
+            directions.Add(results);
+            reads += rounds;
+        }
+
+        var merged = directions.Count == 1 ? directions[0] : Merge(directions);
+        // The total of the event is the sum of the origins' totals, not the number of targets read.
+        Report(signal, merged.Sum(r => r.TotalCount), reads, pageSize);
+        return merged;
+    }
+
+    private static async Task<(List<PagedOriginResult> Results, int Rounds)> ReadDirectionAsync(
+        IReadOnlyCollection<OctoObjectId> originRtIds,
+        Func<IReadOnlyCollection<OctoObjectId>, int, int, Task<IMultipleOriginResultSet<RtEntity>>> readRound,
+        int pageSize)
+    {
         var results = new List<PagedOriginResult>();
         var byOrigin = new Dictionary<OctoObjectId, PagedOriginResult>();
         IReadOnlyCollection<OctoObjectId> pending = originRtIds;
         var round = 0;
-        long totalRead = 0;
         while (pending.Count > 0)
         {
             var requested = pending as HashSet<OctoObjectId> ?? pending.ToHashSet();
@@ -198,7 +237,6 @@ public sealed class RtReadPaging
                 }
 
                 var pageItems = page.Items.ToList();
-                totalRead += pageItems.Count;
                 if (!byOrigin.TryGetValue(key.RtId, out var result))
                 {
                     if (round > 0)
@@ -224,8 +262,32 @@ public sealed class RtReadPaging
             pending = next;
         }
 
-        Report(signal, totalRead, round, pageSize);
-        return results;
+        return (results, round);
+    }
+
+    /// <summary>The engine's merge of the directions of <c>GraphDirections.Any</c>, on the complete targets.</summary>
+    private static List<PagedOriginResult> Merge(IReadOnlyList<List<PagedOriginResult>> directions)
+    {
+        var merged = new List<PagedOriginResult>();
+        var byOrigin = new Dictionary<OctoObjectId, (PagedOriginResult Result, HashSet<OctoObjectId> Seen)>();
+        foreach (var direction in directions)
+        {
+            foreach (var result in direction)
+            {
+                if (!byOrigin.TryGetValue(result.Origin.RtId, out var entry))
+                {
+                    entry = (new PagedOriginResult(result.Origin, 0), []);
+                    byOrigin[result.Origin.RtId] = entry;
+                    merged.Add(entry.Result);
+                }
+
+                entry.Result.TotalCount += result.TotalCount;
+                var seen = entry.Seen;
+                entry.Result.Items.AddRange(result.Items.Where(target => seen.Add(target.RtId)));
+            }
+        }
+
+        return merged;
     }
 
     private void Report(PagedReadSignal signal, long totalCount, int pages, int pageSize)
@@ -262,7 +324,7 @@ public sealed record PagedReadSignal(string NodeType, string NodePath, string Te
         new(nodeType, nodeContext.NodePath.ToString(), tenantId, ckTypeId.ToString() ?? string.Empty);
 }
 
-/// <summary>The merged targets of one origin of <see cref="RtReadPaging.ReadPerOriginAsync" />.</summary>
+/// <summary>The merged targets of one origin of <c>RtReadPaging.ReadPerOriginAsync</c>.</summary>
 public sealed class PagedOriginResult
 {
     internal PagedOriginResult(RtEntityId origin, long totalCount)
@@ -274,8 +336,10 @@ public sealed class PagedOriginResult
     /// <summary>The origin.</summary>
     public RtEntityId Origin { get; }
 
-    /// <summary>The total of the origin's targets, from its first page.</summary>
-    public long TotalCount { get; }
+    /// <summary>
+    ///     The total of the origin's targets, from its first page (with several directions the sum of their totals).
+    /// </summary>
+    public long TotalCount { get; internal set; }
 
     /// <summary>The targets of every page, in page order.</summary>
     public List<RtEntity> Items { get; } = [];

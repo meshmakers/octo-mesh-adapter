@@ -3,7 +3,9 @@ using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts.Services;
 using Meshmakers.Octo.MeshAdapter.Nodes.Extract;
 using Meshmakers.Octo.MeshAdapter.Nodes.PipelineDataTransferObjects;
+using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
+using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
@@ -86,11 +88,19 @@ internal class GetAssociationTargetsNode(NodeDelegate next, IMeshEtlContext etlC
         using var session = await etlContext.GetSessionForAsync(c.Identity);
         session.StartTransaction();
 
-        // AB#10354: skip/take per origin in rounds of at most the page size; exhausted origins drop out.
-        var direction = graphDirection.Value;
+        // AB#10354: skip/take per origin in rounds of at most the page size; exhausted origins drop out. Any is read
+        // per direction (inbound, then outbound) and merged like the engine merges it: the engine's Any read returns
+        // a page of each direction in one result, so a full page of one side could not be told from a short one.
+        GraphDirections[] directions = graphDirection.Value == GraphDirections.Any
+            ? [GraphDirections.Inbound, GraphDirections.Outbound]
+            : [graphDirection.Value];
         var result = await _paging.ReadPerOriginAsync(originRtIds, queryOptions,
-            (origins, skip, take) => etlContext.TenantRepository.GetRtAssociationTargetsAsync(session, origins,
-                originCkTypeId, associationRoleId, targetCkTypeId, direction, null, queryOptions, skip, take),
+            directions.Select(direction =>
+                    (Func<IReadOnlyCollection<OctoObjectId>, int, int, Task<IMultipleOriginResultSet<RtEntity>>>)(
+                        (origins, skip, take) => etlContext.TenantRepository.GetRtAssociationTargetsAsync(session,
+                            origins, originCkTypeId, associationRoleId, targetCkTypeId, direction, null, queryOptions,
+                            skip, take)))
+                .ToList(),
             PagedReadSignal.For(NodeType, nodeContext, etlContext.TenantId, targetCkTypeId));
 
         if (result.Count == 0)

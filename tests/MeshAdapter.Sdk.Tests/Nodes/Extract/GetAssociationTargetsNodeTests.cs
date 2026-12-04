@@ -290,6 +290,71 @@ public class GetAssociationTargetsNodeTests : SessionNodeTestBase
             groups[1]!["Items"]!.AsArray().Select(i => i!["RtId"]!.GetValue<string>()));
     }
 
+    [Fact]
+    public async Task GraphDirectionAny_MorePagesOnOneSide_ReadsEachDirectionInBoundedPages_MergesLikeTheEngine()
+    {
+        // Kassandra round 1: the engine's Any read returns a page of each direction in one result, so a full inbound
+        // page next to a short outbound one looked short and the rest of the inbound targets was lost. The node reads
+        // each direction on its own and merges like the engine: inbound first, then outbound, every target once, the
+        // totals summed.
+        var origin = new OctoObjectId("0000000000000000000000b1");
+        List<RtEntity> Targets(int count, int offset) => Enumerable.Range(offset, count)
+            .Select(i => new RtEntity(TestTargetCkTypeId, new OctoObjectId(i.ToString("x24")))).ToList();
+        var inbound = Targets(1200, 1000);
+        // One target is reachable on both ends of the role (a symmetric association): the engine lists it once.
+        var shared = inbound[1100];
+        var outbound = Targets(10, 5000).Prepend(shared).ToList();
+        var reads = new List<(GraphDirections Direction, int? Skip, int? Take)>();
+
+        A.CallTo(() => TenantRepository.GetRtAssociationTargetsAsync(Session, A<IEnumerable<OctoObjectId>>._,
+                A<RtCkId<CkTypeId>>._, A<RtCkId<CkAssociationRoleId>>._, A<RtCkId<CkTypeId>>._,
+                A<GraphDirections>._, A<IReadOnlyList<OctoObjectId>?>._, A<RtEntityQueryOptions>._, A<int?>._,
+                A<int?>._))
+            .ReturnsLazily(call =>
+            {
+                var direction = call.Arguments.Get<GraphDirections>(5);
+                var skip = call.Arguments.Get<int?>(8);
+                var take = call.Arguments.Get<int?>(9);
+                reads.Add((direction, skip, take));
+                var side = direction == GraphDirections.Inbound ? inbound : outbound;
+                var result = new FakeMultipleOriginResultSet
+                {
+                    [new RtEntityId(TestOriginCkTypeId, origin)] = new ResultSet<RtEntity>(
+                        side.Skip(skip ?? 0).Take(take ?? int.MaxValue).ToList(), side.Count, null, null)
+                };
+                return Task.FromResult<IMultipleOriginResultSet<RtEntity>>(result);
+            });
+
+        const string json = """{ "rtId": "0000000000000000000000b1" }""";
+        using var doc = JsonDocument.Parse(json);
+        using var dataContext = new DataContextImpl(doc.RootElement);
+        var config = new GetAssociationTargetsNodeConfiguration
+        {
+            OriginRtIdPath = "$.rtId",
+            OriginCkTypeId = TestOriginCkTypeId,
+            TargetCkTypeId = TestTargetCkTypeId,
+            AssociationRoleId = TestAssociationRoleId,
+            GraphDirection = GraphDirectionsDto.Any,
+            TargetPath = "$.result"
+        };
+        var (nodeContext, next) = PrepareNode(dataContext, config, "GetAssociationTargets");
+
+        await new GetAssociationTargetsNode(next, EtlContext, CkCache).ProcessObjectAsync(dataContext, nodeContext);
+
+        // Each direction on its own, every read bounded; the short outbound side is read once.
+        Assert.DoesNotContain(reads, r => r.Direction == GraphDirections.Any);
+        Assert.All(reads, r => Assert.True(r.Take is not null and <= 1000));
+        Assert.Equal([(GraphDirections.Inbound, 0, 1000), (GraphDirections.Inbound, 1000, 1000)],
+            reads.Where(r => r.Direction == GraphDirections.Inbound).Select(r => (r.Direction, r.Skip, r.Take)));
+        Assert.Single(reads, r => r.Direction == GraphDirections.Outbound);
+
+        // The engine's merge of one unbounded Any read: inbound, then outbound without the shared target; totals summed.
+        var expected = inbound.Concat(outbound.Where(t => t.RtId != shared.RtId)).Select(e => e.RtId.ToString());
+        var group = Assert.Single(dataContext.Get<JsonArray>("$.result")!)!;
+        Assert.Equal(1211, group["TotalCount"]!.GetValue<long>());
+        Assert.Equal(expected, group["Items"]!.AsArray().Select(i => i!["RtId"]!.GetValue<string>()));
+    }
+
     private static (INodeContext nodeContext, NodeDelegate next) PrepareNode<TConfig>(
         IDataContext dataContext, TConfig config, string nodeName) where TConfig : INodeConfiguration
     {

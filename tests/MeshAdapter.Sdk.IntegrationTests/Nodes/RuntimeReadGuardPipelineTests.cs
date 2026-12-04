@@ -74,7 +74,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
         var rtIds = JsonNode.Parse(paged)!["controls"]!["Items"]!.AsArray()
             .Select(i => i!["RtId"]!.GetValue<string>()).ToList();
         rtIds.Should().OnlyHaveUniqueItems();
-        rtIds.Should().HaveCount(F.ControlCount + F.DuplicateSortKeyCount);
+        rtIds.Should().HaveCount(F.ControlCount + F.DuplicateSortKeyCount + fixture.RelatedControlCount);
     }
 
     [Fact]
@@ -154,6 +154,42 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
         counts[manyRole].Should().Be(F.PagingRoleUserCount);
         groups.SelectMany(g => g!["Items"]!.AsArray()).Select(i => i!["RtId"]!.GetValue<string>()).Should()
             .OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public async Task GetAssociationTargets_GraphDirectionAny_PagedOutputEqualsTheEnginesUnboundedAnyRead()
+    {
+        // AB#10354 AC5, Kassandra round 1: Any is read per direction in pages and merged like the engine. One origin
+        // with 4 outbound and 3 inbound targets; one target is reachable on both ends (symmetric). With pages of two the
+        // output equals one unbounded Any read of the engine: same targets, same order, the shared one once, the
+        // totals summed.
+        var origin = await fixture.EnsureRelatedControlsAsync();
+        var output = await AssertPagedSilentAsync("GetAssociationTargets@1", F.ControlType, $"""
+            transformations:
+              - type: GetAssociationTargets@1
+                originRtId: '{origin}'
+                originCkTypeId: {F.ControlType}
+                targetCkTypeId: {F.ControlType}
+                associationRoleId: {F.RelatedRoleId}
+                graphDirection: Any
+                targetPath: $.related
+            """, pageSize: 2);
+
+        var repository = fixture.GetSystemContext().GetSystemTenantRepository();
+        var type = new RtCkId<CkTypeId>(F.ControlType);
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        var unbounded = await repository.GetRtAssociationTargetsAsync(session, [new OctoObjectId(origin)], type,
+            new RtCkId<CkAssociationRoleId>(F.RelatedRoleId), type, GraphDirections.Any, null,
+            RtEntityQueryOptions.Create(), null, null);
+        await session.CommitTransactionAsync();
+        var engine = unbounded.Single().Value;
+
+        var group = JsonNode.Parse(output)!["related"]!.AsArray().Should().ContainSingle().Subject!;
+        var items = group["Items"]!.AsArray().Select(i => i!["RtId"]!.GetValue<string>()).ToList();
+        items.Should().Equal(engine.Items.Select(e => e.RtId.ToString()));
+        items.Should().HaveCount(6, "4 outbound and 3 inbound targets, the shared one once");
+        group["TotalCount"]!.GetValue<long>().Should().Be(engine.TotalCount);
     }
 
     [Fact]

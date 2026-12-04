@@ -157,6 +157,71 @@ public class RuntimeReadGuardPipelineFixture : IdentityCredentialPipelineFixture
         return _pagingRoles.Value;
     }
 
+    /// <summary>The role of <see cref="EnsureRelatedControlsAsync" />: System/Related, Entity to Entity, N:N.</summary>
+    public const string RelatedRoleId = "System/Related";
+
+    private string? _relatedOrigin;
+
+    /// <summary>The number of controls <see cref="EnsureRelatedControlsAsync" /> added so far (0 or 7).</summary>
+    public int RelatedControlCount => _relatedOrigin is null ? 0 : 7;
+
+    /// <summary>
+    ///     AB#10354: a <see cref="ControlType" /> origin with System/Related targets on both sides, once per fixture:
+    ///     outbound to one shared control and three more, inbound from the shared control and two more. The shared control
+    ///     is reachable on both ends of the role (a symmetric association). Returns the origin's rtId.
+    /// </summary>
+    public async Task<string> EnsureRelatedControlsAsync()
+    {
+        if (_relatedOrigin is { } origin)
+        {
+            return origin;
+        }
+
+        var repository = GetSystemContext().GetSystemTenantRepository();
+        var type = new RtCkId<CkTypeId>(ControlType);
+        var role = new RtCkId<CkAssociationRoleId>(RelatedRoleId);
+        var inserts = new List<EntityUpdateInfo<RtEntity>>();
+
+        async Task<RtEntityId> AddAsync(string name)
+        {
+            var control = await repository.CreateTransientRtEntityByRtCkIdAsync(type);
+            control.SetAttributeValue("ControlName", AttributeValueTypesDto.String, name);
+            inserts.Add(EntityUpdateInfo<RtEntity>.CreateInsert(type, control));
+            return new RtEntityId(type, control.RtId);
+        }
+
+        var originId = await AddAsync("related-origin");
+        var sharedId = await AddAsync("related-shared");
+        var associations = new List<AssociationUpdateInfo>
+        {
+            AssociationUpdateInfo.CreateInsert(originId, sharedId, role),
+            AssociationUpdateInfo.CreateInsert(sharedId, originId, role)
+        };
+        for (var i = 0; i < 3; i++)
+        {
+            associations.Add(AssociationUpdateInfo.CreateInsert(originId, await AddAsync($"related-out-{i}"), role));
+        }
+
+        for (var i = 0; i < 2; i++)
+        {
+            associations.Add(AssociationUpdateInfo.CreateInsert(await AddAsync($"related-in-{i}"), originId, role));
+        }
+
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        var result = new OperationResult();
+        await repository.ApplyChangesAsync(session, inserts, associations, result);
+        if (result.HasErrors || result.HasFatalErrors)
+        {
+            throw new InvalidOperationException("Seeding the related controls failed: " +
+                                                string.Join(", ", result.Messages.Select(m => m.MessageText)));
+        }
+
+        await session.CommitTransactionAsync();
+        _relatedOrigin = originId.RtId.ToString();
+        return _relatedOrigin;
+    }
+
     /// <summary>Stores a <c>System/SimpleRtQuery</c> on <see cref="ControlType" /> (no page size of its own).</summary>
     public async Task<string> CreateControlQueryAsync()
     {

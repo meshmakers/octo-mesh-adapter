@@ -27,7 +27,8 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   reports them (event 41001) and Enforce (AB#8903) needs no pipeline change. Results are unchanged: the same entities,
   the same `TotalCount`; an explicit `skip`/`take` keeps its meaning, and a take at or below the page size is one read
   as before. `GetAssociationTargets@1` reads skip/take per origin in rounds; origins whose targets are complete are
-  not read again. A paged read with a caller sort gets `rtId` as its last sort key (a total order across pages); an
+  not read again; `graphDirection: Any` reads inbound and outbound each in its own rounds and merges them per origin
+  as the engine does (inbound first, every target once, totals summed). A paged read with a caller sort gets `rtId` as its last sort key (a total order across pages); an
   unsorted paged read is ordered by `_id` (the set is unchanged; the order of an unsorted read without take may differ
   from the former natural order). A read that needed more than one page logs one information event 41101
   `MeshAdapter.PagedRuntimeRead` with node, tenant, CK type, total and pages, so large totals stay visible; a cap on the

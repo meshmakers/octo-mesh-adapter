@@ -21,7 +21,7 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Extract;
 public class GetRtEntitiesByWellKnownNameTypeNode(NodeDelegate next, IMeshEtlContext etlContext,
     ICkCacheService ckCacheService, RtReadPaging? paging = null) : IPipelineNode
 {
-    private const string NodeType = "GetRtEntitiesByWellKnownNameType@1";
+    private const string NodeType = "GetRtEntitiesByWellKnownName@1";
 
     private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
 

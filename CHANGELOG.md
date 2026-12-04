@@ -21,7 +21,7 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 ### Changed
 
 - AB#10354 (Feature AB#8793): `GetRtEntitiesByType@1` (by type, also per tenant under `targetTenants`),
-  `GetRtEntitiesByWellKnownNameType@1`, `GetQueryById@1` (simple runtime queries) and `GetAssociationTargets@1` read
+  `GetRtEntitiesByWellKnownName@1`, `GetQueryById@1` (simple runtime queries) and `GetAssociationTargets@1` read
   in bounded pages when `take` is missing or above `RuntimeReadGuard:MaxTake` (helm `runtimeReadGuard.maxTake`,
   default 1000): every read they send has a take of at most that page size, so the read guard of AB#9824 no longer
   reports them (event 41001) and Enforce (AB#8903) needs no pipeline change. Results are unchanged: the same entities,

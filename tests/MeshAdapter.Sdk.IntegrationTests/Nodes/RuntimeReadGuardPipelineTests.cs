@@ -74,7 +74,8 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
         var rtIds = JsonNode.Parse(paged)!["controls"]!["Items"]!.AsArray()
             .Select(i => i!["RtId"]!.GetValue<string>()).ToList();
         rtIds.Should().OnlyHaveUniqueItems();
-        rtIds.Should().HaveCount(F.ControlCount + F.DuplicateSortKeyCount + fixture.RelatedControlCount);
+        rtIds.Should().HaveCount(F.ControlCount + F.DuplicateSortKeyCount + fixture.RelatedControlCount +
+                                 fixture.ArchivedTargetsLiveControlCount);
     }
 
     [Fact]
@@ -233,6 +234,47 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
         items.Should().Equal(engine.Items.Select(e => e.RtId.ToString()));
         items.Should().HaveCount(5, "6 targets without the filtered one");
         group["TotalCount"]!.GetValue<long>().Should().Be(engine.TotalCount);
+    }
+
+    [Fact]
+    public async Task GetAssociationTargets_SortedWithArchivedTargets_TotalCountEqualsTheEnginesUnboundedRead()
+    {
+        // AB#10354 AC5, Kassandra (full round after the rebase): a sorted read without field filter and with a take
+        // goes to the engine's optimized path, whose total counts the edges (also those to archived targets). The
+        // paged output must keep the total of the former unbounded read: one origin, five outbound edges, two targets
+        // archived, sort ControlName descending, pages of two.
+        var origin = await fixture.EnsureOriginWithArchivedTargetsAsync();
+        var output = await AssertPagedSilentAsync("GetAssociationTargets@1", F.ControlType, $"""
+            transformations:
+              - type: GetAssociationTargets@1
+                originRtId: '{origin}'
+                originCkTypeId: {F.ControlType}
+                targetCkTypeId: {F.ControlType}
+                associationRoleId: {F.RelatedRoleId}
+                graphDirection: Outbound
+                sortOrders:
+                  - attributeName: ControlName
+                    sortOrder: Descending
+                targetPath: $.related
+            """, pageSize: 2);
+
+        var repository = fixture.GetSystemContext().GetSystemTenantRepository();
+        var type = new RtCkId<CkTypeId>(F.ControlType);
+        var options = RtEntityQueryOptions.Create().SortOrder("ControlName", SortOrders.Descending);
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        var unbounded = await repository.GetRtAssociationTargetsAsync(session, [new OctoObjectId(origin)], type,
+            new RtCkId<CkAssociationRoleId>(F.RelatedRoleId), type, GraphDirections.Outbound, null, options, null,
+            null);
+        await session.CommitTransactionAsync();
+        var engine = unbounded.Single().Value;
+
+        var group = JsonNode.Parse(output)!["related"]!.AsArray().Should().ContainSingle().Subject!;
+        var items = group["Items"]!.AsArray().Select(i => i!["RtId"]!.GetValue<string>()).ToList();
+        items.Should().Equal(engine.Items.Select(e => e.RtId.ToString()));
+        items.Should().HaveCount(F.ArchivedTargetsLiveTargetCount, "the archived targets are not returned");
+        group["TotalCount"]!.GetValue<long>().Should().Be(engine.TotalCount);
+        engine.TotalCount.Should().Be(F.ArchivedTargetsLiveTargetCount, "the unbounded read counts the live targets");
     }
 
     [Fact]

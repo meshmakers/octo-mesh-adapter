@@ -274,6 +274,14 @@ public sealed class RtReadPaging
             }
         }
 
+        // Every origin was read to its end, so its total is the number of targets read - the total of the former
+        // unbounded read. The engine's totals of a bounded read cannot be used: with a sort its optimized path counts
+        // the edges, including edges to archived or missing targets.
+        foreach (var result in results)
+        {
+            result.TotalCount = result.Items.Count;
+        }
+
         return (results, round);
 
         async Task<HashSet<OctoObjectId>> ReadRoundAsync(IReadOnlyCollection<OctoObjectId> origins, int skip,

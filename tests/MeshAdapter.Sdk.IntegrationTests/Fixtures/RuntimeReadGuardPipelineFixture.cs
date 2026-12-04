@@ -222,6 +222,87 @@ public class RuntimeReadGuardPipelineFixture : IdentityCredentialPipelineFixture
         return _relatedOrigin;
     }
 
+    private string? _archivedTargetsOrigin;
+
+    /// <summary>
+    ///     The live (not archived) controls <see cref="EnsureOriginWithArchivedTargetsAsync" /> added so far (0 or 4:
+    ///     the origin and its three live targets).
+    /// </summary>
+    public int ArchivedTargetsLiveControlCount => _archivedTargetsOrigin is null ? 0 : 4;
+
+    /// <summary>The live targets of <see cref="EnsureOriginWithArchivedTargetsAsync" />.</summary>
+    public const int ArchivedTargetsLiveTargetCount = 3;
+
+    /// <summary>
+    ///     AB#10354, Kassandra: a <see cref="ControlType" /> origin with five outbound System/Related edges, once per
+    ///     fixture; two of the targets are archived afterwards, so the origin has five edges but three live targets.
+    ///     Returns the origin's rtId.
+    /// </summary>
+    public async Task<string> EnsureOriginWithArchivedTargetsAsync()
+    {
+        if (_archivedTargetsOrigin is { } origin)
+        {
+            return origin;
+        }
+
+        var repository = GetSystemContext().GetSystemTenantRepository();
+        var type = new RtCkId<CkTypeId>(ControlType);
+        var role = new RtCkId<CkAssociationRoleId>(RelatedRoleId);
+        var inserts = new List<EntityUpdateInfo<RtEntity>>();
+
+        async Task<RtEntityId> AddAsync(string name)
+        {
+            var control = await repository.CreateTransientRtEntityByRtCkIdAsync(type);
+            control.SetAttributeValue("ControlName", AttributeValueTypesDto.String, name);
+            inserts.Add(EntityUpdateInfo<RtEntity>.CreateInsert(type, control));
+            return new RtEntityId(type, control.RtId);
+        }
+
+        var originId = await AddAsync("archived-origin");
+        var associations = new List<AssociationUpdateInfo>();
+        for (var i = 0; i < ArchivedTargetsLiveTargetCount; i++)
+        {
+            associations.Add(AssociationUpdateInfo.CreateInsert(originId, await AddAsync($"archived-live-{i}"), role));
+        }
+
+        var archived = new List<RtEntityId>();
+        for (var i = 0; i < 2; i++)
+        {
+            var target = await AddAsync($"archived-gone-{i}");
+            archived.Add(target);
+            associations.Add(AssociationUpdateInfo.CreateInsert(originId, target, role));
+        }
+
+        using (var session = await repository.GetSessionAsync())
+        {
+            session.StartTransaction();
+            var result = new OperationResult();
+            await repository.ApplyChangesAsync(session, inserts, associations, result);
+            if (result.HasErrors || result.HasFatalErrors)
+            {
+                throw new InvalidOperationException("Seeding the archived-target controls failed: " +
+                                                    string.Join(", ", result.Messages.Select(m => m.MessageText)));
+            }
+
+            await session.CommitTransactionAsync();
+        }
+
+        using (var session = await repository.GetSessionAsync())
+        {
+            session.StartTransaction();
+            foreach (var target in archived)
+            {
+                await repository.UpdateOneRtEntityByIdAsync(session, type, target.RtId,
+                    new RtEntity(type, target.RtId) { RtState = RtState.Archived });
+            }
+
+            await session.CommitTransactionAsync();
+        }
+
+        _archivedTargetsOrigin = originId.RtId.ToString();
+        return _archivedTargetsOrigin;
+    }
+
     /// <summary>Stores a <c>System/SimpleRtQuery</c> on <see cref="ControlType" /> (no page size of its own).</summary>
     public async Task<string> CreateControlQueryAsync()
     {

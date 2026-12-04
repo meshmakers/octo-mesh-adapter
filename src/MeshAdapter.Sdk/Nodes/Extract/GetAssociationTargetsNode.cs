@@ -59,6 +59,14 @@ internal class GetAssociationTargetsNode(NodeDelegate next, IMeshEtlContext etlC
         RtAttributeAccessGuard.EnsureNotHidden(ckCacheService, etlContext.TenantId, nodeContext.NodePath.ToString(),
             [targetCkTypeId], (c.SortOrders ?? []).Select(s => s.AttributeName), "sort order");
 
+        if (originRtIds.Length == 0)
+        {
+            dataContext.Set(c.TargetPath, new List<MultipleRtEntityResultDto>(), c.DocumentMode, c.TargetValueKind,
+                c.TargetValueWriteMode);
+            await next(dataContext, nodeContext);
+            return;
+        }
+
         var queryOptions = RtEntityQueryOptions.Create();
 
         // Add field filters from the configuration
@@ -143,7 +151,7 @@ internal class GetAssociationTargetsNode(NodeDelegate next, IMeshEtlContext etlC
             var matches = dataContext.SelectMatches(config.OriginRtIdPath).ToList();
             if (matches.Count == 0)
             {
-                return null;
+                return [];
             }
 
             // Special-case the single literal array (e.g. "$.rtIds" where the value
@@ -151,7 +159,7 @@ internal class GetAssociationTargetsNode(NodeDelegate next, IMeshEtlContext etlC
             if (matches.Count == 1 && matches[0].GetKind("$") == DataKind.Array)
             {
                 var arr = matches[0].GetArray<OctoObjectId>("$");
-                return arr?.Where(x => x != OctoObjectId.Empty).ToArray();
+                return arr?.Where(x => x != OctoObjectId.Empty).ToArray() ?? [];
             }
 
             var ids = matches
@@ -159,7 +167,7 @@ internal class GetAssociationTargetsNode(NodeDelegate next, IMeshEtlContext etlC
                 .Where(id => id.HasValue && id.Value != OctoObjectId.Empty)
                 .Select(id => id!.Value)
                 .ToArray();
-            return ids.Length > 0 ? ids : null;
+            return ids;
         }
 
         if (config.OriginRtId != null)

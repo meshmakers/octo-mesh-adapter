@@ -143,6 +143,67 @@ public class GetAssociationTargetsNodeTests : SessionNodeTestBase
         Assert.Equal(new OctoObjectId("000000000000000000000042"), ids[0]);
     }
 
+    private static GetAssociationTargetsNodeConfiguration CompleteConfig(string? originRtIdPath) => new()
+    {
+        OriginRtIdPath = originRtIdPath,
+        OriginCkTypeId = TestOriginCkTypeId,
+        TargetCkTypeId = TestTargetCkTypeId,
+        AssociationRoleId = TestAssociationRoleId,
+        GraphDirection = Meshmakers.Octo.MeshAdapter.Nodes.PipelineDataTransferObjects.GraphDirectionsDto.Outbound,
+        TargetPath = "$.result"
+    };
+
+    [Theory]
+    [InlineData("""{ "items": [] }""", "$.items[*].rtId")]
+    [InlineData("""{ "rtIds": [] }""", "$.rtIds")]
+    public async Task ProcessObjectAsync_EmptyOriginList_SucceedsAndWritesEmptyArray(string json, string originRtIdPath)
+    {
+        // Criterion: an empty origin list lets the node succeed and writes an empty array to the target path.
+        using var doc = JsonDocument.Parse(json);
+        using var dataContext = new DataContextImpl(doc.RootElement);
+        var (nodeContext, next) = PrepareNode(dataContext, CompleteConfig(originRtIdPath), "GetAssociationTargets");
+        var node = new GetAssociationTargetsNode(next, EtlContext, CkCache);
+
+        await node.ProcessObjectAsync(dataContext, nodeContext);
+
+        Assert.Equal(DataKind.Array, dataContext.GetKind("$.result"));
+        Assert.Equal(0, dataContext.Length("$.result"));
+        A.CallTo(() => next(dataContext, nodeContext)).MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task ProcessObjectAsync_NoOriginRtIdConfigured_FailsWithClearError()
+    {
+        // Criterion: missing configuration still fails with a clear error.
+        using var doc = JsonDocument.Parse("""{ "items": [] }""");
+        using var dataContext = new DataContextImpl(doc.RootElement);
+        var (nodeContext, next) = PrepareNode(dataContext, CompleteConfig(null), "GetAssociationTargets");
+        var node = new GetAssociationTargetsNode(next, EtlContext, CkCache);
+
+        var ex = await Assert.ThrowsAsync<MeshAdapterPipelineExecutionException>(
+            () => node.ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.Contains("originRtIdPath", ex.Message);
+        A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task ProcessObjectAsync_EmptyOriginListWithoutAssociationRole_StillFailsWithClearError()
+    {
+        // Criterion: missing configuration still fails, also when the origin list is empty.
+        using var doc = JsonDocument.Parse("""{ "items": [] }""");
+        using var dataContext = new DataContextImpl(doc.RootElement);
+        var config = CompleteConfig("$.items[*].rtId") with { AssociationRoleId = null };
+        var (nodeContext, next) = PrepareNode(dataContext, config, "GetAssociationTargets");
+        var node = new GetAssociationTargetsNode(next, EtlContext, CkCache);
+
+        var ex = await Assert.ThrowsAsync<MeshAdapterPipelineExecutionException>(
+            () => node.ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.Contains("associationRoleId", ex.Message);
+        A.CallTo(() => next(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
+    }
+
     private static (INodeContext nodeContext, NodeDelegate next) PrepareNode<TConfig>(
         IDataContext dataContext, TConfig config, string nodeName) where TConfig : INodeConfiguration
     {

@@ -143,7 +143,8 @@ Fetches entities related through associations.
 | `GraphDirection` | enum | Inbound / Outbound / Any |
 | `FieldFilters` / `SortOrders` | ICollection | Query refinement |
 
-**Output**: Multi-entity result with association mapping.
+**Output**: Multi-entity result with association mapping. An `OriginRtIdPath` that resolves to no runtime id writes an
+empty array and runs no query; with neither `OriginRtId` nor `OriginRtIdPath` set the node fails.
 
 #### RevealSecretNode
 

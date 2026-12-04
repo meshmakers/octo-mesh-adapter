@@ -394,7 +394,10 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
         try
         {
             fixture.GuardOptions.MaxTake = RuntimeReadGuardOptions.DefaultMaxTake;
+            var singleStart = GuardLogCount();
             var singlePage = await RunAsync(yaml, input);
+            // Kassandra round 2: one read (per direction of Any) is no paged read and emits no 41101.
+            PagedReadEvents(singleStart).Should().BeEmpty("the data fits into one page of the default limit");
 
             fixture.GuardOptions.MaxTake = pageSize;
             var pagedStart = GuardLogCount();

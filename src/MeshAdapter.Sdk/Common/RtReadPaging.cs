@@ -200,17 +200,24 @@ public sealed class RtReadPaging
         EnsureTiebreak(queryOptions);
 
         var reads = 0;
+        var paged = false;
         var directions = new List<List<PagedOriginResult>>();
         foreach (var readRound in readRounds)
         {
             var (results, rounds) = await ReadDirectionAsync(originRtIds, readRound, pageSize);
             directions.Add(results);
             reads += rounds;
+            paged |= rounds > 1;
         }
 
         var merged = directions.Count == 1 ? directions[0] : Merge(directions);
-        // The total of the event is the sum of the origins' totals, not the number of targets read.
-        Report(signal, merged.Sum(r => r.TotalCount), reads, pageSize);
+        // Only a read that needed more than one page in a direction is a paged read: one read per direction of
+        // GraphDirections.Any is not. The total of the event is the sum of the origins' totals, not the targets read.
+        if (paged)
+        {
+            Report(signal, merged.Sum(r => r.TotalCount), reads, pageSize);
+        }
+
         return merged;
     }
 

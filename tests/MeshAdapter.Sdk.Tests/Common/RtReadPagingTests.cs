@@ -289,6 +289,23 @@ public class RtReadPagingTests
     }
 
     [Fact]
+    public async Task PerOrigin_TwoDirectionsOfOnePageEach_EmitNoEvent_MorePagesInOneDirectionEmitOne()
+    {
+        // Kassandra round 2: one read per direction (GraphDirections.Any) is no paged read.
+        var origin = new OctoObjectId("0000000000000000000000d1");
+        var small = AssociationEngine(new Dictionary<OctoObjectId, List<RtEntity>> { [origin] = Entities(3) }, []);
+
+        await Paging().ReadPerOriginAsync([origin], RtEntityQueryOptions.Create(), [small, small], Signal);
+        Assert.Empty(_logger.Entries);
+
+        var large = AssociationEngine(new Dictionary<OctoObjectId, List<RtEntity>> { [origin] = Entities(1200) }, []);
+        await Paging().ReadPerOriginAsync([origin], RtEntityQueryOptions.Create(), [large, small], Signal);
+        var entry = Assert.Single(_logger.Entries);
+        Assert.Contains(new KeyValuePair<string, object?>("TotalCount", 1203L), entry.Properties);
+        Assert.Contains(new KeyValuePair<string, object?>("Pages", 3), entry.Properties);
+    }
+
+    [Fact]
     public async Task PerOrigin_ExactPageSize_StopsAtTheTotal()
     {
         var origin = new OctoObjectId("0000000000000000000000b1");

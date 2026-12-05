@@ -71,7 +71,7 @@ internal class FromSendNotificationNode(IEventHubControl eventHubControl)
                 {
                     await responseFunc(new ExecutePipelineResponse(false, ex.Message, null, null));
 
-                    context.NodeContext.Error(ex, "[{TenantId}] Error processing pipeline: '{PipelineId}'",
+                    context.NodeContext.PipelineRunFailure(ex, "[{TenantId}] Error processing pipeline: '{PipelineId}'",
                         message.TenantId, context.PipelineRtEntityId);
                     throw;
                 }

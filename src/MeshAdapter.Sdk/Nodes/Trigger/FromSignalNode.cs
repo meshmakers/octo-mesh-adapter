@@ -167,7 +167,7 @@ internal class FromSignalNode(
                 // An HttpClient timeout is a TaskCanceledException too — before AB#5619 it hit the
                 // unconditional OperationCanceledException branch above and ended polling for good,
                 // silently. Only a stop request ends the loop now; a timeout is a failed poll.
-                logger.LogError(ex, "Error while polling the Signal bridge");
+                logger.LogPipelineRunFailure(ex, "Error while polling the Signal bridge");
                 try
                 {
                     // AB#5619: the first failed poll is reported at once (transition), a bridge that

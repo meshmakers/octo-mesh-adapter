@@ -69,7 +69,7 @@ public class FromWatchRtEntityNode(ISystemContext systemContext, ICkCacheService
                 Observable.FromAsync(() => context.ExecuteAsync(new ExecutePipelineOptions(DateTime.UtcNow), u))
                     .Catch<object?, Exception>(ex =>
                     {
-                        context.NodeContext.Error(ex, "Pipeline execution failed for watched entity update");
+                        context.NodeContext.PipelineRunFailure(ex, "Pipeline execution failed for watched entity update");
                         return Observable.Empty<object?>();
                     }))
             .Concat()

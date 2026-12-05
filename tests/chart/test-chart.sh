@@ -212,6 +212,81 @@ for bad in "dataPermissions.defaultWritesMode=Enforce" "dataPermissions.defaultW
   fi
 done
 
+# AB#10577 - mode of the per-type writer sets: nothing rendered by default (engine default AuditOnly, no adapter
+# changes); the operator's projection and bound render as given; a ValueOverride may raise, never lower the mode.
+TR=OCTO_DATAPERMISSIONS__DEFAULTWRITERS__TYPEROLESMODE
+for label in member dedicated; do
+  [[ "$label" == member ]] && out="$member_operator" || out="$dedicated"
+  expect_absent "$label (type roles mode default: nothing rendered)" "$out" "$TR"
+done
+for mode in Off AuditOnly Enforce; do
+  # The operator's shape: the cluster's mode as projection (context file) and as the bound (--set).
+  out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set "dataPermissions.minimumTypeRolesMode=$mode" <<<"dataPermissions: {\"typeRolesMode\": \"$mode\"}")"
+  expect_env "dedicated (operator type roles mode $mode)" "$out" "$TR" "$mode"
+  if [[ "$(grep -c "name: $TR" <<<"$out")" == 1 ]]; then pass; else fail "type roles mode $mode: rendered more or less than once"; fi
+  expect_env "dedicated (type roles $mode leaves the default writer mode)" "$out" OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE AuditOnly
+done
+out="$(render dedicated -f "$here/dedicated-values.yaml" --set dataPermissions.typeRolesMode=null)"
+expect_absent "dedicated (type roles mode null: nothing rendered)" "$out" "$TR"
+out="$(render dedicated -f "$here/dedicated-values.yaml" --set-string dataPermissions.typeRolesMode= --set-string dataPermissions.minimumTypeRolesMode=)"
+expect_absent "dedicated (type roles mode and bound empty: nothing rendered)" "$out" "$TR"
+out="$(render dedicated -f "$here/dedicated-values.yaml" --set dataPermissions.defaultWriteMode=Enforce)"
+expect_absent "dedicated (default writer Enforce renders no type roles mode)" "$out" "$TR"
+# Lower-bound table: bound (--set, '' = none) / per-adapter mode ('' = unset) / rendered.
+for case in "Enforce Off Enforce" "Enforce AuditOnly Enforce" "Enforce '' Enforce" "AuditOnly Off AuditOnly" "AuditOnly Enforce Enforce" \
+            "Off Off Off" "Off '' Off" "Off Enforce Enforce" "'' Off AuditOnly" "'' AuditOnly AuditOnly" "'' Enforce Enforce"; do
+  read -r floor mode want <<<"$case"
+  [[ "$mode" == "''" ]] && mode=""
+  [[ "$floor" == "''" ]] && floor=""
+  # The workload's own minimumTypeRolesMode "Off" is overridden here by a --set; the empty-floor rows ("''") model an
+  # explicit empty --set, which the operator never sends - see the row without any --set below.
+  out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set-string "dataPermissions.minimumTypeRolesMode=$floor" <<<"dataPermissions: {\"typeRolesMode\": \"$mode\", \"minimumTypeRolesMode\": \"Off\"}")"
+  expect_env "dedicated (type roles bound '$floor', adapter '$mode')" "$out" "$TR" "$want"
+done
+# Without any --set (a cluster without operator.typeRolesMode) the chart takes the workload's own bound: it renders Off.
+# The chart cannot tell it from the operator's; the operator refuses that rendered release against the floor AuditOnly
+# (octo-communication-operator WorkloadContextValuesBuilder.TypeRolesModeCheckBound, DeployAsyncTests).
+out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin <<<'dataPermissions: {"typeRolesMode": "Off", "minimumTypeRolesMode": "Off"}')"
+expect_env "dedicated (workload's own bound Off without the operator's --set: rendered, refused by the operator)" "$out" "$TR" Off
+# A workload's own minimumTypeRolesMode cannot lower the floor below the operator's --set.
+out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set dataPermissions.minimumTypeRolesMode=Enforce <<<'dataPermissions: {"typeRolesMode": "Off", "minimumTypeRolesMode": "Off"}')"
+expect_env "dedicated (workload bound Off under the operator's Enforce)" "$out" "$TR" Enforce
+for bad in enforce LogOnly true 1 "Enforce " " "; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "dataPermissions.typeRolesMode=$bad" >/dev/null 2>&1; then
+    fail "type roles mode '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+for bad in enforce LogOnly true 1; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "dataPermissions.minimumTypeRolesMode=$bad" >/dev/null 2>&1; then
+    fail "type roles bound '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+for bad in false true 0 2; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "dataPermissions.minimumTypeRolesMode=$bad" >/dev/null 2>&1; then
+    fail "typed type roles bound '$bad': the render must fail"
+  else
+    pass
+  fi
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "dataPermissions.typeRolesMode=$bad" >/dev/null 2>&1; then
+    fail "typed type roles mode '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+err="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" -f /dev/stdin <<<'dataPermissions: {typeRolesMode: Off}' 2>&1 >/dev/null || true)"
+if grep -qF 'dataPermissions.typeRolesMode must be Off, AuditOnly or Enforce as a string' <<<"$err" && grep -qF 'in quotes' <<<"$err"; then pass; else fail "type roles mode unquoted Off: expected the YAML boolean hint, got '$err'"; fi
+for bad in "dataPermissions.typeRoleMode=Enforce" "dataPermissions.TypeRolesMode=Enforce" "dataPermissions.defaultWriters.typeRolesMode=Enforce"; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "$bad" >/dev/null 2>&1; then
+    fail "type roles mode key '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+
 echo "octo-mesh-adapter chart: LLM gateway URL (AB#8691)"
 
 # 5. Default: no gateway variable, so a keySource: Central node fails closed before any request.

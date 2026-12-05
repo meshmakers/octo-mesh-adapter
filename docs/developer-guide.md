@@ -2559,16 +2559,26 @@ are reported with node type `unknown`, at most once per tenant, CK type and hour
 ### DefaultWriters (data permissions)
 
 **Configuration Section**: `"DataPermissions:DefaultWriters"` (octo-construction-kit-engine, read by `AddRuntimeEngine`;
-helm `dataPermissions.defaultWriteMode`, lower bound `dataPermissions.minimumWriteMode`), AB#10093
+helm `dataPermissions.defaultWriteMode`, lower bound `dataPermissions.minimumWriteMode`), AB#10093; `TypeRolesMode`:
+helm `dataPermissions.typeRolesMode`, lower bound `dataPermissions.minimumTypeRolesMode`, AB#10577
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
 | `Mode` | text | `AuditOnly` | Default writer rule: a caller without a role of the type's writer set may not write an entity of a type no enforced data policy governs. `Off`: not evaluated. `AuditOnly`: the write passes, a warning per type and operation of a write call names subject, principal kind, roles, type and path. `Enforce`: refused with message 178 `RtDefaultWriteDenied`. Env `OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE` |
+| `TypeRolesMode` | text | `AuditOnly` | Mode of the per-type writer sets (`RolesByType`; the deploy-deciding System.Communication types need `CommunicationManagement` or `TenantManagement`). `AuditOnly`: the write passes and is logged (writer set `type`). `Enforce`: refused with message 179. An undefined value is taken as `Enforce`. Env `OCTO_DATAPERMISSIONS__DEFAULTWRITERS__TYPEROLESMODE` |
 
 The chart renders the variable always. The communication operator passes the cluster's mode as
 `dataPermissions.minimumWriteMode` (`--set`); the chart renders the higher of it and `dataPermissions.defaultWriteMode`,
 and the operator refuses a rendered release below the bound. Rules, writer sets and the survey: engine
 `docs/data-permissions.md`, "Default writer rule"; operator page: Technology Guide, Users and Roles, Default writer roles.
+
+`TypeRolesMode` (AB#10577) is rendered only when `dataPermissions.typeRolesMode` or the operator's bound
+`dataPermissions.minimumTypeRolesMode` is set; both empty render nothing (engine default `AuditOnly`). The chart renders
+the higher of the two, with `AuditOnly` as the floor when no bound is set, so a per-adapter value can raise the mode but
+never lower it. The chart cannot tell the operator's `--set` from a workload's own `minimumTypeRolesMode`; while the
+cluster sets no mode (`operator.typeRolesMode` of the operator chart empty, no `--set`) the operator checks the rendered
+release against the floor `AuditOnly`, so `Off` only comes from the cluster's own bound. The
+operator refuses a rendered release below the bound, like for `Mode`.
 
 ### Build Configurations
 

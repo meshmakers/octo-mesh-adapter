@@ -383,8 +383,8 @@
 {{- fail (printf "dataPermissions must be a map with the key defaultWriteMode, got '%v'" $dataPermissions) }}
 {{- end }}
 {{- range $k, $_ := $dataPermissions }}
-{{- if not (has $k (list "defaultWriteMode" "minimumWriteMode")) }}
-{{- fail (printf "dataPermissions.%s is not a known value: the default writer mode is set only by dataPermissions.defaultWriteMode (Off, AuditOnly or Enforce)" $k) }}
+{{- if not (has $k (list "defaultWriteMode" "minimumWriteMode" "typeRolesMode" "minimumTypeRolesMode")) }}
+{{- fail (printf "dataPermissions.%s is not a known value: the default writer mode is set only by dataPermissions.defaultWriteMode, the mode of the per-type writer sets only by dataPermissions.typeRolesMode (Off, AuditOnly or Enforce)" $k) }}
 {{- end }}
 {{- end }}
 {{- $defaultWriteMode := $dataPermissions.defaultWriteMode }}
@@ -410,6 +410,42 @@
 {{- end }}
 - name: OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE
   value: {{ $defaultWriteMode | quote }}
+{{- /*
+  AB#10577 - mode of the engine's per-type writer sets (DataPermissions:DefaultWriters:TypeRolesMode; e.g. the
+  deploy-deciding System.Communication types need CommunicationManagement or TenantManagement). The communication
+  operator projects the cluster's mode (OperatorOptions.TypeRolesMode) as dataPermissions.typeRolesMode and passes it as
+  the lower bound dataPermissions.minimumTypeRolesMode with --set. Rendered as
+  OCTO_DATAPERMISSIONS__DEFAULTWRITERS__TYPEROLESMODE only when one of the two is set; both unset renders nothing (engine
+  default AuditOnly, an upgraded chart changes no adapter). The adapter runs the higher of typeRolesMode and the bound
+  (Off < AuditOnly < Enforce); without a bound the floor is the engine default AuditOnly, so a per-adapter ValueOverride
+  may raise the mode. The chart cannot tell the operator's --set from a workload's own minimumTypeRolesMode: while the
+  cluster sets no mode (no --set), a workload could render Off here, and the operator refuses such a rendered release
+  against the floor AuditOnly (WorkloadContextValuesBuilder.TypeRolesModeCheckBound). Anything but Off, AuditOnly or
+  Enforce as a string fails the render; an unquoted Off is the YAML boolean false and fails with a hint.
+*/}}
+{{- $typeRolesMode := $dataPermissions.typeRolesMode }}
+{{- if kindIs "bool" $typeRolesMode }}
+{{- fail (printf "dataPermissions.typeRolesMode must be Off, AuditOnly or Enforce as a string, got the YAML boolean '%v' (write \"Off\" in quotes)" $typeRolesMode) }}
+{{- end }}
+{{- $typeRolesSet := not (or (kindIs "invalid" $typeRolesMode) (and (kindIs "string" $typeRolesMode) (eq $typeRolesMode ""))) }}
+{{- if and $typeRolesSet (not (and (kindIs "string" $typeRolesMode) (has $typeRolesMode $writeModes))) }}
+{{- fail (printf "dataPermissions.typeRolesMode must be Off, AuditOnly or Enforce, got '%v'" $typeRolesMode) }}
+{{- end }}
+{{- $minimumTypeRolesMode := $dataPermissions.minimumTypeRolesMode }}
+{{- $typeRolesBoundSet := not (or (kindIs "invalid" $minimumTypeRolesMode) (and (kindIs "string" $minimumTypeRolesMode) (eq $minimumTypeRolesMode ""))) }}
+{{- if and $typeRolesBoundSet (not (and (kindIs "string" $minimumTypeRolesMode) (has $minimumTypeRolesMode $writeModes))) }}
+{{- fail (printf "dataPermissions.minimumTypeRolesMode must be Off, AuditOnly or Enforce, got '%v' (the communication operator sets it)" $minimumTypeRolesMode) }}
+{{- end }}
+{{- if or $typeRolesSet $typeRolesBoundSet }}
+{{- $typeRolesRank := dict "Off" 0 "AuditOnly" 1 "Enforce" 2 }}
+{{- $typeRolesFloor := ternary $minimumTypeRolesMode "AuditOnly" $typeRolesBoundSet }}
+{{- $effectiveTypeRolesMode := $typeRolesFloor }}
+{{- if and $typeRolesSet (gt (get $typeRolesRank $typeRolesMode) (get $typeRolesRank $typeRolesFloor)) }}
+{{- $effectiveTypeRolesMode = $typeRolesMode }}
+{{- end }}
+- name: OCTO_DATAPERMISSIONS__DEFAULTWRITERS__TYPEROLESMODE
+  value: {{ $effectiveTypeRolesMode | quote }}
+{{- end }}
 {{- if .Values.authUri }}
 - name: OCTO_ADAPTER__AUTHORITYURL
   value: {{ .Values.authUri | quote }}

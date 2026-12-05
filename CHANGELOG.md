@@ -6,6 +6,15 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Security
 
+- AB#10577: the chart renders the mode of the engine's per-type writer sets as
+  `OCTO_DATAPERMISSIONS__DEFAULTWRITERS__TYPEROLESMODE` (engine `DataPermissions:DefaultWriters:TypeRolesMode`; in
+  `Enforce` the deploy-deciding System.Communication types are written only with CommunicationManagement or
+  TenantManagement, message 179). Values: `dataPermissions.typeRolesMode` (`Off`, `AuditOnly`, `Enforce`) and
+  `dataPermissions.minimumTypeRolesMode`, the lower bound the communication operator sets with `--set` from the
+  cluster's `operator.typeRolesMode`. Both empty (default) render nothing, so the engine default `AuditOnly` stays and no
+  adapter changes. Otherwise the adapter runs the higher of the two, with `AuditOnly` as the floor when no bound is set:
+  a per-adapter value can raise the mode, never lower it. Any other value, a YAML boolean (quote `"Off"`) or a number
+  fails the render (`tests/chart/test-chart.sh`).
 - AB#10093: the chart renders the mode of the runtime engine's default writer rule as
   `OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE` (engine `DataPermissions:DefaultWriters:Mode`): in `Enforce` a caller
   without a role of the type's writer set cannot write entities of a type no enforced data policy governs (message 178);

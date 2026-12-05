@@ -13,7 +13,9 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   `dataPermissions.minimumTypeRolesMode`, the lower bound the communication operator sets with `--set` from the
   cluster's `operator.typeRolesMode`. Both empty (default) render nothing, so the engine default `AuditOnly` stays and no
   adapter changes. Otherwise the adapter runs the higher of the two, with `AuditOnly` as the floor when no bound is set:
-  a per-adapter value can raise the mode, never lower it. Any other value, a YAML boolean (quote `"Off"`) or a number
+  a per-adapter value can raise the mode, never lower it (without a cluster mode the operator enforces the `AuditOnly`
+  floor on the rendered release, as the chart cannot tell a workload's own bound from the operator's). Any other value,
+  a YAML boolean (quote `"Off"`) or a number
   fails the render (`tests/chart/test-chart.sh`).
 - AB#10093: the chart renders the mode of the runtime engine's default writer rule as
   `OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE` (engine `DataPermissions:DefaultWriters:Mode`): in `Enforce` a caller

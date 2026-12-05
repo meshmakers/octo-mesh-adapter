@@ -418,7 +418,9 @@
   OCTO_DATAPERMISSIONS__DEFAULTWRITERS__TYPEROLESMODE only when one of the two is set; both unset renders nothing (engine
   default AuditOnly, an upgraded chart changes no adapter). The adapter runs the higher of typeRolesMode and the bound
   (Off < AuditOnly < Enforce); without a bound the floor is the engine default AuditOnly, so a per-adapter ValueOverride
-  may raise the mode but never lower it - Off only comes from the cluster's own bound. Anything but Off, AuditOnly or
+  may raise the mode. The chart cannot tell the operator's --set from a workload's own minimumTypeRolesMode: while the
+  cluster sets no mode (no --set), a workload could render Off here, and the operator refuses such a rendered release
+  against the floor AuditOnly (WorkloadContextValuesBuilder.TypeRolesModeCheckBound). Anything but Off, AuditOnly or
   Enforce as a string fails the render; an unquoted Off is the YAML boolean false and fails with a hint.
 */}}
 {{- $typeRolesMode := $dataPermissions.typeRolesMode }}

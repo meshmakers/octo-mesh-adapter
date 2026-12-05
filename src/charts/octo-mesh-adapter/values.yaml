@@ -164,9 +164,12 @@ dataPermissions:
   # OCTO_DATAPERMISSIONS__DEFAULTWRITERS__TYPEROLESMODE only when this or minimumTypeRolesMode is set; both empty render
   # nothing (engine default AuditOnly). The operator projects the cluster's mode (operator.typeRolesMode of its chart).
   # The adapter runs the higher of this and the bound; without a bound the floor is AuditOnly, so a per-adapter
-  # ValueOverride (Path dataPermissions.typeRolesMode) may raise the mode, never lower it. Quote "Off".
+  # ValueOverride (Path dataPermissions.typeRolesMode) may raise the mode, never lower it; a workload that sets the
+  # bound itself while the cluster sets none renders it here, and the operator refuses a rendered release below
+  # AuditOnly. Quote "Off".
   typeRolesMode: ""
-  # Set by the communication operator only (the cluster's typeRolesMode); empty = no bound (floor AuditOnly).
+  # Set by the communication operator only (the cluster's typeRolesMode, with --set); empty = no bound (floor AuditOnly,
+  # enforced by the operator's check of the rendered release).
   minimumTypeRolesMode: ""
 
 # Client id of the adapter's own confidential OAuth client (AB#5072). Written

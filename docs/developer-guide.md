@@ -2575,7 +2575,9 @@ and the operator refuses a rendered release below the bound. Rules, writer sets 
 `TypeRolesMode` (AB#10577) is rendered only when `dataPermissions.typeRolesMode` or the operator's bound
 `dataPermissions.minimumTypeRolesMode` is set; both empty render nothing (engine default `AuditOnly`). The chart renders
 the higher of the two, with `AuditOnly` as the floor when no bound is set, so a per-adapter value can raise the mode but
-never lower it; `Off` only comes from the cluster's own bound (`operator.typeRolesMode` of the operator chart). The
+never lower it. The chart cannot tell the operator's `--set` from a workload's own `minimumTypeRolesMode`; while the
+cluster sets no mode (`operator.typeRolesMode` of the operator chart empty, no `--set`) the operator checks the rendered
+release against the floor `AuditOnly`, so `Off` only comes from the cluster's own bound. The
 operator refuses a rendered release below the bound, like for `Mode`.
 
 ### Build Configurations

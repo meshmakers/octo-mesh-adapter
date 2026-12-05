@@ -238,10 +238,16 @@ for case in "Enforce Off Enforce" "Enforce AuditOnly Enforce" "Enforce '' Enforc
   read -r floor mode want <<<"$case"
   [[ "$mode" == "''" ]] && mode=""
   [[ "$floor" == "''" ]] && floor=""
-  # The workload's own minimumTypeRolesMode "Off" never counts: the operator's --set (also an empty one) beats it.
+  # The workload's own minimumTypeRolesMode "Off" is overridden here by a --set; the empty-floor rows ("''") model an
+  # explicit empty --set, which the operator never sends - see the row without any --set below.
   out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set-string "dataPermissions.minimumTypeRolesMode=$floor" <<<"dataPermissions: {\"typeRolesMode\": \"$mode\", \"minimumTypeRolesMode\": \"Off\"}")"
   expect_env "dedicated (type roles bound '$floor', adapter '$mode')" "$out" "$TR" "$want"
 done
+# Without any --set (a cluster without operator.typeRolesMode) the chart takes the workload's own bound: it renders Off.
+# The chart cannot tell it from the operator's; the operator refuses that rendered release against the floor AuditOnly
+# (octo-communication-operator WorkloadContextValuesBuilder.TypeRolesModeCheckBound, DeployAsyncTests).
+out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin <<<'dataPermissions: {"typeRolesMode": "Off", "minimumTypeRolesMode": "Off"}')"
+expect_env "dedicated (workload's own bound Off without the operator's --set: rendered, refused by the operator)" "$out" "$TR" Off
 # A workload's own minimumTypeRolesMode cannot lower the floor below the operator's --set.
 out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set dataPermissions.minimumTypeRolesMode=Enforce <<<'dataPermissions: {"typeRolesMode": "Off", "minimumTypeRolesMode": "Off"}')"
 expect_env "dedicated (workload bound Off under the operator's Enforce)" "$out" "$TR" Enforce

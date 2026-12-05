@@ -4,6 +4,13 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Tests
+
+- The caller binding lookups (`CkEmailUserLookup`, `CkPhoneUserLookup`, `CkEntraIdUserLookup`) are proven to resolve under
+  an enforcing data policy on `VerifiedExternalIdentifier`, `User` and `Role` (the targets of the built-in
+  `IdentityAdministrationPolicy`), with a control that a caller session reads no binding
+  (`CallerBindingEnforceIntegrationTests`).
+
 ### Security
 
 - AB#10093: the chart renders the mode of the runtime engine's default writer rule as

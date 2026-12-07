@@ -295,9 +295,10 @@ public class AnthropicAiQueryNodeMcpTokenMaskingTests
         Assert.True(_http.McpRequests > 0);
         Assert.All(_http.Credentials, credential => Assert.Equal("Bearer " + LongToken, credential));
         var logged = EverythingLogged();
-        // The excerpt of the 401 body was logged, with the mask where the token stood.
-        Assert.Contains("MCP initialize failed: {\"error\":\"invalid_token\"", logged);
-        Assert.Contains("Bearer " + PipelineSecretRegistry.Mask, logged);
+        // The refused handshake is named by host and status; nothing of its body is logged.
+        Assert.Contains("MCP initialize failed: ", logged);
+        Assert.Contains(" answered HTTP 401. ", logged);
+        Assert.DoesNotContain("invalid_token", logged);
         AssertNoPartOfTheLongTokenIn(logged);
         AssertMasked(nodeContext, LongToken);
     }
@@ -317,10 +318,10 @@ public class AnthropicAiQueryNodeMcpTokenMaskingTests
         Assert.Equal(2, _http.McpRequests);
         Assert.All(_http.Credentials, credential => Assert.Equal("Bearer " + LongToken, credential));
         var logged = EverythingLogged();
-        // The handshake excerpt was logged with the mask where the token stood; the tool list names only its
-        // status, never its body.
-        var maskedBody = $"The credential 'Bearer {PipelineSecretRegistry.Mask}' was rejected.";
-        Assert.Contains("MCP initialize failed: " + maskedBody, logged);
+        // Handshake and tool list name only their status, never their body.
+        Assert.Contains("MCP initialize failed: ", logged);
+        Assert.Contains(" answered HTTP 401. ", logged);
+        Assert.DoesNotContain("was rejected", logged);
         Assert.Contains("MCP tools/list at ", logged);
         Assert.Contains(" answered HTTP 401; no tools loaded.", logged);
         Assert.DoesNotContain("tools/list response. Raw", logged);

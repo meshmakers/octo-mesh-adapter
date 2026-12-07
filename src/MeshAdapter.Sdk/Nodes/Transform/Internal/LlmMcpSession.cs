@@ -276,7 +276,7 @@ internal sealed class LlmMcpSession(
 
             // An answer that is not MCP gets one warning with the reason: the status or the shape, never the body
             // or a header.
-            var host = Uri.TryCreate(url, UriKind.Absolute, out var endpoint) ? endpoint.Host : "the MCP server";
+            var host = HostOf(url);
             if (!response.IsSuccessStatusCode)
             {
                 nodeContext.Warning($"MCP tools/list at {host} answered HTTP {(int)response.StatusCode}; no tools " +
@@ -378,9 +378,12 @@ internal sealed class LlmMcpSession(
 
         nodeContext.Debug($"MCP initialize: status={response.StatusCode}, sessionId={sessionId ?? "(none)"}");
 
+        // A refused handshake is named by host and status only, never by its body: the body of a wrong endpoint
+        // can echo the request, its credentials included.
         if (!response.IsSuccessStatusCode)
         {
-            nodeContext.Warning($"MCP initialize failed: {LogExcerpt(responseText, 300, nodeContext)}");
+            nodeContext.Warning($"MCP initialize failed: {HostOf(url)} answered HTTP {(int)response.StatusCode}. " +
+                                "Check the server URL and the credentials of the configuration.");
         }
 
         return sessionId;
@@ -458,15 +461,10 @@ internal sealed class LlmMcpSession(
         return responseText;
     }
 
-    /// <summary>
-    ///     The start of an MCP answer for a log line. The secrets of the execution are masked in the whole
-    ///     text before it is cut: the registry masks a secret only as a whole, so a token the cut runs
-    ///     through would keep its head in the log.
-    /// </summary>
-    private static string LogExcerpt(string text, int maxLength, INodeContext nodeContext)
+    /// <summary>The host of an MCP endpoint for a log line; no path, query or user info.</summary>
+    private static string HostOf(string url)
     {
-        var redacted = nodeContext.SecretRegistry?.Redact(text) ?? text;
-        return redacted[..Math.Min(maxLength, redacted.Length)];
+        return Uri.TryCreate(url, UriKind.Absolute, out var endpoint) ? endpoint.Host : "the MCP server";
     }
 
     private static string? ExtractJsonRpcFromSse(string responseText)

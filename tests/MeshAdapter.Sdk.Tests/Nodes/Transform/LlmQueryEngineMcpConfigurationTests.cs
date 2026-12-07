@@ -343,6 +343,24 @@ public class LlmQueryEngineMcpConfigurationTests
         Assert.Null(_chat.Calls[0].Options.Tools);
     }
 
+    [Theory]
+    [InlineData(401, "application/json", "{\"error\":\"invalid_token\",\"detail\":\"SECRET-BODY\"}")]
+    [InlineData(404, "text/html", "<html>not here SECRET-BODY</html>")]
+    public async Task ARefusedInitialize_IsNamedByHostAndStatus_WithoutBodyOrHeaders(int status, string contentType,
+        string body)
+    {
+        McpConfiguration("alpha", allowAllTools: true);
+        _mcp.InitializeAnswer = (status, contentType, body);
+        _chat.Answers.Enqueue(Answer("ok"));
+
+        await RunAsync(Options() with { McpConfigurationNames = ["alpha"] });
+
+        Assert.Single(_log, line => line.StartsWith(
+            $"warning: MCP initialize failed: alpha.example.test answered HTTP {status}. "));
+        Assert.DoesNotContain(_log, line => line.Contains("SECRET-BODY"));
+        Assert.DoesNotContain(_log, line => line.Contains("alpha-token"));
+    }
+
     [Fact]
     public async Task WithBothSet_TheMcpConfigurationsWin_AndTheLegacySettingsAreIgnoredWithAWarning()
     {
@@ -496,6 +514,9 @@ public class LlmQueryEngineMcpConfigurationTests
         /// <summary>When set, every tools/list is answered with this status, content type and body.</summary>
         public (int Status, string ContentType, string Body)? ToolsListAnswer { get; set; }
 
+        /// <summary>When set, every initialize is answered with this status, content type and body.</summary>
+        public (int Status, string ContentType, string Body)? InitializeAnswer { get; set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
@@ -504,7 +525,8 @@ public class LlmQueryEngineMcpConfigurationTests
             var host = request.RequestUri!.Host;
             Requests.Add(new McpRequest(host, method, body["params"]?["name"]?.GetValue<string>(),
                 request.Headers.Authorization?.ToString(), request.RequestUri.AbsolutePath));
-            if (method == "tools/list" && ToolsListAnswer is { } scripted)
+            if ((method == "tools/list" ? ToolsListAnswer : method == "initialize" ? InitializeAnswer : null) is
+                { } scripted)
             {
                 return new HttpResponseMessage((HttpStatusCode)scripted.Status)
                 {

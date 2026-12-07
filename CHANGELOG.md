@@ -18,7 +18,8 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   `AllowedToolNames`) or refusing delegation gets no MCP call and one warning; with `AllowAllTools` on a stored
   `AllowedToolNames` is ignored. A `tools/list` answer that is not MCP (HTTP error status, no JSON-RPC, a JSON-RPC
   error) gets one warning naming the host and the status or reason, never the body or a header (also for
-  `AnthropicAiQuery@1`, whose warning carried a body excerpt). `LlmQuery@1` failure messages name the model and the
+  `AnthropicAiQuery@1`, whose warning carried a body excerpt); a refused MCP `initialize` is named by host and HTTP
+  status only, and no `tools/list` body is logged at debug level either. `LlmQuery@1` failure messages name the model and the
   provider instead of Claude (`AnthropicAiQuery@1` keeps its wording). Without `mcpConfigurationNames` the legacy
   `mcpServerUrl` / `mcpServiceAccountConfigName` / `mcpToolNames` path is unchanged; with both set a warning names the
   ignored legacy settings.

@@ -144,7 +144,7 @@ internal sealed class IdentityServiceCrossTenantIdentityProvider : ICrossTenantI
         }
 
         return new CrossTenantProof(claims.TenantId!, claims.TenantGeneration,
-            RtSecurityContext.ForUser(claims.Subject, claims.Roles));
+            RtSecurityContext.ForUser(claims.Subject, claims.Roles).WithClientId(claims.ClientId));
     }
 
     private async Task<CrossTenantProof?> ProveServiceAccountAsync(CrossTenantProofRequest request,
@@ -218,7 +218,7 @@ internal sealed class IdentityServiceCrossTenantIdentityProvider : ICrossTenantI
 
         // Same subject rule as every client-credentials identity of the adapter: client_id stamps RtCreatedBy.
         return new CrossTenantProof(claims.TenantId!, claims.TenantGeneration,
-            RtSecurityContext.ForUser(shadowClientId, claims.Roles));
+            RtSecurityContext.ForUser(shadowClientId, claims.Roles).WithClientId(shadowClientId));
     }
 
     /// <summary>

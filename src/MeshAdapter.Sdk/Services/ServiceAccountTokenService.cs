@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Runtime.Contracts;
 using Duende.IdentityModel;
 using Duende.IdentityModel.Client;
 using Meshmakers.Octo.Communication.Contracts;
@@ -657,7 +658,8 @@ internal class ServiceAccountTokenService : IServiceAccountTokenService, IServic
         // The token's own exp is the truth; expires_in is the fallback for an issuer that omits it.
         var expiresAt = (claims.ExpiresAtUtc ?? DateTime.UtcNow.AddSeconds(response.ExpiresIn)) - IdentityCacheSkew;
 
-        var identity = new ServiceAccountIdentity(subjectId, claims.Roles, expiresAt);
+        var identity = new ServiceAccountIdentity(subjectId, claims.Roles, expiresAt,
+            RtLoggableCaller.ClientIdOrNull(claims.ClientId));
 
         if (identity.Roles.Count == 0)
         {

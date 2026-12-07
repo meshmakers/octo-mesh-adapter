@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Sdk.Common.Services;
 using System.Security.Claims;
 using System.Text;
@@ -109,7 +110,11 @@ internal partial class HttpRequestService(
                 context.User.FindFirstValue(JwtClaimTypes.Email),
                 context.User.FindFirstValue(JwtClaimTypes.Name) ??
                 context.User.FindFirstValue(JwtClaimTypes.PreferredUserName),
-                principalRoles);
+                principalRoles)
+            {
+                // AB#10592: names the caller in the engine's write-guard log lines, never the sub; not in $.principal.
+                ClientId = RtLoggableCaller.ClientIdFrom(context.User)
+            };
 
             var rolesArray = new JsonArray();
             foreach (var role in principalRoles)

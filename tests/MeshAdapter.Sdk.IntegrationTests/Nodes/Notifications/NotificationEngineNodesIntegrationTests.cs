@@ -161,7 +161,9 @@ public class NotificationEngineNodesIntegrationTests(NotificationEngineFixture f
         tick.Failure.Should().BeNull();
         var warning = h.Events.All.Should().ContainSingle().Subject;
         warning.Level.Should().Be(RtEventLevelsEnum.Warning);
-        warning.Message.Should().Contain("user-a").And.Contain("another run took over");
+        // Without a looked-up recipient the warning names the preference, never the subject (AB#10636).
+        warning.Message.Should().Contain($"preference {preference}").And.Contain("another run took over")
+            .And.NotContain("user-a");
     }
 
     [Fact]

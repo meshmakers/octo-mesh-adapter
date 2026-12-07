@@ -1,0 +1,511 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FakeItEasy;
+using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
+using Meshmakers.Octo.Sdk.MeshAdapter;
+using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
+using Meshmakers.Octo.Sdk.MeshAdapter.Services;
+using Microsoft.Extensions.AI;
+
+namespace MeshAdapter.Sdk.Tests.Nodes.Transform;
+
+/// <summary>
+///     The McpConfiguration path of the LLM query engine: the tenant admin's ceiling (server, identity, allowed
+///     tools) per configuration, the node's narrowing across several servers, tool name collisions, the refusal of
+///     tools outside the effective set, and the unchanged legacy path without McpConfigurations.
+/// </summary>
+public class LlmQueryEngineMcpConfigurationTests
+{
+    private const string McpType = "System.Communication/McpConfiguration";
+
+    private readonly IMeshEtlContext _etlContext = A.Fake<IMeshEtlContext>();
+    private readonly IGlobalConfiguration _configuration = A.Fake<IGlobalConfiguration>();
+    private readonly IServiceAccountTokenService _tokenService = A.Fake<IServiceAccountTokenService>();
+    private readonly IHttpClientFactory _httpClientFactory = A.Fake<IHttpClientFactory>();
+    private readonly INodeContext _nodeContext = A.Fake<INodeContext>();
+    private readonly NodeDelegate _next = A.Fake<NodeDelegate>();
+    private readonly List<string> _log = [];
+    private readonly ScriptedChatClient _chat = new();
+    private readonly McpServers _mcp = new();
+    private readonly PipelineSecretRegistry _secrets = new();
+    private readonly Dictionary<string, (string Json, string? Type)> _entries = new(StringComparer.OrdinalIgnoreCase);
+
+    public LlmQueryEngineMcpConfigurationTests()
+    {
+        A.CallTo(() => _etlContext.TenantId).Returns("engineTenant");
+        A.CallTo(() => _etlContext.TenantRepository).Returns(A.Fake<ITenantRepository>());
+        A.CallTo(() => _etlContext.GlobalConfiguration).Returns(_configuration);
+        A.CallTo(() => _etlContext.VerifiedPrincipal).Returns(null);
+        A.CallTo(() => _httpClientFactory.CreateClient(A<string>._)).ReturnsLazily(() => new HttpClient(_mcp, false));
+        A.CallTo(() => _tokenService.AcquireServiceAccountTokenAsync(A<ITenantRepository>._, "alpha-account",
+            A<CancellationToken>._)).Returns(Task.FromResult<string?>("alpha-token"));
+        A.CallTo(() => _tokenService.AcquireServiceAccountTokenAsync(A<ITenantRepository>._, "beta-account",
+            A<CancellationToken>._)).Returns(Task.FromResult<string?>("beta-token"));
+        A.CallTo(() => _tokenService.AcquireServiceAccountTokenAsync(A<ITenantRepository>._, "legacy-account",
+            A<CancellationToken>._)).Returns(Task.FromResult<string?>("legacy-token"));
+
+        A.CallTo(() => _configuration.IsDefined(A<string>._)).ReturnsLazily((string name) => _entries.ContainsKey(name));
+        A.CallTo(() => _configuration.GetRawJson(A<string>._)).ReturnsLazily((string name) => _entries[name].Json);
+        A.CallTo(() => _configuration.GetConfigurationTypeId(A<string>._))
+            .ReturnsLazily((string name) => _entries.TryGetValue(name, out var e) && e.Type != null
+                ? new RtCkId<CkTypeId>(e.Type)
+                : null);
+
+        A.CallTo(() => _nodeContext.SecretRegistry).Returns(_secrets);
+        A.CallTo(() => _nodeContext.RegisterSecret(A<string?>._))
+            .Invokes((string? secret) => _secrets.Register(secret));
+        A.CallTo(() => _nodeContext.Debug(A<string>._, A<object[]>._))
+            .Invokes((string message, object[] _) => _log.Add("debug: " + _secrets.Redact(message)));
+        A.CallTo(() => _nodeContext.Info(A<string>._, A<object[]>._))
+            .Invokes((string message, object[] _) => _log.Add("info: " + _secrets.Redact(message)));
+        A.CallTo(() => _nodeContext.Warning(A<string>._, A<object[]>._))
+            .Invokes((string message, object[] _) => _log.Add("warning: " + _secrets.Redact(message)));
+        A.CallTo(() => _nodeContext.Error(A<string>._, A<object[]>._))
+            .Invokes((string message, object[] _) => _log.Add("error: " + _secrets.Redact(message)));
+
+        // Two MCP servers; both offer "search".
+        _mcp.Tools["alpha.example.test"] = ["A", "B", "C", "search"];
+        _mcp.Tools["beta.example.test"] = ["D", "search"];
+    }
+
+    private LlmQueryEngine Engine() => new(_etlContext, _httpClientFactory, _tokenService, _ => _chat);
+
+    private void McpConfiguration(string name, string? serverUrl = "https://alpha.example.test",
+        string? serviceAccount = "alpha-account", bool allowCallerDelegation = false, bool allowAllTools = false,
+        string[]? allowedToolNames = null, string? type = McpType, string? accessToken = null)
+    {
+        var json = new JsonObject
+        {
+            ["serverUrl"] = serverUrl,
+            ["serviceAccountConfigurationName"] = serviceAccount,
+            ["accessToken"] = accessToken,
+            ["allowCallerDelegation"] = allowCallerDelegation,
+            ["allowAllTools"] = allowAllTools,
+            ["allowedToolNames"] = new JsonArray((allowedToolNames ?? []).Select(n => (JsonNode)n).ToArray())
+        };
+        _entries[name] = (json.ToJsonString(), type);
+    }
+
+    private static LlmQueryOptions Options() => new()
+    {
+        NodeDisplayName = "TestQuery@1",
+        McpClientName = "OctoMesh-TestQuery",
+        DefaultSystemPrompt = "You are a test.",
+        ApiKey = "inline-key",
+        Model = "any-model",
+        MaxTokens = 500,
+        Question = "What is it?",
+        Path = "$.text",
+        TargetPath = "$.answer",
+        ResponseFormat = "text",
+        MaxToolRounds = 3
+    };
+
+    private async Task<JsonNode> RunAsync(LlmQueryOptions options)
+    {
+        using var document = JsonDocument.Parse("""{"text":"the content"}""");
+        using var dataContext = new DataContextImpl(document.RootElement);
+        await Engine().RunAsync(options, dataContext, _nodeContext, _next);
+        return dataContext.Get<JsonNode>("$")!;
+    }
+
+    private IEnumerable<string> OfferedTools() =>
+        (_chat.Calls[0].Options.Tools ?? []).Select(t => t.Name).Order(StringComparer.Ordinal);
+
+    private static ChatResponse Answer(string text) =>
+        new(new ChatMessage(ChatRole.Assistant, text)) { FinishReason = ChatFinishReason.Stop };
+
+    private static ChatResponse ToolCall(string callId, string name) =>
+        new(new ChatMessage(ChatRole.Assistant,
+            [new FunctionCallContent(callId, name, new Dictionary<string, object?>())]))
+        {
+            FinishReason = ChatFinishReason.ToolCalls
+        };
+
+    [Fact]
+    public async Task TheCeilingHolds_OnlyToolsInCeilingAndNodeListAreOffered_AndAnyOtherCallIsRefusedWithoutReachingTheServer()
+    {
+        McpConfiguration("alpha", allowedToolNames: ["A", "B"]);
+        _chat.Answers.Enqueue(ToolCall("call-1", "C"));
+        _chat.Answers.Enqueue(Answer("sorry"));
+
+        var data = await RunAsync(Options() with { McpConfigurationNames = ["alpha"], McpToolNames = ["B", "C"] });
+
+        Assert.Equal("sorry", data["answer"]!.GetValue<string>());
+        Assert.Equal(["B"], OfferedTools());
+        Assert.DoesNotContain(_mcp.Requests, r => r.Method == "tools/call");
+        var result = Assert.IsType<FunctionResultContent>(Assert.Single(_chat.Calls[1].Messages[2].Contents));
+        Assert.Equal("Error: the tool 'C' is not available.", result.Result);
+        Assert.Contains(_log, line => line.StartsWith("warning: The model asked for the tool 'C'"));
+    }
+
+    [Fact]
+    public async Task ANodeWithoutToolNames_IsOfferedExactlyTheCeiling()
+    {
+        McpConfiguration("alpha", allowedToolNames: ["A", "B"]);
+        _chat.Answers.Enqueue(Answer("ok"));
+
+        await RunAsync(Options() with { McpConfigurationNames = ["alpha"] });
+
+        Assert.Equal(["A", "B"], OfferedTools());
+    }
+
+    [Fact]
+    public async Task AllowAllTools_OffersEveryToolOfTheServer_AndTheNodeStillNarrows()
+    {
+        McpConfiguration("alpha", allowAllTools: true, allowedToolNames: ["A"]);
+        _chat.Answers.Enqueue(Answer("ok"));
+        _chat.Answers.Enqueue(Answer("ok"));
+
+        await RunAsync(Options() with { McpConfigurationNames = ["alpha"] });
+        Assert.Equal(["A", "B", "C", "search"], OfferedTools());
+
+        _chat.Calls.Clear();
+        await RunAsync(Options() with { McpConfigurationNames = ["alpha"], McpToolNames = ["c"] });
+        Assert.Equal(["C"], OfferedTools());
+    }
+
+    [Fact]
+    public async Task AnEmptyCeiling_MeansNoTools_AndNoMcpCallAtAll()
+    {
+        McpConfiguration("alpha");
+        _chat.Answers.Enqueue(Answer("ok"));
+
+        await RunAsync(Options() with { McpConfigurationNames = ["alpha"] });
+
+        Assert.Empty(_mcp.Requests);
+        Assert.Null(_chat.Calls[0].Options.Tools);
+        Assert.Contains(_log, line => line.StartsWith("warning: TestQuery@1 makes no MCP call for McpConfiguration 'alpha'") &&
+                                      line.Contains("allows no tools"));
+        // The model is told it has no tools.
+        Assert.NotEqual("You are a test.", _chat.Calls[0].Options.Instructions);
+    }
+
+    [Fact]
+    public async Task TheCalls_AuthenticateWithTheServiceAccountOfTheConfiguration_AndNoTokenIsLogged()
+    {
+        McpConfiguration("alpha", allowedToolNames: ["A"]);
+        _chat.Answers.Enqueue(ToolCall("call-1", "A"));
+        _chat.Answers.Enqueue(Answer("done"));
+
+        await RunAsync(Options() with
+        {
+            McpConfigurationNames = ["alpha"], McpServiceAccountConfigName = null
+        });
+
+        Assert.All(_mcp.Requests, r => Assert.Equal("Bearer alpha-token", r.Authorization));
+        Assert.Contains(_mcp.Requests, r => r.Method == "tools/call" && r.Host == "alpha.example.test");
+        Assert.DoesNotContain(_log, line => line.Contains("alpha-token"));
+    }
+
+    [Fact]
+    public async Task CallerDelegation_IsRefusedWithoutAnMcpCall_WhenTheConfigurationDoesNotAllowIt()
+    {
+        McpConfiguration("alpha", allowedToolNames: ["A"], allowCallerDelegation: false);
+        A.CallTo(() => _etlContext.CallerAccessToken).Returns("caller-token");
+        _chat.Answers.Enqueue(Answer("ok"));
+
+        await RunAsync(Options() with
+        {
+            McpConfigurationNames = ["alpha"], DelegatesToCaller = true, McpDelegateToCaller = true
+        });
+
+        Assert.Empty(_mcp.Requests);
+        A.CallTo(() => _tokenService.AcquireDelegatedTokenAsync(A<ITenantRepository>._, A<string>._, A<string>._,
+            A<CancellationToken>._)).MustNotHaveHappened();
+        Assert.Contains(_log, line => line.Contains("McpConfiguration 'alpha'") &&
+                                      line.Contains("AllowCallerDelegation is false"));
+        Assert.DoesNotContain(_log, line => line.Contains("caller-token"));
+    }
+
+    [Fact]
+    public async Task CallerDelegation_RunsOnTheDelegatedToken_WhenTheConfigurationAllowsIt()
+    {
+        McpConfiguration("alpha", allowedToolNames: ["A"], allowCallerDelegation: true);
+        A.CallTo(() => _etlContext.CallerAccessToken).Returns("caller-token");
+        A.CallTo(() => _tokenService.AcquireDelegatedTokenAsync(A<ITenantRepository>._, "alpha-account",
+            "caller-token", A<CancellationToken>._)).Returns(Task.FromResult<string?>("delegated-token"));
+        _chat.Answers.Enqueue(Answer("ok"));
+
+        await RunAsync(Options() with
+        {
+            McpConfigurationNames = ["alpha"], DelegatesToCaller = true, McpDelegateToCaller = true
+        });
+
+        Assert.NotEmpty(_mcp.Requests);
+        Assert.All(_mcp.Requests, r => Assert.Equal("Bearer delegated-token", r.Authorization));
+        Assert.Equal(["A"], OfferedTools());
+    }
+
+    [Fact]
+    public async Task SeveralServers_AreUsedAtOnce_CollidingNamesArePrefixed_AndEachCallReachesItsOwnServer()
+    {
+        McpConfiguration("alpha", allowAllTools: true);
+        McpConfiguration("beta", serverUrl: "https://beta.example.test", serviceAccount: "beta-account",
+            allowAllTools: true);
+        _chat.Answers.Enqueue(ToolCall("call-1", "beta__search"));
+        _chat.Answers.Enqueue(ToolCall("call-2", "D"));
+        _chat.Answers.Enqueue(Answer("done"));
+
+        await RunAsync(Options() with { McpConfigurationNames = ["alpha", "beta"] });
+
+        Assert.Equal(["A", "B", "C", "D", "alpha__search", "beta__search"], OfferedTools());
+        var calls = _mcp.Requests.Where(r => r.Method == "tools/call").ToList();
+        Assert.Equal(2, calls.Count);
+        Assert.Equal(("beta.example.test", "search", "Bearer beta-token"),
+            (calls[0].Host, calls[0].ToolName, calls[0].Authorization));
+        Assert.Equal(("beta.example.test", "D", "Bearer beta-token"),
+            (calls[1].Host, calls[1].ToolName, calls[1].Authorization));
+    }
+
+    [Fact]
+    public async Task TheNodeList_NarrowsAcrossAllServers_ByTheToolNamesOnTheServers()
+    {
+        McpConfiguration("alpha", allowAllTools: true);
+        McpConfiguration("beta", serverUrl: "https://beta.example.test", serviceAccount: "beta-account",
+            allowedToolNames: ["search"]);
+        _chat.Answers.Enqueue(Answer("ok"));
+
+        await RunAsync(Options() with { McpConfigurationNames = ["alpha", "beta"], McpToolNames = ["A", "D", "search"] });
+
+        // D is not in beta's ceiling; search on both servers collides.
+        Assert.Equal(["A", "alpha__search", "beta__search"], OfferedTools());
+    }
+
+    [Theory]
+    [InlineData("System.Communication/AiConfiguration")]
+    [InlineData(null)]
+    public async Task AConfigurationOfAnotherOrUnknownType_IsNoCeiling_AndGetsNoMcpCall(string? type)
+    {
+        McpConfiguration("alpha", allowAllTools: true, type: type);
+        _chat.Answers.Enqueue(Answer("ok"));
+
+        await RunAsync(Options() with { McpConfigurationNames = ["alpha"] });
+
+        Assert.Empty(_mcp.Requests);
+        Assert.Contains(_log, line => line.StartsWith("warning: TestQuery@1 makes no MCP call for McpConfiguration 'alpha'"));
+    }
+
+    [Fact]
+    public async Task AMissingConfiguration_GetsNoMcpCall_AndTheWarningNamesTheUsesAssociation()
+    {
+        _chat.Answers.Enqueue(Answer("ok"));
+
+        await RunAsync(Options() with { McpConfigurationNames = ["missing"] });
+
+        Assert.Empty(_mcp.Requests);
+        Assert.Contains(_log, line => line.Contains("'Uses'") && line.Contains("missing"));
+    }
+
+    [Fact]
+    public async Task WithBothSet_TheMcpConfigurationsWin_AndTheLegacySettingsAreIgnoredWithAWarning()
+    {
+        McpConfiguration("alpha", allowedToolNames: ["A"]);
+        _entries["ai"] = ("""{"mcpServerUrl":"https://beta.example.test"}""", null);
+        _chat.Answers.Enqueue(Answer("ok"));
+
+        await RunAsync(Options() with
+        {
+            McpConfigurationNames = ["alpha"],
+            ApiKeyConfigurationName = "ai",
+            McpServerUrl = "https://beta.example.test",
+            McpServiceAccountConfigName = "legacy-account"
+        });
+
+        Assert.All(_mcp.Requests, r => Assert.Equal("alpha.example.test", r.Host));
+        Assert.Contains(_log, line => line.StartsWith("warning: TestQuery@1 uses mcpConfigurationNames") &&
+                                      line.Contains("ignored"));
+    }
+
+    [Fact]
+    public async Task WithoutMcpConfigurations_TheLegacyPathIsUnchanged_AiConfigurationUrlNodeIdentityAndNodeFilter()
+    {
+        // The AiConfiguration's URL wins over the node's, the node's service account authenticates, mcpToolNames
+        // filters the server's tools; no warning about McpConfigurations.
+        _entries["ai"] = ("""{"mcpServerUrl":"https://alpha.example.test"}""", null);
+        _chat.Answers.Enqueue(ToolCall("call-1", "B"));
+        _chat.Answers.Enqueue(Answer("done"));
+
+        await RunAsync(Options() with
+        {
+            ApiKeyConfigurationName = "ai",
+            McpServerUrl = "https://beta.example.test",
+            McpServiceAccountConfigName = "legacy-account",
+            McpToolNames = ["b", "search"]
+        });
+
+        Assert.Equal(["B", "search"], OfferedTools());
+        Assert.All(_mcp.Requests, r => Assert.Equal(("alpha.example.test", "Bearer legacy-token"), (r.Host, r.Authorization)));
+        // The legacy URL is a base URL: the tenant id and /mcp are appended, as before.
+        Assert.All(_mcp.Requests, r => Assert.Equal("/engineTenant/mcp", r.Path));
+        Assert.Contains(_mcp.Requests, r => r.Method == "tools/call" && r.ToolName == "B");
+        Assert.Contains("info: Loaded 2 MCP tools from OctoMesh", _log);
+        Assert.DoesNotContain(_log, line => line.Contains("McpConfiguration"));
+    }
+
+    [Fact]
+    public async Task TheServerUrl_IsTheFullEndpoint_AndIsUsedAsIs()
+    {
+        McpConfiguration("alpha", serverUrl: "https://alpha.example.test/some/path/mcp", allowedToolNames: ["A"]);
+        _chat.Answers.Enqueue(ToolCall("call-1", "A"));
+        _chat.Answers.Enqueue(Answer("done"));
+
+        await RunAsync(Options() with { McpConfigurationNames = ["alpha"] });
+
+        Assert.Equal(["initialize", "tools/list", "tools/call"], _mcp.Requests.Select(r => r.Method));
+        Assert.All(_mcp.Requests, r => Assert.Equal("/some/path/mcp", r.Path));
+    }
+
+    [Fact]
+    public async Task WithoutServiceAccountAndAccessToken_TheServerIsCalledWithoutAnAuthorizationHeader()
+    {
+        McpConfiguration("public", serverUrl: "https://alpha.example.test/mcp", serviceAccount: null,
+            allowedToolNames: ["A"]);
+        _chat.Answers.Enqueue(ToolCall("call-1", "A"));
+        _chat.Answers.Enqueue(Answer("done"));
+
+        await RunAsync(Options() with { McpConfigurationNames = ["public"] });
+
+        Assert.Contains(_mcp.Requests, r => r.Method == "tools/call" && r.ToolName == "A");
+        Assert.All(_mcp.Requests, r => Assert.Null(r.Authorization));
+        A.CallTo(() => _tokenService.AcquireServiceAccountTokenAsync(A<ITenantRepository>._, A<string>._,
+            A<CancellationToken>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task TheAccessToken_IsSentAsBearer_AndNeverLogged()
+    {
+        const string token = "mcp-api-key-1234567890";
+        McpConfiguration("hosted", serverUrl: "https://beta.example.test/mcp", serviceAccount: null,
+            accessToken: token, allowedToolNames: ["D"]);
+        // The server echoes the token in its answer; the debug line of the answer must mask it.
+        _mcp.Tools["beta.example.test"] = ["D", token];
+        _chat.Answers.Enqueue(ToolCall("call-1", "D"));
+        _chat.Answers.Enqueue(Answer("done"));
+
+        await RunAsync(Options() with { McpConfigurationNames = ["hosted"] });
+
+        Assert.Contains(_mcp.Requests, r => r.Method == "tools/call" && r.ToolName == "D");
+        Assert.All(_mcp.Requests, r => Assert.Equal("Bearer " + token, r.Authorization));
+        Assert.DoesNotContain(_log, line => line.Contains(token));
+    }
+
+    [Fact]
+    public async Task ServiceAccountAndAccessTokenTogether_FailTheRun_BeforeAnyMcpCall_WithoutNamingTheToken()
+    {
+        const string token = "mcp-api-key-both-set";
+        McpConfiguration("both", accessToken: token, allowedToolNames: ["A"]);
+        _chat.Answers.Enqueue(Answer("never"));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(Options() with
+        {
+            McpConfigurationNames = ["both"]
+        }));
+
+        Assert.Contains("sets both ServiceAccountConfigurationName and AccessToken", ex.ToString());
+        Assert.DoesNotContain(token, ex.ToString());
+        Assert.Empty(_mcp.Requests);
+        Assert.DoesNotContain(_log, line => line.Contains(token));
+    }
+
+    [Fact]
+    public void TheSettings_PrintWithoutTheAccessToken()
+    {
+        var settings = new McpConfigurationSettings("hosted", "https://mcp.example.test/mcp", null, "secret-value",
+            false, false, ["A"]);
+
+        Assert.DoesNotContain("secret-value", settings.ToString());
+        Assert.Contains("HasAccessToken = True", settings.ToString());
+    }
+
+    [Fact]
+    public void APrefixedName_KeepsOnlyLettersDigitsUnderscoreAndDash_OfTheConfigurationName()
+    {
+        Assert.Equal("my_mcp_server-1__search", McpToolSet.BuildPrefixedName("my.mcp server-1", "search"));
+    }
+
+    [Fact]
+    public async Task APrefixedNameOverTheProviderLimit_IsLeftOutWithAWarning()
+    {
+        var longName = new string('x', 70);
+        McpConfiguration(longName, allowAllTools: true);
+        McpConfiguration("beta", serverUrl: "https://beta.example.test", serviceAccount: "beta-account",
+            allowAllTools: true);
+        _chat.Answers.Enqueue(Answer("ok"));
+
+        await RunAsync(Options() with { McpConfigurationNames = [longName, "beta"] });
+
+        Assert.Equal(["A", "B", "C", "D", "beta__search"], OfferedTools());
+        Assert.Contains(_log, line => line.Contains("longer than 64 characters"));
+    }
+
+    private sealed record McpRequest(string Host, string Method, string? ToolName, string? Authorization, string Path);
+
+    /// <summary>MCP servers by host, each with its own tool names; every request is recorded.</summary>
+    private sealed class McpServers : HttpMessageHandler
+    {
+        public Dictionary<string, string[]> Tools { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<McpRequest> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!;
+            var method = body["method"]!.GetValue<string>();
+            var host = request.RequestUri!.Host;
+            Requests.Add(new McpRequest(host, method, body["params"]?["name"]?.GetValue<string>(),
+                request.Headers.Authorization?.ToString(), request.RequestUri.AbsolutePath));
+            var answer = method switch
+            {
+                "initialize" => """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26"}}""",
+                "tools/list" => new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = 2,
+                    ["result"] = new JsonObject
+                    {
+                        ["tools"] = new JsonArray(Tools[host]
+                            .Select(name => (JsonNode)new JsonObject { ["name"] = name, ["description"] = name })
+                            .ToArray())
+                    }
+                }.ToJsonString(),
+                _ => """{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"ok"}]}}"""
+            };
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(answer, Encoding.UTF8, "application/json")
+            };
+        }
+    }
+
+    /// <summary>A chat client that answers from a script and keeps what it was asked.</summary>
+    private sealed class ScriptedChatClient : IChatClient
+    {
+        public Queue<ChatResponse> Answers { get; } = new();
+        public List<(List<ChatMessage> Messages, ChatOptions Options)> Calls { get; } = [];
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            Calls.Add((messages.ToList(), options!));
+            return Task.FromResult(Answers.Dequeue());
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
+        }
+    }
+}

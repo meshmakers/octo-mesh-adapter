@@ -1229,6 +1229,34 @@ Differences to `AnthropicAiQuery@1`:
 - **Defaults:** `maxTokens` 4096, `jsonFormatSample` empty, `maxToolRounds` 10, no temperature.
 - **Images and PDFs (`attachmentPaths`, both nodes):** read and checked by `Internal/LlmAttachmentLoader` before any call (type from the bytes, the limits `maxAttachments`, `maxAttachmentBytes`, `maxTotalAttachmentBytes`, `maxPdfPages` from `LlmAttachmentDefaults`); provider `OpenAiCompatible` gets images as image parts and refuses a PDF before the call (`LlmQueryOptions.SupportsPdfAttachments`). Images above `maxImageDimension` (default 1568 px) are downscaled by `Internal/LlmImageDownscaler` (SkiaSharp) to a JPEG with `imageJpegQuality` (85) before the limits are checked on the bytes sent; an answer without a provider JSON error is reported as a gateway/ingress refusal (`Internal/LlmIntermediaryError`). Details in `nodes-transform.md`; tests `LlmQueryAttachmentTests`, `LlmQueryImageDownscaleTests`.
 - **MCP client name** in the handshake is `OctoMesh-LlmQueryNode`.
+- **MCP through McpConfigurations (`mcpConfigurationNames`).** A tenant admin defines each MCP server once as a
+  `System.Communication/McpConfiguration` (4.27.0): `ServerUrl` (the full MCP endpoint, used as is - nothing is
+  appended, unlike the legacy `mcpServerUrl`), the identity (`ServiceAccountConfigurationName`, or the Secret
+  `AccessToken` sent as bearer token, or neither for a public server - both set fails the run before any MCP call,
+  without naming the token; `AllowCallerDelegation`, default false, needs the service account) and the ceiling of tools (`AllowAllTools`, default false, or the list
+  `AllowedToolNames`; false with an empty list = no tools). The node names one or several of them; the
+  pipeline needs a `Uses` association to each. Per configuration the engine (`LoadConfiguredMcpToolsAsync`) opens its
+  own `LlmMcpSession` (own token, own MCP session id) and offers the tools in **ceiling ∩ node `mcpToolNames`** (no
+  node list = the whole ceiling; names case-insensitive). A configuration is used only when it is really an
+  McpConfiguration (type checked, fail-closed: a configuration of another or unknown type is no ceiling) and gets no
+  MCP call, with one warning naming it and the reason, when it is missing, has no `ServerUrl`, allows no tools, allows none of the node's `mcpToolNames`, or when the node runs with `identity: Caller` and
+  `AllowCallerDelegation` is false or no service account is set. The `AccessToken` is registered as a secret of the
+  execution before anything is logged, and `McpConfigurationSettings.ToString` leaves it out. **Collisions:** a tool name that more than one server offers is offered on every
+  one of them as `{configurationName}__{toolName}` (the configuration name reduced to letters, digits, `_` and `-`);
+  a call of that name goes to its own server with the original tool name (`Internal/McpToolSet`). A prefixed name over
+  64 characters, or one that is still not unique, is left out with a warning. **Refusal:** a tool call outside the
+  offered set is refused with an error result and a warning and never reaches a server, whichever path loaded the
+  tools. **Legacy:** without `mcpConfigurationNames` nothing changes (`AiConfiguration.McpServerUrl` > node
+  `mcpServerUrl`, the node's `mcpServiceAccountConfigName` / `identity`, `mcpToolNames` as the only filter); with both
+  set the McpConfigurations win and one warning names the ignored legacy settings. Tests
+  `LlmQueryEngineMcpConfigurationTests`.
+
+  ```yaml
+  - type: LlmQuery@1
+    apiKeyConfigurationName: claude
+    mcpConfigurationNames: [octo-mcp, docs-mcp]   # each brings URL, identity and allowed tools
+    mcpToolNames: [search, get_entity]            # optional, narrows across all servers
+  ```
 
 **Redirects are not followed and no cookies are kept** by the providers' HTTP client (`AddLlmProviderHttpClient`, for both nodes and both providers): a handler that follows redirects would send the request and its data to the origin a redirect names, and with it the custom header `x-api-key` (.NET drops `Authorization` on a redirect to another origin, not custom headers). A 3xx answer fails with a message that names the redirect and asks for the endpoint that answers.
 

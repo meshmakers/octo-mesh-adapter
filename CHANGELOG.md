@@ -4,6 +4,19 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Added (McpConfiguration)
+
+- AB#10627: `LlmQuery@1` takes `mcpConfigurationNames`, one or several `System.Communication/McpConfiguration`s
+  (4.27.0). Each brings the full MCP endpoint URL (used as is, so public servers such as DeepWiki or Context7 work),
+  the identity (its service account, or its Secret `AccessToken` as bearer token, or none for a public server; both
+  set fails the run; caller delegation only when `AllowCallerDelegation` is true and a service account is set) and the tenant admin's tool ceiling (`AllowAllTools` or `AllowedToolNames`; false
+  with an empty list = no tools). The node's `mcpToolNames` narrows across all servers and can never widen a ceiling; a
+  tool name several servers offer is offered as `{configurationName}__{toolName}`; a tool call outside the offered set
+  is refused, logged and never reaches a server. A configuration that is missing, of another type, without URL, or
+  that refuses delegation gets no MCP call and one warning. Without `mcpConfigurationNames` the legacy
+  `mcpServerUrl` / `mcpServiceAccountConfigName` / `mcpToolNames` path is unchanged; with both set a warning names the
+  ignored legacy settings.
+
 ### Added (AiConfiguration endpoint)
 
 - AB#10626: `LlmQuery@1` reads the plain `baseUrl` of the AiConfiguration (System.Communication 4.27.0, the form's

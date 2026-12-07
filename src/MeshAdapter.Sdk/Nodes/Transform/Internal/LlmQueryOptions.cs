@@ -112,6 +112,13 @@ internal sealed record LlmQueryOptions
     /// <summary>Whether a failed query is logged and the pipeline continues.</summary>
     public bool ContinueOnError { get; init; }
 
+    /// <summary>
+    ///     The McpConfigurations whose servers the node uses. When set, server, identity and allowed tools come from
+    ///     them and <see cref="McpServerUrl" />, the AiConfiguration's URL and <see cref="McpServiceAccountConfigName" />
+    ///     are not used.
+    /// </summary>
+    public string[]? McpConfigurationNames { get; init; }
+
     /// <summary>MCP server URL set on the node; the AiConfiguration's URL wins over it.</summary>
     public string? McpServerUrl { get; init; }
 

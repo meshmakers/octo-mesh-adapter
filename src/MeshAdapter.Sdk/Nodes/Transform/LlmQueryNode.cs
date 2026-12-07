@@ -200,6 +200,7 @@ internal class LlmQueryNode(
             IncludeRawResponse = config.IncludeRawResponse,
             RawResponseOutputPath = config.RawResponseOutputPath,
             ContinueOnError = config.ContinueOnError,
+            McpConfigurationNames = config.McpConfigurationNames,
             McpServerUrl = config.McpServerUrl,
             MaxToolRounds = config.MaxToolRounds,
             McpToolNames = config.McpToolNames,

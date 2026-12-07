@@ -10,7 +10,9 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 
 /// <summary>
 ///     The MCP side of an LLM query: the token the calls authenticate with, the session handshake, the
-///     tool list and the tool calls, as JSON-RPC over HTTP against <c>{mcpServerUrl}/{tenantId}/mcp</c>.
+///     tool list and the tool calls, as JSON-RPC over HTTP against one MCP endpoint URL: the full URL of an
+///     McpConfiguration as is, or <see cref="LegacyEndpointUrl" /> (<c>{mcpServerUrl}/{tenantId}/mcp</c>) for the
+///     node's or AiConfiguration's legacy <c>mcpServerUrl</c>.
 ///     Moved unchanged out of <c>AnthropicAiQueryNode</c>; the requests are the ones that node has always
 ///     sent. One session belongs to one node instance.
 /// </summary>
@@ -199,8 +201,30 @@ internal sealed class LlmMcpSession(
     }
 
     /// <summary>
-    /// Adds the <c>Authorization: Bearer</c> header to an MCP request when a service-account or
-    /// delegated token has been acquired. No-op otherwise (unauthenticated local/dev calls).
+    ///     Uses the fixed bearer token of an McpConfiguration (its <c>AccessToken</c>, e.g. the API key of a hosted
+    ///     MCP server) for the calls of this session. The token is registered as a secret before anything else, so
+    ///     it is masked in every diagnostic output of the execution.
+    /// </summary>
+    internal void UseAccessToken(string accessToken, INodeContext nodeContext)
+    {
+        nodeContext.RegisterSecret(accessToken);
+        _mcpAccessToken = accessToken;
+    }
+
+    /// <summary>
+    ///     The endpoint of the legacy MCP URL setting (node <c>mcpServerUrl</c> or AiConfiguration
+    ///     <c>McpServerUrl</c>): the base URL with the tenant id and <c>/mcp</c> appended, as it has always been.
+    ///     An McpConfiguration's <c>ServerUrl</c> is the full endpoint and is used as is.
+    /// </summary>
+    internal static string LegacyEndpointUrl(string mcpServerUrl, string tenantId)
+    {
+        return $"{mcpServerUrl}/{tenantId}/mcp";
+    }
+
+    /// <summary>
+    /// Adds the <c>Authorization: Bearer</c> header to an MCP request when a token is set (service account,
+    /// delegated, or an McpConfiguration's AccessToken). No-op otherwise (public servers, unauthenticated
+    /// local/dev calls).
     /// </summary>
     internal void AddAuthHeader(HttpRequestMessage request)
     {
@@ -211,12 +235,12 @@ internal sealed class LlmMcpSession(
         }
     }
 
-    internal async Task<List<AITool>?> LoadToolsAsync(string mcpServerUrl, string tenantId, string clientName,
+    internal async Task<List<AITool>?> LoadToolsAsync(string endpointUrl, string clientName,
         INodeContext nodeContext)
     {
         try
         {
-            var url = $"{mcpServerUrl}/{tenantId}/mcp";
+            var url = endpointUrl;
 
             // Step 1: Initialize MCP session
             _mcpSessionId = await InitializeSessionAsync(url, clientName, nodeContext);
@@ -339,7 +363,7 @@ internal sealed class LlmMcpSession(
         return sessionId;
     }
 
-    internal async Task<string> CallToolAsync(string? mcpServerUrl, string tenantId, string toolName,
+    internal async Task<string> CallToolAsync(string endpointUrl, string toolName,
         IDictionary<string, object?>? arguments)
     {
         using var client = httpClientFactory.CreateClient("OctoMcp");
@@ -356,7 +380,7 @@ internal sealed class LlmMcpSession(
             }
         };
 
-        var url = $"{mcpServerUrl}/{tenantId}/mcp";
+        var url = endpointUrl;
         var request = new HttpRequestMessage(HttpMethod.Post, url)
         {
             Content = new StringContent(JsonSerializer.Serialize(rpcRequest, JsonOptions), Encoding.UTF8,

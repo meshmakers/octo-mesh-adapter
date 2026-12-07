@@ -304,8 +304,8 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     public NodeExecutionIdentity Identity { get; set; } = NodeExecutionIdentity.ServiceAccount;
 
     /// <summary>
-    /// Optional tool allowlist. Null/empty = all tools of the MCP server are offered. Restricting tools
-    /// cuts prompt tokens and keeps the model on task.
+    /// Optional tool allowlist. Null/empty = all tools of the MCP server are offered (with mcpConfigurationNames: all
+    /// tools the McpConfigurations allow). Restricting tools cuts prompt tokens and keeps the model on task.
     /// </summary>
     [PropertyGroup("MCP", 3)]
     public string[]? McpToolNames { get; set; }
@@ -336,4 +336,14 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
             _maxToolResultChars = value ?? DefaultMaxToolResultChars;
         }
     }
+
+    /// <summary>
+    /// Well-known names of McpConfigurations (System.Communication) whose MCP servers the node uses, several at once.
+    /// Each brings its server URL, its identity and the tools it allows (the ceiling); mcpToolNames narrows across all
+    /// of them and can never widen a ceiling. A tool name that more than one server offers is offered as
+    /// {configurationName}__{toolName}. When set, mcpServerUrl, the AiConfiguration's mcpServerUrl and
+    /// mcpServiceAccountConfigName are ignored (with a warning). The pipeline needs a Uses association to each.
+    /// </summary>
+    [PropertyGroup("MCP", 6)]
+    public string[]? McpConfigurationNames { get; set; }
 }

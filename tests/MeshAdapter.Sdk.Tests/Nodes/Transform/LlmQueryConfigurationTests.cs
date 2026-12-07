@@ -216,6 +216,22 @@ public class LlmQueryConfigurationTests(PipelineSchemaFixture schema)
     }
 
     [Fact]
+    public async Task McpConfigurationNames_AreReadAsAList()
+    {
+        var root = await Serializer().DeserializeAsync("""
+            transformations:
+              - type: LlmQuery@1
+                apiKeyConfigurationName: claude
+                mcpConfigurationNames: [octo-mcp, docs-mcp]
+                mcpToolNames: [search]
+            """);
+
+        var config = Assert.IsType<LlmQueryNodeConfiguration>(Assert.Single(root.Transformations!));
+        Assert.Equal(["octo-mcp", "docs-mcp"], config.McpConfigurationNames!);
+        Assert.Equal(["search"], config.McpToolNames!);
+    }
+
+    [Fact]
     public async Task ExplicitNulls_AreTheDefaults()
     {
         var root = await Serializer().DeserializeAsync("""
@@ -276,7 +292,6 @@ public class LlmQueryConfigurationTests(PipelineSchemaFixture schema)
     [InlineData("baseUrl: https://my-resource.services.ai.azure.com/anthropic")]
     [InlineData("mcpDelegateToCaller: true")]
     [InlineData("topP: 0.9")]
-    [InlineData("mcpConfigurationNames: [a]")]
     public async Task OptionsTheNodeDoesNotHave_AreRefused(string line)
     {
         var yaml = $"""

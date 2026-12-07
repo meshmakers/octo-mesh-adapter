@@ -64,6 +64,7 @@ public class PipelineIdentityClientIdTests
 
         Assert.Null(context.ClientId);
         Assert.All(_logger.Messages, m => Assert.DoesNotContain("\n", m));
+        Assert.Contains(_logger.Messages, m => m.Contains("client 'none'"));
     }
 
     [Fact]

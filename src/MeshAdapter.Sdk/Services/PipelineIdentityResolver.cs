@@ -154,7 +154,7 @@ internal sealed class PipelineIdentityResolver : IPipelineIdentityResolver
         {
             _logger.LogDebug(
                 "[{TenantId}] Pipeline execution acts as the verified caller of client '{ClientId}' with {RoleCount} role(s)",
-                _tenantId, RtLoggableCaller.Name(_verifiedPrincipal.ClientId), _verifiedPrincipal.Roles.Count);
+                _tenantId, RtLoggableCaller.ClientName(_verifiedPrincipal.ClientId), _verifiedPrincipal.Roles.Count);
             // The client id names the caller in the engine's write-guard log lines (never the sub).
             return RtSecurityContext.ForUser(_verifiedPrincipal.SubjectId, _verifiedPrincipal.Roles)
                 .WithClientId(_verifiedPrincipal.ClientId);

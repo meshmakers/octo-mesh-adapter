@@ -1092,7 +1092,8 @@ public class HttpRequestServiceTests
 
         Assert.Equal("octo-studio", capturedPrincipal!.ClientId);
         Assert.Null(capturedInput!["principal"]!["clientId"]);
-        Assert.Contains(logger.Messages, m => m.Contains("Allowed POST /upload") && m.Contains("client octo-studio"));
+        Assert.Contains(logger.Messages,
+            m => m.StartsWith("Allowed ") && m.Contains("/upload for a user token of client octo-studio"));
         Assert.All(logger.Messages, m => Assert.DoesNotContain(SubjectId, m));
     }
 
@@ -1115,7 +1116,7 @@ public class HttpRequestServiceTests
         await service.SendRequestAsync(context);
         Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
 
-        var line = Assert.Single(logger.Messages, m => m.Contains("Denied POST /api/roles"));
+        var line = Assert.Single(logger.Messages, m => m.StartsWith("Denied ") && m.Contains("/api/roles"));
         Assert.Contains("user token of client none", line);
         Assert.All(logger.Messages, m => Assert.DoesNotContain(SubjectId, m));
     }

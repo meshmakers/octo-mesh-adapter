@@ -510,7 +510,8 @@ internal partial class HttpRequestService(
             // The service log names the caller by its client id, never the sub; the tenant's own event
             // store keeps the subject.
             logger.LogWarning("Denied {Method} {Route} for a user token of client {ClientId} of tenant {Tenant}: {Reason}",
-                route.Method, route.Route, RtLoggableCaller.ClientName(clientId), tenantOfAdapter, reason);
+                route.Method, route.Route, RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(context.User)),
+                tenantOfAdapter, reason);
             await eventService.StoreWarningEventAsync(tenantOfAdapter,
                 $"Denied {route.Method.ToString().ToUpper()} {route.Route} for subject {subject}: {reason}.");
             Deny(context, StatusCodes.Status403Forbidden,
@@ -521,7 +522,8 @@ internal partial class HttpRequestService(
         // A service token has no subject; the client id is what identifies it in the audit trail.
         var tokenKind = subject == null ? "service" : "user";
         subject ??= clientId;
-        var loggedClientId = RtLoggableCaller.ClientName(clientId);
+        // The same strict reader as the session's client id, so one request names one client in every line.
+        var loggedClientId = RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(context.User));
 
         // A blank entry cannot match a role and would make IsInRole throw, so it is
         // skipped rather than answered with a 500 - a malformed list denies access.

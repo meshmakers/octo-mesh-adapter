@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace MeshAdapter.Sdk.Tests.Services;
 
 /// <summary>
-///     AB#10592 — the sessions a pipeline execution opens name the token's <c>client_id</c>
+///     The sessions a pipeline execution opens name the token's <c>client_id</c>
 ///     (<c>RtSecurityContext.ClientId</c>): the verified bearer caller's, or the service account's. So the engine's
 ///     write-guard log lines name the client, never the <c>sub</c>, and the adapter's own resolution line names no
 ///     <c>sub</c> either. A forged client id is dropped by the engine's shared rule.
@@ -77,7 +77,7 @@ public class PipelineIdentityClientIdTests
         A.CallTo(() => _tokenService.AcquireServiceAccountIdentityAsync(
                 A<ServiceAccountCredentials>._, A<string>._, A<CancellationToken>._))
             .Returns(Task.FromResult<ServiceAccountIdentity?>(
-                new ServiceAccountIdentity(SaClientId, ["Role"], DateTime.UtcNow.AddMinutes(5), SaClientId)));
+                new ServiceAccountIdentity(SaClientId, ["Role"], DateTime.UtcNow.AddMinutes(5)) { ClientId = SaClientId }));
 
         var context = await CreateResolver().ResolveAsync(TestContext.Current.CancellationToken);
 

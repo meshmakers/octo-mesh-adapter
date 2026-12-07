@@ -1065,6 +1065,62 @@ public class HttpRequestServiceTests
     }
 
     [Fact]
+    public async Task SendRequestAsync_BearerCaller_PrincipalCarriesTheClientId_NotTheDataRoot_AndNoLogLineNamesTheSub()
+    {
+        // The client id names the caller in the engine's write-guard lines; it is not projected into $.principal, and
+        // the adapter's own authorization lines name the client, never the user's sub.
+        var logger = new ListLogger();
+        var service = new HttpRequestService(
+            Options.Create(new AdapterOptions { DedicatedTenantId = TenantId }),
+            Options.Create(new MeshAdapterConfiguration()), _eventService, logger);
+        VerifiedPrincipal? capturedPrincipal = null;
+        JsonNode? capturedInput = null;
+        service.CreateRoute(new HttpRequestOptions("/upload", HttpMethod.Post, (input, caller) =>
+        {
+            capturedPrincipal = caller.Principal;
+            capturedInput = input;
+            return Task.FromResult<JsonNode?>(null);
+        }, allowAnonymous: false, ["AccountingEmployee"]));
+        var context = CreateHttpContext("POST", $"/{TenantId}/upload");
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(JwtClaimTypes.Subject, SubjectId), new Claim(TenantIdClaim, TenantId),
+            new Claim("client_id", "octo-studio"), new Claim(JwtClaimTypes.Role, "AccountingEmployee")
+        ], JwtBearerDefaults.AuthenticationScheme, JwtClaimTypes.Name, JwtClaimTypes.Role));
+
+        Assert.True(await service.SendRequestAsync(context));
+
+        Assert.Equal("octo-studio", capturedPrincipal!.ClientId);
+        Assert.Null(capturedInput!["principal"]!["clientId"]);
+        Assert.Contains(logger.Messages, m => m.Contains("Allowed POST /upload") && m.Contains("client octo-studio"));
+        Assert.All(logger.Messages, m => Assert.DoesNotContain(SubjectId, m));
+    }
+
+    [Fact]
+    public async Task SendRequestAsync_DeniedBearerCaller_LogLineNamesTheClient_NeverTheSub()
+    {
+        var logger = new ListLogger();
+        var service = new HttpRequestService(
+            Options.Create(new AdapterOptions { DedicatedTenantId = TenantId }),
+            Options.Create(new MeshAdapterConfiguration()), _eventService, logger);
+        service.CreateRoute(CreateRouteOptions("/api/roles", HttpMethod.Post, allowAnonymous: false,
+            requiredRoles: ["CommunicationAdmin"]));
+        var context = CreateHttpContext("POST", $"/{TenantId}/api/roles");
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(JwtClaimTypes.Subject, SubjectId), new Claim(TenantIdClaim, TenantId),
+            new Claim("client_id", "evil'\nforged")
+        ], JwtBearerDefaults.AuthenticationScheme, JwtClaimTypes.Name, JwtClaimTypes.Role));
+
+        await service.SendRequestAsync(context);
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+
+        var line = Assert.Single(logger.Messages, m => m.Contains("Denied POST /api/roles"));
+        Assert.Contains("user token of client none", line);
+        Assert.All(logger.Messages, m => Assert.DoesNotContain(SubjectId, m));
+    }
+
+    [Fact]
     public async Task SendRequestAsync_AnonymousRoute_NoPrincipal()
     {
         VerifiedPrincipal? capturedPrincipal = new("sentinel", null, null, null, []);

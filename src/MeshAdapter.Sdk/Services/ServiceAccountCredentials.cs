@@ -52,12 +52,15 @@ public sealed record ServiceAccountCredentials(
 ///     When the identity stops being valid, derived from the token's <c>exp</c>. Used as the cache TTL —
 ///     the identity is only as current as the token it was read from.
 /// </param>
-/// <param name="ClientId">
-///     AB#10592: the issued token's <c>client_id</c>, by which the engine's write-guard log lines name the account (never
-///     the subject); <c>null</c> when the token carries none or one the engine's rule refuses.
-/// </param>
 public sealed record ServiceAccountIdentity(
     string SubjectId,
     IReadOnlyList<string> Roles,
-    DateTime ExpiresAtUtc,
-    string? ClientId = null);
+    DateTime ExpiresAtUtc)
+{
+    /// <summary>
+    ///     The issued token's <c>client_id</c>, by which the engine's write-guard log lines name the account
+    ///     (never the subject); <c>null</c> when the token carries none or one the engine's rule refuses. Init-only, so
+    ///     the record's constructor stays binary compatible.
+    /// </summary>
+    public string? ClientId { get; init; }
+}

@@ -112,7 +112,7 @@ internal partial class HttpRequestService(
                 context.User.FindFirstValue(JwtClaimTypes.PreferredUserName),
                 principalRoles)
             {
-                // AB#10592: names the caller in the engine's write-guard log lines, never the sub; not in $.principal.
+                // Names the caller in the engine's write-guard log lines, never the sub; not in $.principal.
                 ClientId = RtLoggableCaller.ClientIdFrom(context.User)
             };
 
@@ -507,8 +507,10 @@ internal partial class HttpRequestService(
                 ? "the user token carries no tenant claim"
                 : $"the token of tenant '{tenantId}' does not serve this tenant";
 
-            logger.LogWarning("Denied {Method} {Route} for subject {Subject} of tenant {Tenant}: {Reason}",
-                route.Method, route.Route, subject, tenantOfAdapter, reason);
+            // The service log names the caller by its client id, never the sub; the tenant's own event
+            // store keeps the subject.
+            logger.LogWarning("Denied {Method} {Route} for a user token of client {ClientId} of tenant {Tenant}: {Reason}",
+                route.Method, route.Route, RtLoggableCaller.ClientName(clientId), tenantOfAdapter, reason);
             await eventService.StoreWarningEventAsync(tenantOfAdapter,
                 $"Denied {route.Method.ToString().ToUpper()} {route.Route} for subject {subject}: {reason}.");
             Deny(context, StatusCodes.Status403Forbidden,
@@ -517,15 +519,17 @@ internal partial class HttpRequestService(
         }
 
         // A service token has no subject; the client id is what identifies it in the audit trail.
+        var tokenKind = subject == null ? "service" : "user";
         subject ??= clientId;
+        var loggedClientId = RtLoggableCaller.ClientName(clientId);
 
         // A blank entry cannot match a role and would make IsInRole throw, so it is
         // skipped rather than answered with a 500 - a malformed list denies access.
         if (route.RequiredRoles.Length > 0 &&
             !route.RequiredRoles.Any(role => !string.IsNullOrWhiteSpace(role) && context.User.IsInRole(role)))
         {
-            logger.LogWarning("Denied {Method} {Route} for subject {Subject}: none of the roles {RequiredRoles}",
-                route.Method, route.Route, subject, route.RequiredRoles);
+            logger.LogWarning("Denied {Method} {Route} for a {TokenKind} token of client {ClientId}: none of the roles {RequiredRoles}",
+                route.Method, route.Route, tokenKind, loggedClientId, route.RequiredRoles);
             await eventService.StoreWarningEventAsync(tenantOfAdapter,
                 $"Denied {route.Method.ToString().ToUpper()} {route.Route} for subject {subject}: " +
                 $"none of the required roles {string.Join(", ", route.RequiredRoles)}.");
@@ -535,8 +539,10 @@ internal partial class HttpRequestService(
         }
 
         var roles = context.User.FindAll(JwtClaimTypes.Role).Select(c => c.Value).ToArray();
-        logger.LogInformation("Allowed {Method} {Route} for subject {Subject} of tenant {Tenant} with roles {Roles}",
-            route.Method, route.Route, subject, tenantId, roles);
+        logger.LogInformation(
+            "Allowed {Method} {Route} for a {TokenKind} token of client {ClientId} of tenant {Tenant} with roles {Roles}",
+            route.Method, route.Route, tokenKind, loggedClientId, RtLoggableCaller.Name(tenantId),
+            RtLoggableCaller.Roles(roles));
         await eventService.StoreInformationEventAsync(tenantOfAdapter,
             $"Allowed {route.Method.ToString().ToUpper()} {route.Route} for subject {subject} " +
             $"of tenant '{tenantId}' with roles {string.Join(", ", roles)}.");

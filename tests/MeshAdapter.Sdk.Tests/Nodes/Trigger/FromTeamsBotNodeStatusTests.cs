@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using FakeItEasy;
+using MeshAdapter.Sdk.Tests.Helpers;
 using Meshmakers.Octo.MeshAdapter.Nodes.Trigger;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
@@ -51,7 +52,8 @@ public class FromTeamsBotNodeStatusTests
         }
     }
 
-    private static async Task<Harness> StartAsync(bool validateInboundToken, bool executeThrows = false)
+    private static async Task<Harness> StartAsync(bool validateInboundToken, bool executeThrows = false,
+        Exception? executeFailure = null)
     {
         var config = new FromTeamsBotNodeConfiguration
         {
@@ -65,11 +67,11 @@ public class FromTeamsBotNodeStatusTests
         var context = A.Fake<ITriggerContext>();
         A.CallTo(() => context.NodeContext).Returns(nodeContext);
         A.CallTo(() => context.GlobalConfiguration).Returns(globalConfig);
-        if (executeThrows)
+        if (executeThrows || executeFailure != null)
         {
             A.CallTo(context).Where(call => call.Method.Name == nameof(ITriggerContext.ExecuteAsync))
                 .WithReturnType<Task<object?>>()
-                .Throws(new InvalidOperationException("pipeline exploded"));
+                .Throws(executeFailure ?? new InvalidOperationException("pipeline exploded"));
         }
 
         var binder = A.Fake<IChannelCallerBinder>();
@@ -153,6 +155,21 @@ public class FromTeamsBotNodeStatusTests
         var error = Assert.Single(h.Reports);
         Assert.True(error.IsError);
         Assert.EndsWith(" · /teamsBot · pipeline exploded", error.Message);
+    }
+
+    [Fact]
+    public async Task ActivityFailedOnPurpose_ReportsTheMessage_NotAnError()
+    {
+        var failedOnPurpose = await FailedOnPurposeRuns.CreateExceptionAsync();
+        var h = await StartAsync(validateInboundToken: false, executeFailure: failedOnPurpose);
+
+        await h.PostAsync();
+
+        var report = Assert.Single(h.Reports);
+        Assert.False(report.IsError);
+        Assert.Equal(
+            "2026-10-07T04:20:00Z · /teamsBot · last activity failed on purpose: " + FailedOnPurposeRuns.FailMessage,
+            report.Message);
     }
 
     [Fact]

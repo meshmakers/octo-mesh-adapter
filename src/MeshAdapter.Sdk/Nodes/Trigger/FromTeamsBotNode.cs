@@ -85,7 +85,16 @@ internal class FromTeamsBotNode(
                 // Never surface a 500 to Bot Framework (it would retry the same activity). Log and
                 // acknowledge with an empty 200; the reply, if any, is sent via TeamsBotReply.
                 logger.LogPipelineRunFailure(e, "FromTeamsBot: failed to process inbound activity");
-                await ReportStatusAsync(context, c.Route, isError: true, e.Message);
+                if (e.IsFailedOnPurpose())
+                {
+                    await ReportStatusAsync(context, c.Route, isError: false,
+                        $"last activity failed on purpose: {e.Message}");
+                }
+                else
+                {
+                    await ReportStatusAsync(context, c.Route, isError: true, e.Message);
+                }
+
                 return null;
             }
             // Bot Framework issues its own tokens, so the platform token gate cannot apply here;

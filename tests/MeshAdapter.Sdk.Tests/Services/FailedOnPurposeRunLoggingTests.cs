@@ -195,6 +195,36 @@ public class FailedOnPurposeRunLoggingTests
     [Fact]
     public async Task LeasedRun_ReturnsFailedWithTheMessage_AndLogsOneWarningAndNoError()
     {
+        var outcome = await RunLeasedAsync();
+
+        Assert.False(outcome.Success);
+        Assert.Equal(PipelineExecutionFailureKind.Failed, outcome.FailureKind);
+        Assert.Equal(ReportedMessage, outcome.StatusMessage);
+        AssertOneWarningWithNodePathAndMessage();
+    }
+
+    [Fact]
+    public async Task LeasedRun_KeepsTheOutputDataSetBeforeFail()
+    {
+        var outcome = await RunLeasedAsync();
+
+        Assert.False(outcome.Success);
+        Assert.Equal(OutputBeforeFail, outcome.OutputData);
+    }
+
+    [Fact]
+    public async Task LeasedRun_AnOrdinaryFailure_IsStillLoggedAsAnErrorWithItsException()
+    {
+        RegisterPipeline(BrokenPipeline());
+
+        var outcome = await RunLeasedAsync();
+
+        Assert.False(outcome.Success);
+        AssertTheFailureIsLoggedAsAnErrorWithItsException();
+    }
+
+    private async Task<LeaseWorkOutcome> RunLeasedAsync()
+    {
         var scope = A.Fake<IAdapterTenantScope>();
         A.CallTo(() => scope.TenantId).Returns(TenantId);
         var workItem = new LeasedPipelineWorkItem(_provider, scope, _registry, _contextCreator,
@@ -202,7 +232,7 @@ public class FailedOnPurposeRunLoggingTests
         var pipeline = new PipelineConfigurationDto(_dataFlowRtId, _pipelineRtEntityId, isDebuggingEnabled: false,
             nodeConfiguration: "{}", configurations: []);
 
-        var outcome = await workItem.RunAsync(new LeaseDto
+        return await workItem.RunAsync(new LeaseDto
         {
             LeaseId = "lease-1",
             TenantId = TenantId,
@@ -210,11 +240,6 @@ public class FailedOnPurposeRunLoggingTests
             PipelineRtId = _pipelineRtEntityId.RtId.ToString(),
             Pipeline = pipeline
         }, CancellationToken.None);
-
-        Assert.False(outcome.Success);
-        Assert.Equal(PipelineExecutionFailureKind.Failed, outcome.FailureKind);
-        Assert.Equal(ReportedMessage, outcome.StatusMessage);
-        AssertOneWarningWithNodePathAndMessage();
     }
 
     private void AssertOneWarningWithNodePathAndMessage()

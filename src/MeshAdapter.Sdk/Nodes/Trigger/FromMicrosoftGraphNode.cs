@@ -160,11 +160,11 @@ internal class FromMicrosoftGraphNode(ILogger<FromMicrosoftGraphNode> logger, IH
                     }
                     else
                     {
-                        await context.ExecuteAsync(new ExecutePipelineOptions(DateTime.UtcNow)
+                        await context.ExecuteBatchAsync(new ExecutePipelineOptions(DateTime.UtcNow)
                         {
                             VerifiedPrincipal = binding.Principal,
                             CallerTrust = binding.Trust
-                        }, batch);
+                        }, batch, logger);
                         logger.LogInformation("Processed {Count} new Teams channel messages with attachments",
                             newMessages.Count);
                     }

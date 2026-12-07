@@ -137,11 +137,11 @@ internal class FromSignalNode(
                     }
                     else
                     {
-                        await context.ExecuteAsync(new ExecutePipelineOptions(DateTime.UtcNow)
+                        await context.ExecuteBatchAsync(new ExecutePipelineOptions(DateTime.UtcNow)
                         {
                             VerifiedPrincipal = binding.Principal,
                             CallerTrust = binding.Trust
-                        }, batch);
+                        }, batch, logger);
                         logger.LogInformation("Processed {Count} new Signal messages", messages.Count);
                         counts.Processed += messages.Count;
                     }

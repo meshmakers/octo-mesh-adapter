@@ -167,7 +167,11 @@ internal sealed class LeasedPipelineWorkItem(
             // and an exception escaping here would be reported as a lease failure with no pipeline in it.
             // AB#8037: an unacknowledged write travels as a structured kind (METHOD_OUTCOME_UNKNOWN for a
             // pipeline method), never as a marker in the message.
-            return LeaseWorkOutcome.Failed(e.Message, PipelineExecutionFailureKinds.Of(e));
+            // The output set before the failure travels with it, as a dedicated adapter reports it.
+            return LeaseWorkOutcome.Failed(e.Message, PipelineExecutionFailureKinds.Of(e)) with
+            {
+                OutputData = ReadOutputData(etlContext)
+            };
         }
     }
 

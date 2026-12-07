@@ -71,7 +71,7 @@ internal class CommitNotificationStateNode(
         }
         else
         {
-            var recipient = await RecipientLabelAsync(prepared.SubjectId);
+            var recipient = await RecipientLabelAsync(prepared.SubjectId, preferenceRtId);
             var message =
                 $"Notification for recipient {recipient} was sent with {prepared.NewCount} new row(s), but another run took over; that run keeps the delivery state and may send these rows again";
             nodeContext.Warning("{0}", message);
@@ -82,21 +82,26 @@ internal class CommitNotificationStateNode(
         await next(dataContext, nodeContext);
     }
 
-    private async Task<string?> RecipientLabelAsync(string? subjectId)
+    /// <summary>
+    /// Names the recipient in the warning and the event: the user's e-mail, else the notification
+    /// preference rtId — never the user's subject id (it would reach a log line).
+    /// </summary>
+    private async Task<string> RecipientLabelAsync(string? subjectId, object preferenceRtId)
     {
+        var fallback = $"preference {preferenceRtId}";
         if (string.IsNullOrWhiteSpace(subjectId))
         {
-            return subjectId;
+            return fallback;
         }
 
         try
         {
             var user = await subjectChannelLookup.FindBySubjectIdAsync(etlContext.TenantId, subjectId);
-            return !string.IsNullOrWhiteSpace(user?.Email) ? user.Email : subjectId;
+            return !string.IsNullOrWhiteSpace(user?.Email) ? user.Email : fallback;
         }
         catch (Exception)
         {
-            return subjectId;
+            return fallback;
         }
     }
 }

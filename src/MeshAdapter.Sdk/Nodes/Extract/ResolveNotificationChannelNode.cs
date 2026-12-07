@@ -194,8 +194,8 @@ internal class ResolveNotificationChannelNode(
                 default:
                     // An unknown preference value is never guessed at — deterministic e-mail fallback.
                     nodeContext.Warning(
-                        $"ResolveNotificationChannel: unknown preferred channel '{preference}' for subject " +
-                        $"'{record.SubjectId}' — falling back to e-mail");
+                        $"ResolveNotificationChannel: unknown preferred channel '{preference}' of the " +
+                        $"recipient — falling back to e-mail");
                     return (EmailChannel, null, preference);
             }
 
@@ -203,8 +203,8 @@ internal class ResolveNotificationChannelNode(
             if (candidates.Count == 0)
             {
                 nodeContext.Warning(
-                    $"ResolveNotificationChannel: preferred channel '{preference}' of subject " +
-                    $"'{record.SubjectId}' has no valid {requiredKind} binding — falling back to e-mail");
+                    $"ResolveNotificationChannel: preferred channel '{preference}' of the " +
+                    $"recipient has no valid {requiredKind} binding — falling back to e-mail");
                 return (EmailChannel, null, preference);
             }
 

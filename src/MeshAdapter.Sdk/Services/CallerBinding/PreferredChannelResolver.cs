@@ -64,8 +64,8 @@ internal static class PreferredChannelResolver
         catch (Exception)
         {
             logger.LogWarning(
-                "[{TenantId}] User '{UserRtId}' has a malformed PreferredChannelBindingId '{BindingId}'; ignoring the preference",
-                tenantId, userEntity.RtId, bindingId);
+                "[{TenantId}] A user has a malformed PreferredChannelBindingId '{BindingId}'; ignoring the preference",
+                tenantId, bindingId);
             return null;
         }
 
@@ -74,16 +74,16 @@ internal static class PreferredChannelResolver
         if (binding == null)
         {
             logger.LogWarning(
-                "[{TenantId}] User '{UserRtId}' references preferred binding '{BindingId}' which no longer exists; ignoring the preference",
-                tenantId, userEntity.RtId, bindingId);
+                "[{TenantId}] A user references preferred binding '{BindingId}' which no longer exists; ignoring the preference",
+                tenantId, bindingId);
             return null;
         }
 
         if (IsExpired(binding))
         {
             logger.LogWarning(
-                "[{TenantId}] User '{UserRtId}' references preferred binding '{BindingId}' which is expired; ignoring the preference",
-                tenantId, userEntity.RtId, bindingId);
+                "[{TenantId}] A user references preferred binding '{BindingId}' which is expired; ignoring the preference",
+                tenantId, bindingId);
             return null;
         }
 
@@ -94,8 +94,8 @@ internal static class PreferredChannelResolver
         if (channel == null)
         {
             logger.LogWarning(
-                "[{TenantId}] User '{UserRtId}' references preferred binding '{BindingId}' of a kind ({KindKey}) no outbound channel maps to; ignoring the preference",
-                tenantId, userEntity.RtId, bindingId, kindKey);
+                "[{TenantId}] A user references preferred binding '{BindingId}' of a kind ({KindKey}) no outbound channel maps to; ignoring the preference",
+                tenantId, bindingId, kindKey);
             return null;
         }
 
@@ -103,8 +103,8 @@ internal static class PreferredChannelResolver
             string.IsNullOrWhiteSpace(value))
         {
             logger.LogWarning(
-                "[{TenantId}] User '{UserRtId}' references preferred binding '{BindingId}' with no identifier value; ignoring the preference",
-                tenantId, userEntity.RtId, bindingId);
+                "[{TenantId}] A user references preferred binding '{BindingId}' with no identifier value; ignoring the preference",
+                tenantId, bindingId);
             return null;
         }
 

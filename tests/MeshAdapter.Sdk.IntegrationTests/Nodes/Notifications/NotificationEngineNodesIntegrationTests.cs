@@ -581,7 +581,9 @@ public class NotificationEngineNodesIntegrationTests(NotificationEngineFixture f
         var tick = await h.TickAsync(preference);
 
         tick.Sent.Should().BeFalse();
-        tick.Failure!.Message.Should().Contain("The user 'user-gone' of a recipient").And.Contain("no longer exists. Delete the recipient.");
+        tick.Failure!.Message.Should().Contain($"The user of recipient '{preference}'").And.Contain("no longer exists. Delete the recipient.");
+        // The message reaches log lines and events: it never names the user's subject id.
+        tick.Failure!.Message.Should().NotContain("user-gone");
         var state = (await h.StateOfAsync(preference))!;
         state.LastError.Should().Contain("no longer exists");
         state.RunningSince.Should().BeNull();

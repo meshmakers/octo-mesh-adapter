@@ -943,11 +943,15 @@ internal class MeshAdapterPipelineExecutionException : PipelineExecutionExceptio
             $"[{nodeContext.NodePath}]: Subscription '{subscriptionName}' has no {missing}. Open the subscription and pick one.");
     }
 
+    /// <summary>
+    /// The user of a notification recipient no longer exists. The message names the recipient by its
+    /// notification preference rtId, never by the user's subject id: the message reaches logs and events.
+    /// </summary>
     public static Exception NotificationRecipientMissing(INodeContext nodeContext, string subscriptionName,
-        string? subjectId)
+        string preferenceRtId)
     {
         return new MeshAdapterPipelineExecutionException(
-            $"[{nodeContext.NodePath}]: The user '{subjectId}' of a recipient of subscription '{subscriptionName}' no longer exists. Delete the recipient.");
+            $"[{nodeContext.NodePath}]: The user of recipient '{preferenceRtId}' of subscription '{subscriptionName}' no longer exists. Delete the recipient.");
     }
 
     public static Exception NotificationRecipientDuplicate(INodeContext nodeContext, string subscriptionName,

@@ -7,6 +7,14 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services.CallerBinding;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services.CrossTenant;
+using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.ConstructionKit.Contracts.DataTransferObjects;
+using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
+using Meshmakers.Octo.Sdk.MeshAdapter;
+using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
+using Meshmakers.Octo.Sdk.MeshAdapter.Services;
+using Meshmakers.Octo.Services.Notifications.Generated.System.Notification.v2;
 using Microsoft.Extensions.Logging;
 
 namespace MeshAdapter.Sdk.Tests.Services.CallerBinding;
@@ -116,6 +124,23 @@ public class NoSubjectLogLineTests
     }
 
     [Fact]
+    public async Task SubjectLookup_OfARuntimeIdWithoutUser_IsNotNamedBySubject()
+    {
+        var repository = A.Fake<ITenantRepository>();
+        A.CallTo(() => repository.GetRtEntityByRtIdAsync(A<IOctoSession>._, A<RtEntityId>._))
+            .Returns(Task.FromResult<RtEntity?>(null));
+        var systemContext = A.Fake<ISystemContext>();
+        A.CallTo(() => systemContext.TryFindTenantRepositoryAsync(TenantId))
+            .Returns(Task.FromResult<ITenantRepository?>(repository));
+        var logger = new CapturingLogger<CkSubjectChannelLookup>();
+        var lookup = new CkSubjectChannelLookup(systemContext, A.Fake<ICkCacheService>(), logger);
+
+        Assert.Null(await lookup.FindBySubjectIdAsync(TenantId, Subject, TestContext.Current.CancellationToken));
+
+        AssertNoSubject(logger);
+    }
+
+    [Fact]
     public void CrossTenantProofRequest_OfAUser_NamesTheClient_NeverTheSubject()
     {
         var request = new CrossTenantProofRequest(TenantId, "child", CrossTenantSubjectKind.User,
@@ -138,6 +163,65 @@ public class NoSubjectLogLineTests
 
         Assert.DoesNotContain("svc-subject-0815", text, StringComparison.Ordinal);
         Assert.Contains("client pipeline-sa", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("not-an-object-id")]
+    [InlineData("6600000000000000000000ee")]
+    public async Task PreferredChannelResolver_BrokenBindingReference_IsNotNamedByTheUsersRuntimeId(string bindingId)
+    {
+        // The user's runtime id is its subject id (CkSubjectChannelLookup): the warning names only the binding.
+        var user = new RtEntity(new RtCkId<CkTypeId>("System.Identity/User"), new OctoObjectId(Subject));
+        user.SetAttributeValue("PreferredChannelBindingId", AttributeValueTypesDto.String, bindingId);
+        var repository = A.Fake<ITenantRepository>();
+        A.CallTo(() => repository.GetRtEntityByRtIdAsync(A<IOctoSession>._, A<RtEntityId>._))
+            .Returns(Task.FromResult<RtEntity?>(null));
+        var logger = new CapturingLogger<NoSubjectLogLineTests>();
+
+        var binding = await PreferredChannelResolver.ResolvePreferredBindingAsync(repository, A.Fake<IOctoSession>(),
+            user, logger, TenantId);
+
+        Assert.Null(binding);
+        AssertNoSubject(logger);
+        Assert.Contains(logger.Lines, l => l.Contains(bindingId, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AdapterEventService_FailedStore_DoesNotLogTheEventText()
+    {
+        var provider = A.Fake<IServiceProvider>();
+        A.CallTo(() => provider.GetService(A<Type>._)).Throws(new InvalidOperationException("event store down"));
+        var logger = new CapturingLogger<AdapterEventService>();
+
+        await new AdapterEventService(provider, logger).StoreWarningEventAsync(TenantId,
+            $"HTTP request denied for subject {Subject}");
+
+        AssertNoSubject(logger);
+    }
+
+    [Fact]
+    public void NotificationRecipientLabel_OfAUserWithoutEmailOrName_IsThePreference_NeverTheSubject()
+    {
+        var preference = new RtNotificationPreference { RtId = OctoObjectId.GenerateNewId(), SubjectId = Subject };
+        var user = new SubjectChannelRecord(Subject, null, null, null, null, []);
+
+        var label = PrepareNotificationNode.RecipientLabel(user, preference);
+
+        Assert.DoesNotContain(Subject, label, StringComparison.Ordinal);
+        Assert.Equal($"preference {preference.RtId}", label);
+        Assert.Equal(label, PrepareNotificationNode.PreferenceLabel(preference));
+    }
+
+    [Fact]
+    public void NotificationRecipientMissing_NamesThePreference_NeverTheSubject()
+    {
+        var preferenceRtId = OctoObjectId.GenerateNewId().ToString();
+
+        var message = MeshAdapterPipelineExecutionException
+            .NotificationRecipientMissing(A.Fake<INodeContext>(), "daily", preferenceRtId).Message;
+
+        Assert.Contains(preferenceRtId, message, StringComparison.Ordinal);
+        Assert.DoesNotContain(Subject, message, StringComparison.Ordinal);
     }
 
     private sealed class CapturingLogger<T> : ILogger<T>

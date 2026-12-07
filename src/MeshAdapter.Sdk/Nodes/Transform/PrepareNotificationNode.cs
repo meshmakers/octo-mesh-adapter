@@ -133,7 +133,8 @@ internal class PrepareNotificationNode(
 
         var stateRtId = state?.RtId;
         DateTime? lease = null;
-        var recipientLabel = preference.SubjectId;
+        // The label reaches log lines and events: it never falls back to the subject id.
+        var recipientLabel = PreferenceLabel(preference);
 
         try
         {
@@ -229,10 +230,10 @@ internal class PrepareNotificationNode(
             if (recipientUser == null)
             {
                 throw MeshAdapterPipelineExecutionException.NotificationRecipientMissing(nodeContext, subscriptionName,
-                    preference.SubjectId);
+                    preference.RtId.ToString());
             }
 
-            recipientLabel = RecipientLabel(recipientUser);
+            recipientLabel = RecipientLabel(recipientUser, preference);
             if (NotificationDigest.HasOlderTwin(AsRecipient(preference), recipients.Select(AsRecipient)))
             {
                 throw MeshAdapterPipelineExecutionException.NotificationRecipientDuplicate(nodeContext, subscriptionName,
@@ -364,10 +365,17 @@ internal class PrepareNotificationNode(
             new RtEntityId(SystemNotificationCkIds.RtCkNotificationSubscriptionTypeId, subscription.RtId));
     }
 
-    private static string RecipientLabel(SubjectChannelRecord user) =>
+    /// <summary>
+    /// Names a recipient in log lines, warnings and events: e-mail, then user name, then the notification
+    /// preference rtId — never the user's subject id.
+    /// </summary>
+    internal static string RecipientLabel(SubjectChannelRecord user, RtNotificationPreference preference) =>
         !string.IsNullOrWhiteSpace(user.Email) ? user.Email
         : !string.IsNullOrWhiteSpace(user.Name) ? user.Name
-        : user.SubjectId;
+        : PreferenceLabel(preference);
+
+    internal static string PreferenceLabel(RtNotificationPreference preference) =>
+        $"preference {preference.RtId}";
 
     private async Task<TimeZoneInfo> ResolveTimeZoneAsync(INodeContext nodeContext, RtNotificationSubscription subscription,
         RtNotificationPreference preference, string recipientLabel)

@@ -88,6 +88,12 @@ internal sealed record LlmQueryOptions
     /// <summary>Temperature set on the node; <c>null</c> sends none unless a template or AiConfiguration sets one.</summary>
     public double? Temperature { get; init; }
 
+    /// <summary>
+    ///     Highest AiConfiguration temperature the run takes (default 1.0, the Anthropic range). <c>LlmQuery@1</c> sets
+    ///     2.0, the OpenAI-compatible range; the provider refuses what it does not accept.
+    /// </summary>
+    public double MaxTemperature { get; init; } = 1.0;
+
     /// <summary><c>json</c> or <c>text</c>.</summary>
     public string ResponseFormat { get; init; } = "json";
 

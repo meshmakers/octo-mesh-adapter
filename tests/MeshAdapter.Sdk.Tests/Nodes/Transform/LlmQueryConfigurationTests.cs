@@ -144,10 +144,12 @@ public class LlmQueryConfigurationTests(PipelineSchemaFixture schema)
     [InlineData(0.0, true)]
     [InlineData(0.7, true)]
     [InlineData(1.0, true)]
+    [InlineData(1.5, true)]
+    [InlineData(2.0, true)]
     [InlineData(-0.1, false)]
-    [InlineData(1.5, false)]
+    [InlineData(2.1, false)]
     [InlineData(double.NaN, false)]
-    public void Temperature_IsBetweenZeroAndOne(double value, bool accepted)
+    public void Temperature_IsBetweenZeroAndTwo(double value, bool accepted)
     {
         var config = new LlmQueryNodeConfiguration();
 
@@ -272,7 +274,7 @@ public class LlmQueryConfigurationTests(PipelineSchemaFixture schema)
     [Theory]
     [InlineData("responseFormat: jsno", "responseFormat")]
     [InlineData("maxToolResultChars: 0", "maxToolResultChars")]
-    [InlineData("temperature: 1.5", "temperature")]
+    [InlineData("temperature: 2.5", "temperature")]
     [InlineData("provider: OpenAi", "OpenAi")]
     public async Task ARefusedValue_FailsWhenThePipelineIsRead_NamingIt(string line, string named)
     {

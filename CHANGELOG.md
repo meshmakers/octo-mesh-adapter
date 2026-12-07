@@ -7,7 +7,7 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 ### Added (McpConfiguration)
 
 - AB#10627: `LlmQuery@1` takes `mcpConfigurationNames`, one or several `System.Communication/McpConfiguration`s
-  (4.27.0). Each brings the full MCP endpoint URL (used as is, so public servers such as DeepWiki or Context7 work),
+  (4.28.0). Each brings the full MCP endpoint URL (used as is, so public servers such as DeepWiki or Context7 work),
   the identity (its service account, or its Secret `AccessToken` as bearer token, or none for a public server; both
   set fails the run; caller delegation only when `AllowCallerDelegation` is true and a service account is set) and the tenant admin's tool ceiling (`AllowAllTools` or `AllowedToolNames`; false
   with an empty list = no tools). The node's `mcpToolNames` narrows across all servers and can never widen a ceiling; a
@@ -19,13 +19,17 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Added (AiConfiguration endpoint)
 
-- AB#10626: `LlmQuery@1` reads the plain `baseUrl` of the AiConfiguration (System.Communication 4.27.0, the form's
+- AB#10626: `LlmQuery@1` reads the plain `baseUrl` of the AiConfiguration (System.Communication 4.28.0, the form's
   "Endpoint URL") and sends the AiConfiguration's `apiKey` there, or no key when it has none (a local Ollama).
   Precedence: a set and readable `providerEndpoint` > `baseUrl` + `apiKey` > `apiKey` alone (provider default); with
   both set one warning names both attributes and the winner. The URL follows the `LlmBaseUrl` rule and fails before
   any request. `OpenAiCompatible` without an endpoint names the Endpoint URL; an HTTP 404/405 at a configured endpoint
-  names the node option `provider` and the host, without a retry. `AnthropicAiQuery@1` is unchanged and ignores
+  names the node option `provider` and the host, with a hint on the Endpoint URL's path (usually ending in /v1), without a retry. `AnthropicAiQuery@1` is unchanged and ignores
   `baseUrl`.
+- AB#10566: `LlmQuery@1` takes a temperature from 0.0 to 2.0 (Anthropic accepts 0–1, OpenAI-compatible endpoints
+  0–2): its option `temperature` and the AiConfiguration's `temperature` up to 2.0 are no longer refused or ignored;
+  the provider refuses what it does not accept. Prompt templates and `AnthropicAiQuery@1` keep 0.0 to 1.0
+  (`LlmQueryOptions.MaxTemperature`).
 
 ### Security
 

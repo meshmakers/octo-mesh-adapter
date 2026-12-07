@@ -99,9 +99,10 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     public int MaxTokens { get; set; } = 4096;
 
     /// <summary>
-    /// Sampling temperature (0.0-1.0). Null (default) = not sent, the model's own default applies. A
+    /// Sampling temperature (0.0-2.0: Anthropic accepts 0-1, OpenAI-compatible endpoints 0-2; the provider
+    /// refuses what it does not accept). Null (default) = not sent, the model's own default applies. A
     /// prompt template or the AiConfiguration wins. A model that rejects the temperature is asked once
-    /// more without it, with a warning. A value outside 0.0-1.0 is refused.
+    /// more without it, with a warning. A value outside 0.0-2.0 is refused.
     /// </summary>
     [PropertyGroup("AI Configuration", 5)]
     public double? Temperature
@@ -109,9 +110,9 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
         get => _temperature;
         set
         {
-            if (value is not null and not (>= 0.0 and <= 1.0))
+            if (value is not null and not (>= 0.0 and <= 2.0))
             {
-                throw new ArgumentException($"temperature must be between 0.0 and 1.0, not {value}.", nameof(value));
+                throw new ArgumentException($"temperature must be between 0.0 and 2.0, not {value}.", nameof(value));
             }
 
             _temperature = value;

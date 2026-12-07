@@ -10,6 +10,7 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.MeshAdapter;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
+using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -110,6 +111,37 @@ public class LlmQueryNodeTests
         Assert.True(options.TemperatureIsOptional);
         Assert.False(LlmQueryNode.ToOptions(Config()).DelegatesToCaller);
         Assert.Null(LlmQueryNode.ToOptions(Config()).Temperature);
+        Assert.Equal(2.0, options.MaxTemperature);
+    }
+
+    [Theory]
+    [InlineData("0.0", 0.0)]
+    [InlineData("1.0", 1.0)]
+    [InlineData("1.5", 1.5)] // OpenAI-compatible range; Anthropic refuses it itself
+    [InlineData("2.0", 2.0)]
+    public void TheAiConfigurationTemperature_UpToTwo_IsTaken(string temperature, double expected)
+    {
+        _aiConfiguration = $$"""{"apiKey":"{{ApiKey}}","aiModel":"claude-test","temperature":{{temperature}}}""";
+
+        var resolved = LlmQueryEngine.ResolveTemperature(LlmQueryNode.ToOptions(Config()), _etlContext,
+            A.Fake<INodeContext>());
+
+        Assert.Equal(expected, resolved);
+    }
+
+    [Theory]
+    [InlineData("-0.1")]
+    [InlineData("2.5")]
+    public void AnAiConfigurationTemperatureOutsideZeroToTwo_FallsBackToTheNode(string temperature)
+    {
+        _aiConfiguration = $$"""{"apiKey":"{{ApiKey}}","aiModel":"claude-test","temperature":{{temperature}}}""";
+        var config = Config();
+        config.Temperature = 0.4;
+
+        var resolved = LlmQueryEngine.ResolveTemperature(LlmQueryNode.ToOptions(config), _etlContext,
+            A.Fake<INodeContext>());
+
+        Assert.Equal(0.4, resolved);
     }
 
     private const string SealedKey = "test-key-sealed-0002";
@@ -524,6 +556,26 @@ public class LlmQueryNodeTests
             text, StringComparison.Ordinal);
         Assert.Contains("The node option 'provider' (Anthropic)", text, StringComparison.Ordinal);
         Assert.Contains("set provider: OpenAiCompatible", text, StringComparison.Ordinal);
+        Assert.Contains("Also check the path of the AiConfiguration's Endpoint URL", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(ApiKey, text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AWrongEndpointPath_FailsOnce_NamingThePathHint()
+    {
+        // provider OpenAiCompatible against an endpoint URL without its /v1: the completions path is not there.
+        _aiConfiguration = WithBaseUrl("https://openrouter.ai/api");
+        _wire.Answers.Enqueue((HttpStatusCode.NotFound, """{"error":{"message":"Not Found","code":404}}"""));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() =>
+            RunAsync(Config() with { Provider = LlmProvider.OpenAiCompatible }));
+
+        Assert.Single(_wire.Requests);
+        var text = ex.ToString();
+        Assert.Contains("answered HTTP 404 to a request of the OpenAiCompatible API", text, StringComparison.Ordinal);
+        Assert.Contains("The node option 'provider' (OpenAiCompatible)", text, StringComparison.Ordinal);
+        Assert.Contains("Also check the path of the AiConfiguration's Endpoint URL", text, StringComparison.Ordinal);
+        Assert.Contains("usually ends in /v1", text, StringComparison.Ordinal);
         Assert.DoesNotContain(ApiKey, text, StringComparison.Ordinal);
     }
 

@@ -196,6 +196,7 @@ internal class LlmQueryNode(
             SystemPrompt = config.SystemPrompt,
             MaxTokens = config.MaxTokens,
             Temperature = config.Temperature,
+            MaxTemperature = 2.0,
             ResponseFormat = config.ResponseFormat,
             IncludeRawResponse = config.IncludeRawResponse,
             RawResponseOutputPath = config.RawResponseOutputPath,

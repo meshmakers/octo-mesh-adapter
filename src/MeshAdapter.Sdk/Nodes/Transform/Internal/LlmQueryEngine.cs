@@ -810,14 +810,15 @@ internal sealed class LlmQueryEngine(
 
         // Prefer the temperature configured on the AiConfiguration entity (temperature),
         // mirroring the maxTokens/aiModel resolution. 0.0 is a meaningful value, so the only
-        // rejection criteria are absence and the API's valid range (0.0 to 1.0). Parsed with
+        // rejection criteria are absence and the node's range (0.0 to MaxTemperature: 1.0 for
+        // AnthropicAiQuery, 2.0 for LlmQuery; the provider refuses what it does not accept). Parsed with
         // the invariant culture; accepts the value both as JSON number and as string.
         var value = ReadAiConfigurationProperty(options.ApiKeyConfigurationName, "temperature", etlContext,
             nodeContext);
         if (value != null &&
             double.TryParse(value.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture,
                 out var temperature) &&
-            temperature is >= 0.0 and <= 1.0)
+            temperature >= 0.0 && temperature <= options.MaxTemperature)
         {
             nodeContext.Debug(
                 $"Temperature {temperature} loaded from configuration '{options.ApiKeyConfigurationName}'");

@@ -2564,7 +2564,7 @@ helm `dataPermissions.typeRolesMode`, lower bound `dataPermissions.minimumTypeRo
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
-| `Mode` | text | `AuditOnly` | Default writer rule: a caller without a role of the type's writer set may not write an entity of a type no enforced data policy governs. `Off`: not evaluated. `AuditOnly`: the write passes, a warning per type and operation of a write call names subject, principal kind, roles, type and path. `Enforce`: refused with message 178 `RtDefaultWriteDenied`. Env `OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE` |
+| `Mode` | text | `AuditOnly` | Default writer rule: a caller without a role of the type's writer set may not write an entity of a type no enforced data policy governs. `Off`: not evaluated. `AuditOnly`: the write passes, a warning per type and operation of a write call names the client id (never the subject), principal kind, roles, type and path. `Enforce`: refused with message 178 `RtDefaultWriteDenied`. Env `OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE` |
 | `TypeRolesMode` | text | `AuditOnly` | Mode of the per-type writer sets (`RolesByType`; the deploy-deciding System.Communication types need `CommunicationManagement` or `TenantManagement`). `AuditOnly`: the write passes and is logged (writer set `type`). `Enforce`: refused with message 179. An undefined value is taken as `Enforce`. Env `OCTO_DATAPERMISSIONS__DEFAULTWRITERS__TYPEROLESMODE` |
 
 The chart renders the variable always. The communication operator passes the cluster's mode as

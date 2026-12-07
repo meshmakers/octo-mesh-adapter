@@ -55,4 +55,12 @@ public sealed record ServiceAccountCredentials(
 public sealed record ServiceAccountIdentity(
     string SubjectId,
     IReadOnlyList<string> Roles,
-    DateTime ExpiresAtUtc);
+    DateTime ExpiresAtUtc)
+{
+    /// <summary>
+    ///     The issued token's <c>client_id</c>, by which the engine's write-guard log lines name the account
+    ///     (never the subject); <c>null</c> when the token carries none or one the engine's rule refuses. Init-only, so
+    ///     the record's constructor stays binary compatible.
+    /// </summary>
+    public string? ClientId { get; init; }
+}

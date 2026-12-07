@@ -405,6 +405,21 @@ public class ServiceAccountTokenServiceTests
     }
 
     [Fact]
+    public async Task AcquireServiceAccountIdentityAsync_CarriesTheIssuedTokensClientId_ForTheLogLines()
+    {
+        // The write-guard log lines name the account by the issued token's client_id, never the subject.
+        var handler = new IdentityEndpointHandler(IdentityEndpointHandler.TokenResponse(
+            TestJwt.Create(subject: "sub-42", clientId: ClientId, roles: [], expiresInSeconds: 3600),
+            expiresIn: 3600));
+
+        var identity = await CreateService(handler).AcquireServiceAccountIdentityAsync(Credentials,
+            TenantId, TestContext.Current.CancellationToken);
+
+        Assert.Equal(ClientId, identity!.ClientId);
+        Assert.Equal("sub-42", identity.SubjectId);
+    }
+
+    [Fact]
     public async Task AcquireServiceAccountIdentityAsync_ASingleRoleIsNotAnArray()
     {
         // A JWT emits one role as a bare string and several as an array. Reading only the array shape

@@ -4,6 +4,16 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Fixed
+
+- **AB#10592** (security) — pipeline sessions carry the client id of the acting token: a verified bearer
+  caller's (`VerifiedPrincipal.ClientId`, set by `FromHttpRequest`), the service account's
+  (`ServiceAccountIdentity.ClientId`) and the cross-tenant proofs'. The engine's write-guard log lines name the client,
+  never the `sub`; the resolver's debug line and the `FromHttpRequest` authorization lines (allowed / denied) name the
+  token kind and client instead of the subject, with sanitized role names (the tenant's event store keeps the subject).
+  `ServiceAccountIdentity.ClientId` is an init-only member, so the record's constructor stays binary compatible. Callers
+  resolved without a token (directory channels, `FromExecutePipelineCommand`) name `none`.
+
 ### Security
 
 - AB#10577: the chart renders the mode of the engine's per-type writer sets as

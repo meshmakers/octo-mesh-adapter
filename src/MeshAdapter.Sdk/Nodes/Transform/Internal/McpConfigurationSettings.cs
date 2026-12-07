@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Meshmakers.Octo.MeshAdapter.Nodes.Transform;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
@@ -46,6 +47,38 @@ internal sealed record McpConfigurationSettings(
                $"ServiceAccountConfigurationName = {ServiceAccountConfigurationName}, " +
                $"HasAccessToken = {!string.IsNullOrEmpty(AccessToken)}, AllowCallerDelegation = {AllowCallerDelegation}, " +
                $"AllowAllTools = {AllowAllTools}, AllowedToolNames = [{string.Join(", ", AllowedToolNames)}] }}";
+    }
+
+    /// <summary>
+    ///     Registers the AccessToken as a secret and refuses a configuration no call may be made with: both a service
+    ///     account and an access token (no silent precedence), or a ServerUrl that breaks the <see cref="LlmBaseUrl" />
+    ///     rule (https, plain http only on a loopback address, no user info, query or fragment). The rule applies with
+    ///     and without a credential, so a public server is reached over TLS as well. The message names the rule,
+    ///     never the value.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The configuration is refused; nothing has been sent.</exception>
+    internal void EnsureUsable(INodeContext nodeContext)
+    {
+        var hasAccessToken = !string.IsNullOrEmpty(AccessToken);
+        if (hasAccessToken)
+        {
+            // Masked before anything can log it, also on the error paths below.
+            nodeContext.RegisterSecret(AccessToken!);
+        }
+
+        if (!string.IsNullOrEmpty(ServiceAccountConfigurationName) && hasAccessToken)
+        {
+            throw new InvalidOperationException(
+                $"McpConfiguration '{Name}' sets both ServiceAccountConfigurationName and AccessToken. Set only one: " +
+                "the service account for an OctoMesh MCP server, the access token for a server that needs a bearer " +
+                "token, neither for a public server.");
+        }
+
+        if (!LlmBaseUrl.TryParse(ServerUrl, "the MCP calls", out _, out var rule))
+        {
+            throw new InvalidOperationException(
+                $"The ServerUrl of McpConfiguration '{Name}' is not allowed: {rule}. No MCP call was made.");
+        }
     }
 
     /// <summary>Whether the ceiling admits no tool at all.</summary>

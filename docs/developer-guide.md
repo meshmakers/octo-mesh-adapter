@@ -1231,11 +1231,16 @@ Differences to `AnthropicAiQuery@1`:
 - **MCP client name** in the handshake is `OctoMesh-LlmQueryNode`.
 - **MCP through McpConfigurations (`mcpConfigurationNames`).** A tenant admin defines each MCP server once as a
   `System.Communication/McpConfiguration` (4.28.0): `ServerUrl` (the full MCP endpoint, used as is - nothing is
-  appended, unlike the legacy `mcpServerUrl`), the identity (`ServiceAccountConfigurationName`, or the Secret
-  `AccessToken` sent as bearer token, or neither for a public server - both set fails the run before any MCP call,
-  without naming the token; `AllowCallerDelegation`, default false, needs the service account) and the ceiling of tools (`AllowAllTools`, default false, or the list
+  appended, unlike the legacy `mcpServerUrl`; https, plain http only on a loopback address, no user info, query or
+  fragment - the `LlmBaseUrl` rule, with or without a credential), the identity (`ServiceAccountConfigurationName`,
+  or the Secret `AccessToken` sent as bearer token, or neither for a public server - both set fails the run, without
+  naming the token; `AllowCallerDelegation`, default false, needs the service account) and the ceiling of tools (`AllowAllTools`, default false, or the list
   `AllowedToolNames`; false with an empty list = no tools). The node names one or several of them; the
-  pipeline needs a `Uses` association to each. Per configuration the engine (`LoadConfiguredMcpToolsAsync`) opens its
+  pipeline needs a `Uses` association to each. **First pass:** before any token exchange or MCP call the engine
+  reads and checks every named configuration (it exists, its type, the service account / access token pair, the
+  `ServerUrl` rule; `McpConfigurationSettings.EnsureUsable`): a pair or a `ServerUrl` that breaks the rule fails the
+  run naming the rule, never the value, even when another configuration would have been usable, so no call is made to
+  a first configuration before a second one is refused. Then, per configuration, the engine (`LoadConfiguredMcpToolsAsync`) opens its
   own `LlmMcpSession` (own token, own MCP session id) and offers the tools in **ceiling ∩ node `mcpToolNames`** (no
   node list = the whole ceiling; names case-insensitive). A configuration is used only when it is really an
   McpConfiguration (type checked, fail-closed: a configuration of another or unknown type is no ceiling) and gets no
@@ -1253,7 +1258,8 @@ Differences to `AnthropicAiQuery@1`:
   execution before anything is logged, and `McpConfigurationSettings.ToString` leaves it out. **Collisions:** a tool name that more than one server offers is offered on every
   one of them as `{configurationName}__{toolName}` (the configuration name reduced to letters, digits, `_` and `-`);
   a call of that name goes to its own server with the original tool name (`Internal/McpToolSet`). A prefixed name over
-  64 characters, or one that is still not unique, is left out with a warning. **Refusal:** a tool call outside the
+  64 characters, or one that is still not unique, is left out with a warning; so is a tool whose plain name another
+  server's prefixed tool already has. **Refusal:** a tool call outside the
   offered set is refused with an error result and a warning and never reaches a server, whichever path loaded the
   tools. **Legacy:** without `mcpConfigurationNames` nothing changes (`AiConfiguration.McpServerUrl` > node
   `mcpServerUrl`, the node's `mcpServiceAccountConfigName` / `identity`, `mcpToolNames` as the only filter); with both

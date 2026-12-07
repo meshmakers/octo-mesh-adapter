@@ -34,6 +34,16 @@ public static class LlmBaseUrl
     /// </summary>
     public static bool TryParse(string? value, out Uri? uri, out string? rule)
     {
+        return TryParse(value, "the API key", out uri, out rule);
+    }
+
+    /// <summary>
+    ///     The same rule for another URL that carries calls with a credential, e.g. the server URL of an MCP
+    ///     configuration: <paramref name="travelling" /> names what would leave the adapter without TLS in the rule
+    ///     text (e.g. "the MCP calls").
+    /// </summary>
+    public static bool TryParse(string? value, string travelling, out Uri? uri, out string? rule)
+    {
         uri = null;
         rule = null;
         if (string.IsNullOrWhiteSpace(value))
@@ -51,7 +61,7 @@ public static class LlmBaseUrl
 
         if (parsed.Scheme != Uri.UriSchemeHttps && !(parsed.Scheme == Uri.UriSchemeHttp && parsed.IsLoopback))
         {
-            rule = "the API key would leave the adapter without TLS. Use https, or http only on a loopback address";
+            rule = $"{travelling} would leave the adapter without TLS. Use https, or http only on a loopback address";
             return false;
         }
 

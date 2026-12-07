@@ -76,8 +76,15 @@ internal sealed class McpToolSet
                 var route = new McpToolRoute(server.Session, server.EndpointUrl, tool.Name, server.ConfigurationName);
                 if (!occurrences.Contains(tool.Name))
                 {
-                    // A name the same server lists twice is offered once.
-                    set.TryAdd(tool, tool.Name, route);
+                    // A name the same server lists twice is offered once; a name another server's prefixed tool
+                    // already has is left out with a warning.
+                    if (!set.TryAdd(tool, tool.Name, route) &&
+                        !ReferenceEquals(set._routes[tool.Name].Session, server.Session))
+                    {
+                        warn($"MCP tool '{tool.Name}' of McpConfiguration '{server.ConfigurationName}' has the name " +
+                             "another server's tool is already offered as; it is left out.");
+                    }
+
                     continue;
                 }
 

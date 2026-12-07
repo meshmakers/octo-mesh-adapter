@@ -528,6 +528,24 @@ public class LlmQueryNodeTests
     }
 
     [Fact]
+    public async Task AKeyPastedIntoTheBaseUrl_FailsWithTheRuleOnly_AndTheValueIsNeverShown()
+    {
+        const string pastedKey = "sk-pasted-key-without-scheme-0123456789";
+        _aiConfiguration = WithBaseUrl(pastedKey);
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(Config() with
+        {
+            Provider = LlmProvider.OpenAiCompatible
+        }));
+
+        Assert.Empty(_wire.Requests);
+        Assert.Contains($"The baseUrl (Endpoint URL) of AiConfiguration '{AiConfigName}' is not valid: " +
+                        "it is not an absolute URL. No request was sent.", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(pastedKey, ex.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(pastedKey, EverythingLogged(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ALoopbackHttpBaseUrlWithoutAKey_IsKeyless_AndSendsNoAuthorization()
     {
         _aiConfiguration = WithBaseUrl("http://localhost:11434/v1", withKey: false);

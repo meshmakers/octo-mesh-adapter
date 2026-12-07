@@ -485,9 +485,10 @@ internal sealed class LlmQueryEngine(
     ///     or the caller when the node delegates and the configuration allows it) and its tool ceiling, narrowed by the
     ///     node's <c>mcpToolNames</c>. A name the pipeline does not know (no such configuration, or no 'Uses'
     ///     association) fails the run before any MCP or model call, like a missing AiConfiguration (continueOnError
-    ///     applies). A configuration that cannot be used (of another type, without URL, delegation not allowed or
-    ///     without service account, no tool left) gets no MCP call and one warning; one that sets both a service
-    ///     account and an AccessToken fails the run. Returns the offered set and whether every configuration was
+    ///     applies). Every configuration is checked before the first token exchange or MCP call: one that sets both a
+    ///     service account and an AccessToken, or whose ServerUrl breaks the https rule, fails the run. A configuration
+    ///     that cannot be used (of another type, without URL, delegation not allowed or without service account, no
+    ///     tool left) gets no MCP call and one warning. Returns the offered set and whether every configuration was
     ///     skipped with a warning of its own.
     /// </summary>
     private async Task<(McpToolSet ToolSet, bool AlreadyReported)> LoadConfiguredMcpToolsAsync(
@@ -510,11 +511,23 @@ internal sealed class LlmQueryEngine(
             throw new InvalidOperationException(McpConfigurationSettings.NotAvailableMessage(unknown));
         }
 
-        var servers = new List<McpServerTools>();
-        var skipped = 0;
+        // First pass: every configuration is read and checked (type, credential pair, ServerUrl rule) before any
+        // token exchange or MCP call, so a refused second configuration never follows a call to the first.
+        var read = new List<(string Name, McpConfigurationSettings? Configuration, string? Problem)>();
         foreach (var name in names)
         {
-            var skipReason = await TryLoadConfiguredServerAsync(name, options, nodeNarrowing, servers, nodeContext);
+            var configuration = McpConfigurationSettings.TryRead(etlContext.GlobalConfiguration, name, out var problem);
+            configuration?.EnsureUsable(nodeContext);
+            read.Add((name, configuration, problem));
+        }
+
+        var servers = new List<McpServerTools>();
+        var skipped = 0;
+        foreach (var (name, configuration, problem) in read)
+        {
+            var skipReason = configuration == null
+                ? problem
+                : await TryLoadConfiguredServerAsync(configuration, options, nodeNarrowing, servers, nodeContext);
             if (skipReason != null)
             {
                 skipped++;
@@ -528,34 +541,17 @@ internal sealed class LlmQueryEngine(
     }
 
     /// <summary>
-    ///     Loads the effective tools of one McpConfiguration into <paramref name="servers" />. Returns why it was
+    ///     Loads the effective tools of one McpConfiguration, already checked with
+    ///     <see cref="McpConfigurationSettings.EnsureUsable" />, into <paramref name="servers" />. Returns why it was
     ///     skipped without an MCP call, or <c>null</c> when its server was asked for its tools.
     /// </summary>
-    private async Task<string?> TryLoadConfiguredServerAsync(string name, LlmQueryOptions options,
-        HashSet<string>? nodeNarrowing, List<McpServerTools> servers, INodeContext nodeContext)
+    private async Task<string?> TryLoadConfiguredServerAsync(McpConfigurationSettings configuration,
+        LlmQueryOptions options, HashSet<string>? nodeNarrowing, List<McpServerTools> servers,
+        INodeContext nodeContext)
     {
-        var configuration = McpConfigurationSettings.TryRead(etlContext.GlobalConfiguration, name, out var problem);
-        if (configuration == null)
-        {
-            return problem;
-        }
-
+        var name = configuration.Name;
         var hasServiceAccount = !string.IsNullOrEmpty(configuration.ServiceAccountConfigurationName);
         var hasAccessToken = !string.IsNullOrEmpty(configuration.AccessToken);
-        if (hasAccessToken)
-        {
-            // Masked before anything can log it, also on the error path below.
-            nodeContext.RegisterSecret(configuration.AccessToken!);
-        }
-
-        if (hasServiceAccount && hasAccessToken)
-        {
-            // No silent precedence: the admin must say which credential goes to the server.
-            throw new InvalidOperationException(
-                $"McpConfiguration '{name}' sets both ServiceAccountConfigurationName and AccessToken. Set only one: " +
-                "the service account for an OctoMesh MCP server, the access token for a server that needs a bearer " +
-                "token, neither for a public server.");
-        }
 
         if (string.IsNullOrEmpty(configuration.ServerUrl))
         {

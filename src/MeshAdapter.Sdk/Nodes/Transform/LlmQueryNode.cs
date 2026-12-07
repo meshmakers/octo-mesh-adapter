@@ -97,16 +97,12 @@ internal class LlmQueryNode(
             return null;
         }
 
-        Uri? baseUrl;
-        try
-        {
-            baseUrl = LlmBaseUrl.Parse(text);
-        }
-        catch (ArgumentException ex)
+        // The rule only, never the value: a key pasted into the Endpoint URL is not registered as a secret.
+        if (!LlmBaseUrl.TryParse(text, out var baseUrl, out var rule))
         {
             throw new InvalidOperationException(
                 $"[{nodeContext.NodePath}]: The {BaseUrlProperty} (Endpoint URL) of AiConfiguration " +
-                $"'{config.ApiKeyConfigurationName}' is not valid: {ex.Message} No request was sent.", ex);
+                $"'{config.ApiKeyConfigurationName}' is not valid: {rule}. No request was sent.");
         }
 
         nodeContext.Info(

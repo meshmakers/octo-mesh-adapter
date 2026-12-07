@@ -503,6 +503,113 @@ public class LlmQueryEngineMcpConfigurationTests
         Assert.Contains(_log, line => line.Contains("longer than 64 characters"));
     }
 
+    [Fact]
+    public async Task APlainNameThatAnotherServersPrefixedToolHas_IsLeftOutWithAWarning()
+    {
+        // Both offer "search", so alpha's becomes "alpha__search"; beta also lists a tool of that very name.
+        _mcp.Tools["beta.example.test"] = ["search", "alpha__search"];
+        McpConfiguration("alpha", allowAllTools: true);
+        McpConfiguration("beta", serverUrl: "https://beta.example.test", serviceAccount: "beta-account",
+            allowAllTools: true);
+        _chat.Answers.Enqueue(Answer("ok"));
+
+        await RunAsync(Options() with { McpConfigurationNames = ["alpha", "beta"] });
+
+        Assert.Equal(["A", "B", "C", "alpha__search", "beta__search"], OfferedTools());
+        Assert.Single(_log, line => line.StartsWith(
+            "warning: MCP tool 'alpha__search' of McpConfiguration 'beta' has the name another server's tool",
+            StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("http://mcp.example.test/mcp", "alpha-account", null)]
+    [InlineData("http://mcp.example.test/mcp", null, "mcp-api-key-plain-http")]
+    [InlineData("http://mcp.example.test/mcp", null, null)]
+    [InlineData("https://user:pass@mcp.example.test/mcp", null, null)]
+    [InlineData("mcp-api-key-pasted-as-url", null, null)]
+    public async Task AServerUrlThatBreaksTheHttpsRule_FailsTheRun_BeforeAnyCall_NamingTheRuleNotTheValue(
+        string serverUrl, string? serviceAccount, string? accessToken)
+    {
+        McpConfiguration("plain", serverUrl: serverUrl, serviceAccount: serviceAccount, accessToken: accessToken,
+            allowAllTools: true);
+        _chat.Answers.Enqueue(Answer("never"));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() =>
+            RunAsync(Options() with { McpConfigurationNames = ["plain"] }));
+
+        Assert.Contains("The ServerUrl of McpConfiguration 'plain' is not allowed: ", ex.ToString(),
+            StringComparison.Ordinal);
+        Assert.Contains("No MCP call was made.", ex.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(serverUrl, ex.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("user:pass", ex.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_mcp.Requests);
+        Assert.Empty(_chat.Calls);
+        A.CallTo(() => _tokenService.AcquireServiceAccountTokenAsync(A<ITenantRepository>._, A<string>._,
+            A<CancellationToken>._)).MustNotHaveHappened();
+        if (accessToken != null)
+        {
+            Assert.DoesNotContain(_log, line => line.Contains(accessToken, StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task APlainHttpServerUrl_IsRefusedWithTheTlsRule_AndALoopbackHttpServerUrl_IsCalled()
+    {
+        McpConfiguration("plain", serverUrl: "http://mcp.example.test/mcp", serviceAccount: null,
+            allowAllTools: true);
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() =>
+            RunAsync(Options() with { McpConfigurationNames = ["plain"] }));
+        Assert.Contains("the MCP calls would leave the adapter without TLS. Use https, or http only on a loopback " +
+                        "address", ex.ToString(), StringComparison.Ordinal);
+
+        _mcp.Tools["localhost"] = ["L"];
+        McpConfiguration("local", serverUrl: "http://localhost:3000/mcp", serviceAccount: null, allowAllTools: true);
+        _chat.Answers.Enqueue(Answer("ok"));
+
+        await RunAsync(Options() with { McpConfigurationNames = ["local"] });
+
+        Assert.Equal(["L"], OfferedTools());
+    }
+
+    [Fact]
+    public async Task ARefusedSecondConfiguration_FailsTheRun_BeforeTheFirstIsCalledOrGetsAToken()
+    {
+        McpConfiguration("alpha", allowAllTools: true);
+        McpConfiguration("beta", serverUrl: "http://beta.example.test", serviceAccount: "beta-account",
+            allowAllTools: true);
+        _chat.Answers.Enqueue(Answer("never"));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() =>
+            RunAsync(Options() with { McpConfigurationNames = ["alpha", "beta"] }));
+
+        Assert.Contains("The ServerUrl of McpConfiguration 'beta' is not allowed", ex.ToString(),
+            StringComparison.Ordinal);
+        Assert.Empty(_mcp.Requests);
+        Assert.Empty(_chat.Calls);
+        A.CallTo(() => _tokenService.AcquireServiceAccountTokenAsync(A<ITenantRepository>._, A<string>._,
+            A<CancellationToken>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task ASecondConfigurationWithBothCredentials_FailsTheRun_BeforeTheFirstIsCalledOrGetsAToken()
+    {
+        const string token = "mcp-api-key-second-both";
+        McpConfiguration("alpha", allowAllTools: true);
+        McpConfiguration("beta", serverUrl: "https://beta.example.test", serviceAccount: "beta-account",
+            accessToken: token, allowAllTools: true);
+        _chat.Answers.Enqueue(Answer("never"));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() =>
+            RunAsync(Options() with { McpConfigurationNames = ["alpha", "beta"] }));
+
+        Assert.Contains("McpConfiguration 'beta' sets both ServiceAccountConfigurationName and AccessToken",
+            ex.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(token, ex.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_mcp.Requests);
+        A.CallTo(() => _tokenService.AcquireServiceAccountTokenAsync(A<ITenantRepository>._, A<string>._,
+            A<CancellationToken>._)).MustNotHaveHappened();
+    }
+
     private sealed record McpRequest(string Host, string Method, string? ToolName, string? Authorization, string Path);
 
     /// <summary>MCP servers by host, each with its own tool names; every request is recorded.</summary>

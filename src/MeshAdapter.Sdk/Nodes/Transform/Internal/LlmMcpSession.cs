@@ -270,14 +270,12 @@ internal sealed class LlmMcpSession(
             using var response = await client.SendAsync(request);
             var responseText = await response.Content.ReadAsStringAsync();
 
+            // Status, length and content type only, also at debug level: the body of a wrong endpoint can echo the
+            // request, its credentials included.
             nodeContext.Debug($"MCP tools/list response status: {response.StatusCode}, length: {responseText.Length}, content-type: {response.Content.Headers.ContentType}");
-            if (responseText.Length < 500)
-            {
-                nodeContext.Debug($"MCP tools/list response body: {responseText}");
-            }
 
             // An answer that is not MCP gets one warning with the reason: the status or the shape, never the body
-            // or a header (the body of a wrong endpoint can echo the request).
+            // or a header.
             var host = Uri.TryCreate(url, UriKind.Absolute, out var endpoint) ? endpoint.Host : "the MCP server";
             if (!response.IsSuccessStatusCode)
             {

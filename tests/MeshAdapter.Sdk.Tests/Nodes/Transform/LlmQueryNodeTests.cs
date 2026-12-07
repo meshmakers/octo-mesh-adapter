@@ -590,7 +590,7 @@ public class LlmQueryNodeTests
             RunAsync(Config() with { Provider = LlmProvider.OpenAiCompatible }));
 
         var text = ex.ToString();
-        Assert.Contains("the model 'claude-test' (provider OpenAiCompatible)", text, StringComparison.Ordinal);
+        Assert.Contains("Empty response from the model 'model-test' (provider OpenAiCompatible)", text, StringComparison.Ordinal);
         Assert.DoesNotContain("from Claude", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Claude response", text, StringComparison.Ordinal);
     }

@@ -224,7 +224,7 @@ public class NoSubjectLogLineTests
         Assert.DoesNotContain(Subject, message, StringComparison.Ordinal);
     }
 
-    private sealed class CapturingLogger<T> : ILogger<T>
+    internal sealed class CapturingLogger<T> : ILogger<T>
     {
         public List<string> Lines { get; } = [];
 

@@ -12,8 +12,12 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   subject, the cross-tenant proof request's text names the client instead of the subject, and the pipeline node
   messages of `ResolveNotificationChannel@1` and `WriteVerifiedCaller@1` no longer name the user's id. The notification
   nodes name a recipient by e-mail, user name or `preference <rtId>`, never the subject id (also the "recipient no
-  longer exists" error), the preferred-channel resolver names only the binding id (a user's runtime id is its subject),
-  and a failed event write no longer logs the event text. Tests: `NoSubjectLogLineTests`,
+  longer exists" error, which now reads "The user of recipient '<preference rtId>' …"); `PrepareNotification@1` and
+  the takeover warning and event of `CommitNotificationState@1` share one label (`PrepareNotificationNode.RecipientLabel`),
+  so one recipient has one name. The preferred-channel resolver names only the binding id (a user's runtime id is its
+  subject), and a failed event write no longer logs the event text. Tests: `NoSubjectLogLineTests`,
+  `NoSubjectNodeMessageTests` (every `ResolveNotificationChannel@1` message, `WriteVerifiedCaller@1`, the
+  `CommitNotificationState@1` takeover), `ServiceAccountTokenServiceTests` (identity line),
   `LeasedPipelineWorkItemFailureKindTests`, `NotificationEngineNodesIntegrationTests`.
 - **AB#10592** (security) — pipeline sessions carry the client id of the acting token: a verified bearer
   caller's (`VerifiedPrincipal.ClientId`, set by `FromHttpRequest`), the service account's

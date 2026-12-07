@@ -420,6 +420,27 @@ public class ServiceAccountTokenServiceTests
     }
 
     [Fact]
+    public async Task AcquireServiceAccountIdentityAsync_IdentityLine_NamesTheClient_NeverTheSubject()
+    {
+        // AB#10636: the "resolved service account identity" line names the client and the role count; a token's
+        // 'sub' (a user's runtime id when the account impersonates one) never reaches the log.
+        const string subject = "6600000000000000000000ff";
+        var handler = new IdentityEndpointHandler(IdentityEndpointHandler.TokenResponse(
+            TestJwt.Create(subject: subject, clientId: ClientId, roles: ["Accounting"], expiresInSeconds: 3600),
+            expiresIn: 3600));
+        var logger = new CallerBinding.NoSubjectLogLineTests.CapturingLogger<ServiceAccountTokenService>();
+
+        var identity = await CreateService(handler, logger: logger).AcquireServiceAccountIdentityAsync(Credentials,
+            TenantId, TestContext.Current.CancellationToken);
+
+        Assert.Equal(subject, identity!.SubjectId);
+        Assert.Contains(logger.Lines, l => l.Contains("Resolved service account identity", StringComparison.Ordinal)
+                                           && l.Contains(ClientId, StringComparison.Ordinal));
+        Assert.All(logger.Lines, l => Assert.DoesNotContain(subject, l, StringComparison.Ordinal));
+        Assert.All(logger.Values, v => Assert.DoesNotContain(subject, v, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task AcquireServiceAccountIdentityAsync_ASingleRoleIsNotAnArray()
     {
         // A JWT emits one role as a bare string and several as an array. Reading only the array shape

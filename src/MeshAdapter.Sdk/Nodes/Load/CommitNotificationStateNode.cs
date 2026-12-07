@@ -83,25 +83,25 @@ internal class CommitNotificationStateNode(
     }
 
     /// <summary>
-    /// Names the recipient in the warning and the event: the user's e-mail, else the notification
-    /// preference rtId — never the user's subject id (it would reach a log line).
+    /// Names the recipient in the warning and the event with the label <c>PrepareNotification@1</c> uses
+    /// (<see cref="PrepareNotificationNode.RecipientLabel(SubjectChannelRecord?, string)" />): e-mail, then user
+    /// name, then the notification preference rtId — never the user's subject id (it would reach a log line).
     /// </summary>
-    private async Task<string> RecipientLabelAsync(string? subjectId, object preferenceRtId)
+    private async Task<string> RecipientLabelAsync(string? subjectId, OctoObjectId preferenceRtId)
     {
-        var fallback = $"preference {preferenceRtId}";
-        if (string.IsNullOrWhiteSpace(subjectId))
+        SubjectChannelRecord? user = null;
+        if (!string.IsNullOrWhiteSpace(subjectId))
         {
-            return fallback;
+            try
+            {
+                user = await subjectChannelLookup.FindBySubjectIdAsync(etlContext.TenantId, subjectId);
+            }
+            catch (Exception)
+            {
+                // The label falls back to the preference; a failed lookup must not hide the warning.
+            }
         }
 
-        try
-        {
-            var user = await subjectChannelLookup.FindBySubjectIdAsync(etlContext.TenantId, subjectId);
-            return !string.IsNullOrWhiteSpace(user?.Email) ? user.Email : fallback;
-        }
-        catch (Exception)
-        {
-            return fallback;
-        }
+        return PrepareNotificationNode.RecipientLabel(user, preferenceRtId.ToString());
     }
 }

@@ -370,12 +370,20 @@ internal class PrepareNotificationNode(
     /// preference rtId — never the user's subject id.
     /// </summary>
     internal static string RecipientLabel(SubjectChannelRecord user, RtNotificationPreference preference) =>
-        !string.IsNullOrWhiteSpace(user.Email) ? user.Email
-        : !string.IsNullOrWhiteSpace(user.Name) ? user.Name
-        : PreferenceLabel(preference);
+        RecipientLabel(user, preference.RtId.ToString());
+
+    /// <summary>
+    /// The one recipient label of the notification nodes (<c>PrepareNotification@1</c> and
+    /// <c>CommitNotificationState@1</c>): e-mail, then user name, then <c>preference &lt;rtId&gt;</c> when the
+    /// user is unknown or has neither — never the user's subject id.
+    /// </summary>
+    internal static string RecipientLabel(SubjectChannelRecord? user, string preferenceRtId) =>
+        user?.Email is { } email && !string.IsNullOrWhiteSpace(email) ? email
+        : user?.Name is { } name && !string.IsNullOrWhiteSpace(name) ? name
+        : $"preference {preferenceRtId}";
 
     internal static string PreferenceLabel(RtNotificationPreference preference) =>
-        $"preference {preference.RtId}";
+        RecipientLabel(null, preference.RtId.ToString());
 
     private async Task<TimeZoneInfo> ResolveTimeZoneAsync(INodeContext nodeContext, RtNotificationSubscription subscription,
         RtNotificationPreference preference, string recipientLabel)

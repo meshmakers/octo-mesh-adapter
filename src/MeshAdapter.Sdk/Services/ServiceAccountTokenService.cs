@@ -675,8 +675,8 @@ internal class ServiceAccountTokenService : IServiceAccountTokenService, IServic
         else
         {
             _logger.LogInformation(
-                "Resolved service account identity for client {ClientId} in tenant '{TenantId}': subject {SubjectId} with {RoleCount} role(s)",
-                credentials.ClientId, tenantId, subjectId, identity.Roles.Count);
+                "Resolved service account identity for client {ClientId} in tenant '{TenantId}' with {RoleCount} role(s)",
+                RtLoggableCaller.ClientName(credentials.ClientId), tenantId, identity.Roles.Count);
         }
 
         _identityCache[cacheKey] = identity;

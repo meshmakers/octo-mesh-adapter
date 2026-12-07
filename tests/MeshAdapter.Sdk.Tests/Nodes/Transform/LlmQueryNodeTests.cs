@@ -316,8 +316,8 @@ public class LlmQueryNodeTests
         }));
 
         Assert.Empty(_wire.Requests);
-        Assert.Contains($"LlmQuery@1 with provider OpenAiCompatible needs the providerEndpoint of AiConfiguration '{AiConfigName}'",
-            ex.Message, StringComparison.Ordinal);
+        Assert.Contains("LlmQuery@1 with provider OpenAiCompatible needs an endpoint: set the Endpoint URL (baseUrl) " +
+            $"of AiConfiguration '{AiConfigName}'", ex.Message, StringComparison.Ordinal);
         Assert.Contains("No request was sent.", ex.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(ApiKey, ex.ToString(), StringComparison.Ordinal);
     }
@@ -379,6 +379,183 @@ public class LlmQueryNodeTests
         Assert.True(JsonNode.Parse(_wire.Requests[0].Body)!.AsObject().ContainsKey("temperature"));
         Assert.False(JsonNode.Parse(_wire.Requests[1].Body)!.AsObject().ContainsKey("temperature"));
         Assert.Single(Warnings(), w => w.Contains("refused the temperature", StringComparison.Ordinal));
+    }
+
+    private const string OpenRouterUrl = "https://openrouter.ai/api/v1";
+
+    /// <summary>The AiConfiguration with the plain endpoint and, when given, the configuration key.</summary>
+    private static string WithBaseUrl(string? baseUrl, bool withKey = true, string? providerEndpoint = null)
+    {
+        var configuration = new JsonObject { ["aiModel"] = "model-test" };
+        if (withKey)
+        {
+            configuration["apiKey"] = ApiKey;
+        }
+
+        configuration["baseUrl"] = baseUrl;
+        if (providerEndpoint != null)
+        {
+            configuration["providerEndpoint"] = providerEndpoint;
+        }
+
+        return configuration.ToJsonString();
+    }
+
+    // The key values are compared, never printed: a failing assertion shows only true/false.
+    private static void AssertSent(string expected, string? actual) => Assert.True(expected == actual);
+
+    [Fact]
+    public async Task ABaseUrlWithAKey_OpenAiCompatible_PostsThereWithTheConfigurationKeyAsBearer()
+    {
+        _aiConfiguration = WithBaseUrl(OpenRouterUrl);
+        _wire.Answers.Enqueue(ProviderWire.OpenAiTextAnswer("the answer"));
+
+        var data = await RunAsync(Config() with { Provider = LlmProvider.OpenAiCompatible });
+
+        Assert.Equal("the answer", data["out"]!.GetValue<string>());
+        var request = Assert.Single(_wire.Requests);
+        Assert.Equal($"POST {OpenRouterUrl}/chat/completions", request.Line);
+        var authorization = Assert.Single(_wire.Authorizations);
+        Assert.NotNull(authorization);
+        AssertSent($"Bearer {ApiKey}", authorization);
+        var logged = EverythingLogged();
+        Assert.Contains($"Provider endpoint {OpenRouterUrl} from the baseUrl of AiConfiguration '{AiConfigName}'",
+            logged, StringComparison.Ordinal);
+        Assert.DoesNotContain(ApiKey, logged, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ABaseUrlWithAKey_Anthropic_PostsToItsMessagesPathWithTheConfigurationKey()
+    {
+        _aiConfiguration = WithBaseUrl(FoundryUrl);
+        _wire.Answers.Enqueue(ProviderWire.TextAnswer("the answer"));
+
+        await RunAsync(Config());
+
+        var request = Assert.Single(_wire.Requests);
+        Assert.Equal($"POST {FoundryUrl}/v1/messages", request.Line);
+        Assert.NotNull(request.ApiKey);
+        AssertSent(ApiKey, request.ApiKey);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task AnEmptyBaseUrl_KeepsTheProviderDefaultEndpoint(string? baseUrl)
+    {
+        _aiConfiguration = WithBaseUrl(baseUrl);
+        _wire.Answers.Enqueue(ProviderWire.TextAnswer("the answer"));
+
+        await RunAsync(Config());
+
+        var request = Assert.Single(_wire.Requests);
+        Assert.Equal("POST https://api.anthropic.com/v1/messages", request.Line);
+        AssertSent(ApiKey, request.ApiKey);
+    }
+
+    [Fact]
+    public async Task ProviderEndpointAndBaseUrl_TheSealedEndpointWins_WithOneWarningNamingBoth()
+    {
+        _aiConfiguration = WithBaseUrl(OpenRouterUrl, providerEndpoint: Sealed(FoundryUrl, SealedKey));
+        _wire.Answers.Enqueue(ProviderWire.TextAnswer("the answer"));
+
+        await RunAsync(Config());
+
+        var request = Assert.Single(_wire.Requests);
+        Assert.Equal($"POST {FoundryUrl}/v1/messages", request.Line);
+        AssertSent(SealedKey, request.ApiKey);
+        var warning = Assert.Single(Warnings(), w => w.Contains("sets both", StringComparison.Ordinal));
+        Assert.Contains("providerEndpoint and baseUrl: providerEndpoint wins", warning, StringComparison.Ordinal);
+        Assert.Contains("baseUrl is ignored", warning, StringComparison.Ordinal);
+        var logged = EverythingLogged();
+        Assert.DoesNotContain(SealedKey, logged, StringComparison.Ordinal);
+        Assert.DoesNotContain(ApiKey, logged, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APlainHttpBaseUrl_FailsWithTheBaseUrlRule_WithoutARequest(bool continueOnError)
+    {
+        _aiConfiguration = WithBaseUrl("http://example.com");
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(Config() with
+        {
+            Provider = LlmProvider.OpenAiCompatible,
+            ContinueOnError = continueOnError
+        }));
+
+        Assert.Empty(_wire.Requests);
+        Assert.Contains($"The baseUrl (Endpoint URL) of AiConfiguration '{AiConfigName}' is not valid",
+            ex.Message, StringComparison.Ordinal);
+        Assert.Contains("the API key would leave the adapter without TLS", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("No request was sent.", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(ApiKey, ex.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ALoopbackHttpBaseUrlWithoutAKey_IsKeyless_AndSendsNoAuthorization()
+    {
+        _aiConfiguration = WithBaseUrl("http://localhost:11434/v1", withKey: false);
+        _wire.Answers.Enqueue(ProviderWire.OpenAiTextAnswer("the answer"));
+
+        var data = await RunAsync(Config() with { Provider = LlmProvider.OpenAiCompatible });
+
+        Assert.Equal("the answer", data["out"]!.GetValue<string>());
+        Assert.Equal("POST http://localhost:11434/v1/chat/completions", Assert.Single(_wire.Requests).Line);
+        Assert.Null(Assert.Single(_wire.Authorizations));
+        Assert.DoesNotContain(Warnings(), w => w.Contains("has no ApiKey", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AProtocolMismatch_FailsOnce_NamingTheProviderOptionAndTheHost()
+    {
+        // provider Anthropic against an OpenAI-compatible endpoint: the Messages path is not there.
+        _aiConfiguration = WithBaseUrl(OpenRouterUrl);
+        _wire.Answers.Enqueue((HttpStatusCode.NotFound, """{"error":{"message":"Not Found","code":404}}"""));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(Config()));
+
+        var request = Assert.Single(_wire.Requests);
+        Assert.Equal($"POST {OpenRouterUrl}/v1/messages", request.Line);
+        var text = ex.ToString();
+        Assert.Contains("The endpoint at openrouter.ai answered HTTP 404 to a request of the Anthropic API",
+            text, StringComparison.Ordinal);
+        Assert.Contains("The node option 'provider' (Anthropic)", text, StringComparison.Ordinal);
+        Assert.Contains("set provider: OpenAiCompatible", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(ApiKey, text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnthropicAiQuery_IgnoresTheBaseUrl_AndKeepsTheAnthropicDefaultEndpoint()
+    {
+        _aiConfiguration = WithBaseUrl(OpenRouterUrl);
+        _wire.Answers.Enqueue(ProviderWire.TextAnswer("the answer"));
+        var factory = A.Fake<IHttpClientFactory>();
+        A.CallTo(() => factory.CreateClient(A<string>._)).ReturnsLazily(() => new HttpClient(_wire, false));
+        var config = new AnthropicAiQueryNodeConfiguration
+        {
+            ApiKeyConfigurationName = AiConfigName,
+            Model = "claude-test",
+            Question = "What is it about?",
+            Path = "$.text",
+            TargetPath = "$.out",
+            ResponseFormat = "text"
+        };
+
+        using var document = JsonDocument.Parse("""{"text":"some content"}""");
+        using var dataContext = new DataContextImpl(document.RootElement);
+        var nodeContext = NodeContext.CreateRootNodeContext(new ServiceCollection().BuildServiceProvider(),
+                _logger, dataContext)
+            .RegisterChildNode("AnthropicAiQueryNode", 0, config, dataContext);
+        var node = new AnthropicAiQueryNode(A.Fake<NodeDelegate>(), _etlContext, factory,
+            A.Fake<IServiceAccountTokenService>());
+        await node.ProcessObjectAsync(dataContext, nodeContext);
+
+        var request = Assert.Single(_wire.Requests);
+        Assert.Equal("POST https://api.anthropic.com/v1/messages", request.Line);
+        AssertSent(ApiKey, request.ApiKey);
     }
 
     /// <summary>The provider: answers from a script and keeps every request.</summary>

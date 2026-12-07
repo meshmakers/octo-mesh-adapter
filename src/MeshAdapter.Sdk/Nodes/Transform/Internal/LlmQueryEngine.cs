@@ -67,7 +67,7 @@ internal sealed class LlmQueryEngine(
             var apiKey = ResolveApiKey(options, etlContext, nodeContext) ?? string.Empty;
             // AB#5538: the API key is masked in every diagnostic output of this execution.
             nodeContext.RegisterSecret(apiKey);
-            if (string.IsNullOrEmpty(apiKey) && !options.HasSealedProviderEndpoint)
+            if (string.IsNullOrEmpty(apiKey) && !options.HasSealedProviderEndpoint && !options.HasConfiguredBaseUrl)
             {
                 throw new ArgumentException(
                     options.HasInlineApiKeyOption
@@ -521,6 +521,14 @@ internal sealed class LlmQueryEngine(
                 nodeContext.Debug(
                     $"API key loaded from configuration '{options.ApiKeyConfigurationName}'");
                 return key;
+            }
+
+            if (options.HasConfiguredBaseUrl)
+            {
+                // A keyless endpoint (a local model): no key header is sent.
+                nodeContext.Info(
+                    $"AiConfiguration '{options.ApiKeyConfigurationName}' has no ApiKey: no key is sent to its baseUrl.");
+                return string.Empty;
             }
 
             nodeContext.Warning(

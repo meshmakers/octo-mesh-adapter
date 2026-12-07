@@ -164,6 +164,13 @@ internal sealed record LlmQueryOptions
     public string? SealedProviderApiKey { get; init; }
 
     /// <summary>
+    ///     Whether the node resolved the plain <c>baseUrl</c> of the AiConfiguration (and no sealed endpoint). The
+    ///     AiConfiguration's <c>apiKey</c> goes to that URL; without one the run is keyless (no key header is sent),
+    ///     e.g. for a local Ollama.
+    /// </summary>
+    public bool HasConfiguredBaseUrl { get; init; }
+
+    /// <summary>
     ///     The pipeline service account's token for the central-key LLM gateway (AB#8691), set when the node runs
     ///     with the central key. It is then the credential of every call of the run (tool rounds and JSON repair
     ///     calls included), sent as a bearer token to the gateway; no API key of the AiConfiguration or the node is

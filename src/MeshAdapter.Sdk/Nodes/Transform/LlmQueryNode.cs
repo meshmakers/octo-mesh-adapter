@@ -37,25 +37,82 @@ internal class LlmQueryNode(
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
         var config = nodeContext.GetNodeConfiguration<LlmQueryNodeConfiguration>();
-        // Before any request: a sealed endpoint that is not valid fails the node, whatever continueOnError says.
-        var endpoint = ResolveProviderEndpoint(config, etlContext, nodeContext);
-        RequireEndpointOfProvider(config, endpoint, nodeContext);
+        // Before any request: an endpoint that is not valid fails the node, whatever continueOnError says.
+        // Precedence: the sealed providerEndpoint (legacy) > baseUrl + apiKey > apiKey alone (provider default).
+        var sealedEndpoint = ResolveProviderEndpoint(config, etlContext, nodeContext);
+        var configuredBaseUrl = ResolveBaseUrl(config, sealedEndpoint, etlContext, nodeContext);
+        var baseUrl = sealedEndpoint?.BaseUrl ?? configuredBaseUrl;
+        RequireEndpointOfProvider(config, baseUrl, nodeContext);
         var engine = new LlmQueryEngine(etlContext, httpClientFactory, serviceAccountTokenService,
-            CreateChatClientFactory(config, httpClientFactory, endpoint?.BaseUrl));
-        await engine.RunAsync(ToOptions(config, endpoint), dataContext, nodeContext, next);
+            CreateChatClientFactory(config, httpClientFactory, baseUrl));
+        await engine.RunAsync(ToOptions(config, sealedEndpoint, configuredBaseUrl), dataContext, nodeContext, next);
     }
 
-    /// <summary>The chat client of the configured provider at the resolved base URL, for an API key.</summary>
+    /// <summary>
+    ///     The chat client of the configured provider at the resolved base URL, for an API key. At a configured
+    ///     endpoint a provider error that says the API is not there (HTTP 404/405) names the node option
+    ///     <c>provider</c> and the endpoint's host (<see cref="LlmProviderMismatchChatClient" />).
+    /// </summary>
     internal static Func<string, IChatClient> CreateChatClientFactory(LlmQueryNodeConfiguration config,
         IHttpClientFactory httpClientFactory, Uri? baseUrl)
     {
-        return config.Provider switch
+        Func<string, IChatClient> create = config.Provider switch
         {
             LlmProvider.Anthropic => apiKey => new AnthropicMessagesChatClient(httpClientFactory, apiKey, baseUrl),
             LlmProvider.OpenAiCompatible when baseUrl != null => apiKey =>
                 new OpenAiCompatibleChatClient(httpClientFactory, apiKey, baseUrl),
             _ => throw new NotSupportedException($"Provider '{config.Provider}' is not supported.")
         };
+        return baseUrl == null
+            ? create
+            : apiKey => new LlmProviderMismatchChatClient(create(apiKey), config.Provider, baseUrl);
+    }
+
+    /// <summary>The plain endpoint of the AiConfiguration (the form's "Endpoint URL") in its payload.</summary>
+    internal const string BaseUrlProperty = "baseUrl";
+
+    /// <summary>
+    ///     The plain <c>baseUrl</c> of the AiConfiguration named by <c>apiKeyConfigurationName</c>, or <c>null</c>
+    ///     when none is set or the sealed <c>providerEndpoint</c> wins. With both set, one warning names both
+    ///     attributes and the one that won; no value is logged but the URL itself. The configuration's
+    ///     <c>apiKey</c> is sent to this URL; without one no key header is sent (a local model).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The URL breaks the rule of <see cref="LlmBaseUrl" />; nothing has been sent.</exception>
+    internal static Uri? ResolveBaseUrl(LlmQueryNodeConfiguration config, LlmProviderEndpoint? sealedEndpoint,
+        IMeshEtlContext etlContext, INodeContext nodeContext)
+    {
+        var text = LlmQueryEngine.ReadAiConfigurationString(config.ApiKeyConfigurationName, BaseUrlProperty,
+            etlContext, nodeContext);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        if (sealedEndpoint != null)
+        {
+            nodeContext.Warning(
+                $"[{nodeContext.NodePath}]: AiConfiguration '{config.ApiKeyConfigurationName}' sets both " +
+                $"{LlmProviderEndpoint.Property} and {BaseUrlProperty}: {LlmProviderEndpoint.Property} wins with its own " +
+                $"key, {BaseUrlProperty} is ignored. Clear one of them.");
+            return null;
+        }
+
+        Uri? baseUrl;
+        try
+        {
+            baseUrl = LlmBaseUrl.Parse(text);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidOperationException(
+                $"[{nodeContext.NodePath}]: The {BaseUrlProperty} (Endpoint URL) of AiConfiguration " +
+                $"'{config.ApiKeyConfigurationName}' is not valid: {ex.Message} No request was sent.", ex);
+        }
+
+        nodeContext.Info(
+            $"Provider endpoint {baseUrl!.AbsoluteUri.TrimEnd('/')} from the {BaseUrlProperty} of AiConfiguration " +
+            $"'{config.ApiKeyConfigurationName}'");
+        return baseUrl;
     }
 
     /// <summary>
@@ -80,27 +137,32 @@ internal class LlmQueryNode(
     }
 
     /// <summary>
-    ///     A provider without a public default endpoint needs the sealed one: <c>OpenAiCompatible</c> without a
-    ///     <c>providerEndpoint</c> fails the node before any request, whatever <c>continueOnError</c> says, so the
-    ///     <c>apiKey</c> of the AiConfiguration never goes to an endpoint nobody configured.
+    ///     A provider without a public default endpoint needs a configured one: <c>OpenAiCompatible</c> without a
+    ///     <c>baseUrl</c> (the form's "Endpoint URL") or a <c>providerEndpoint</c> fails the node before any request,
+    ///     whatever <c>continueOnError</c> says, so the <c>apiKey</c> of the AiConfiguration never goes to an
+    ///     endpoint nobody configured.
     /// </summary>
     /// <exception cref="InvalidOperationException">The provider needs an endpoint and none is set.</exception>
-    internal static void RequireEndpointOfProvider(LlmQueryNodeConfiguration config, LlmProviderEndpoint? endpoint,
+    internal static void RequireEndpointOfProvider(LlmQueryNodeConfiguration config, Uri? baseUrl,
         INodeContext nodeContext)
     {
-        if (config.Provider == LlmProvider.OpenAiCompatible && endpoint == null)
+        if (config.Provider == LlmProvider.OpenAiCompatible && baseUrl == null)
         {
             throw new InvalidOperationException(
-                $"[{nodeContext.NodePath}]: {NodeDisplayName} with provider {LlmProvider.OpenAiCompatible} needs the " +
-                $"providerEndpoint of AiConfiguration '{config.ApiKeyConfigurationName}'. No request was sent.");
+                $"[{nodeContext.NodePath}]: {NodeDisplayName} with provider {LlmProvider.OpenAiCompatible} needs an " +
+                $"endpoint: set the Endpoint URL ({BaseUrlProperty}) of AiConfiguration " +
+                $"'{config.ApiKeyConfigurationName}' (the legacy {LlmProviderEndpoint.Property} works too). " +
+                "No request was sent.");
         }
     }
 
     /// <summary>
     ///     The node's configuration as the engine reads it. With a sealed endpoint the engine uses that endpoint's
-    ///     key (none for a keyless one) and never the <c>apiKey</c> of the AiConfiguration.
+    ///     key (none for a keyless one) and never the <c>apiKey</c> of the AiConfiguration. With a configured
+    ///     <c>baseUrl</c> the engine sends the AiConfiguration's <c>apiKey</c> there, or no key when it has none.
     /// </summary>
-    internal static LlmQueryOptions ToOptions(LlmQueryNodeConfiguration config, LlmProviderEndpoint? endpoint = null)
+    internal static LlmQueryOptions ToOptions(LlmQueryNodeConfiguration config, LlmProviderEndpoint? endpoint = null,
+        Uri? configuredBaseUrl = null)
     {
         var delegatesToCaller = config.Identity == NodeExecutionIdentity.Caller;
         return new LlmQueryOptions
@@ -152,7 +214,8 @@ internal class LlmQueryNode(
             CacheSource = config.CacheSource,
             MaxToolResultChars = config.MaxToolResultChars ?? LlmQueryNodeConfiguration.DefaultMaxToolResultChars,
             HasSealedProviderEndpoint = endpoint != null,
-            SealedProviderApiKey = endpoint?.ApiKey
+            SealedProviderApiKey = endpoint?.ApiKey,
+            HasConfiguredBaseUrl = endpoint == null && configuredBaseUrl != null
         };
     }
 }

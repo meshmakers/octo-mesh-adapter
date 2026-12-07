@@ -4,6 +4,16 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Added (AiConfiguration endpoint)
+
+- AB#10626: `LlmQuery@1` reads the plain `baseUrl` of the AiConfiguration (System.Communication 4.27.0, the form's
+  "Endpoint URL") and sends the AiConfiguration's `apiKey` there, or no key when it has none (a local Ollama).
+  Precedence: a set and readable `providerEndpoint` > `baseUrl` + `apiKey` > `apiKey` alone (provider default); with
+  both set one warning names both attributes and the winner. The URL follows the `LlmBaseUrl` rule and fails before
+  any request. `OpenAiCompatible` without an endpoint names the Endpoint URL; an HTTP 404/405 at a configured endpoint
+  names the node option `provider` and the host, without a retry. `AnthropicAiQuery@1` is unchanged and ignores
+  `baseUrl`.
+
 ### Security
 
 - AB#10577: the chart renders the mode of the engine's per-type writer sets as

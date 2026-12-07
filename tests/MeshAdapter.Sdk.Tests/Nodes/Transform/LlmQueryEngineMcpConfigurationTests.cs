@@ -156,8 +156,9 @@ public class LlmQueryEngineMcpConfigurationTests
     }
 
     [Fact]
-    public async Task AllowAllTools_OffersEveryToolOfTheServer_AndTheNodeStillNarrows()
+    public async Task AllowAllTools_OffersEveryToolOfTheServer_IgnoresTheStoredList_AndTheNodeStillNarrows()
     {
+        // The list stays stored while the form hides it; with AllowAllTools on it is ignored.
         McpConfiguration("alpha", allowAllTools: true, allowedToolNames: ["A"]);
         _chat.Answers.Enqueue(Answer("ok"));
         _chat.Answers.Enqueue(Answer("ok"));
@@ -180,8 +181,8 @@ public class LlmQueryEngineMcpConfigurationTests
 
         Assert.Empty(_mcp.Requests);
         Assert.Null(_chat.Calls[0].Options.Tools);
-        Assert.Contains(_log, line => line.StartsWith("warning: TestQuery@1 makes no MCP call for McpConfiguration 'alpha'") &&
-                                      line.Contains("allows no tools"));
+        Assert.Single(_log, line => line.StartsWith("warning: TestQuery@1 makes no MCP call for McpConfiguration 'alpha'") &&
+                                    line.Contains("allows no tools"));
         // The model is told it has no tools.
         Assert.NotEqual("You are a test.", _chat.Calls[0].Options.Instructions);
     }
@@ -292,14 +293,54 @@ public class LlmQueryEngineMcpConfigurationTests
     }
 
     [Fact]
-    public async Task AMissingConfiguration_GetsNoMcpCall_AndTheWarningNamesTheUsesAssociation()
+    public async Task AnUnknownConfigurationName_FailsTheRun_BeforeAnyMcpOrModelCall_NamingIt()
+    {
+        McpConfiguration("alpha", allowAllTools: true);
+        _chat.Answers.Enqueue(Answer("ok"));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() =>
+            RunAsync(Options() with { McpConfigurationNames = ["alpha", "missing"] }));
+
+        Assert.Contains("McpConfiguration 'missing' is not available to this pipeline", ex.ToString(),
+            StringComparison.Ordinal);
+        Assert.Contains("'Uses'", ex.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_mcp.Requests);
+        Assert.Empty(_chat.Calls);
+    }
+
+    [Fact]
+    public async Task AnUnknownConfigurationName_WithContinueOnError_IsLoggedAsError_AndNothingIsCalled()
     {
         _chat.Answers.Enqueue(Answer("ok"));
 
-        await RunAsync(Options() with { McpConfigurationNames = ["missing"] });
+        var data = await RunAsync(Options() with { McpConfigurationNames = ["missing"], ContinueOnError = true });
 
+        Assert.Contains(_log, line => line.StartsWith("error: Error during AI query: McpConfiguration 'missing' is not available"));
         Assert.Empty(_mcp.Requests);
-        Assert.Contains(_log, line => line.Contains("'Uses'") && line.Contains("missing"));
+        Assert.Empty(_chat.Calls);
+        Assert.Null(data["answer"]);
+        A.CallTo(() => _next(A<IDataContext>._, A<INodeContext>._)).MustHaveHappenedOnceExactly();
+    }
+
+    [Theory]
+    [InlineData(404, "text/html", "<html>not here SECRET-BODY</html>", "answered HTTP 404; no tools loaded")]
+    [InlineData(200, "text/html", "<html>a login page SECRET-BODY</html>", "answered HTTP 200, but not a JSON-RPC response")]
+    [InlineData(200, "application/json", "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32601,\"message\":\"SECRET-BODY\"}}", "answered a JSON-RPC error (code -32601)")]
+    [InlineData(200, "application/json", "{\"broken\": SECRET-BODY", "answered HTTP 200, but not a JSON-RPC response")]
+    public async Task AToolListThatIsNotMcp_IsNamedInOneWarning_WithoutBodyOrHeaders(int status, string contentType,
+        string body, string reason)
+    {
+        McpConfiguration("alpha", allowAllTools: true);
+        _mcp.ToolsListAnswer = (status, contentType, body);
+        _chat.Answers.Enqueue(Answer("ok"));
+
+        await RunAsync(Options() with { McpConfigurationNames = ["alpha"] });
+
+        Assert.Single(_log, line => line.StartsWith("warning: MCP tools/list at alpha.example.test ") &&
+                                    line.Contains(reason));
+        Assert.DoesNotContain(_log, line => line.Contains("SECRET-BODY"));
+        Assert.DoesNotContain(_log, line => line.Contains("alpha-token"));
+        Assert.Null(_chat.Calls[0].Options.Tools);
     }
 
     [Fact]
@@ -452,6 +493,9 @@ public class LlmQueryEngineMcpConfigurationTests
         public Dictionary<string, string[]> Tools { get; } = new(StringComparer.OrdinalIgnoreCase);
         public List<McpRequest> Requests { get; } = [];
 
+        /// <summary>When set, every tools/list is answered with this status, content type and body.</summary>
+        public (int Status, string ContentType, string Body)? ToolsListAnswer { get; set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
@@ -460,6 +504,14 @@ public class LlmQueryEngineMcpConfigurationTests
             var host = request.RequestUri!.Host;
             Requests.Add(new McpRequest(host, method, body["params"]?["name"]?.GetValue<string>(),
                 request.Headers.Authorization?.ToString(), request.RequestUri.AbsolutePath));
+            if (method == "tools/list" && ToolsListAnswer is { } scripted)
+            {
+                return new HttpResponseMessage((HttpStatusCode)scripted.Status)
+                {
+                    Content = new StringContent(scripted.Body, Encoding.UTF8, scripted.ContentType)
+                };
+            }
+
             var answer = method switch
             {
                 "initialize" => """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26"}}""",

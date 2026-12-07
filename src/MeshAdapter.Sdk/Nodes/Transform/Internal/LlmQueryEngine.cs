@@ -309,7 +309,9 @@ internal sealed class LlmQueryEngine(
 
             if (string.IsNullOrEmpty(aiResponse))
             {
-                throw new InvalidOperationException("Empty response from Claude");
+                throw new InvalidOperationException(options.ProviderName == null
+                    ? "Empty response from Claude"
+                    : $"Empty response from the model '{model}' (provider {options.ProviderName})");
             }
 
             nodeContext.Info($"Received AI response with {aiResponse.Length} characters");
@@ -481,9 +483,11 @@ internal sealed class LlmQueryEngine(
     ///     The MCP tools of the McpConfigurations the node names, in the node's order. Per configuration: its
     ///     endpoint URL (as is), its identity (its service account, its bearer AccessToken, none for a public server,
     ///     or the caller when the node delegates and the configuration allows it) and its tool ceiling, narrowed by the
-    ///     node's <c>mcpToolNames</c>. A configuration that cannot be used (missing, of another type, without URL,
-    ///     delegation not allowed or without service account, no tool left) gets no MCP call and one warning; one that
-    ///     sets both a service account and an AccessToken fails the run. Returns the offered set and whether every configuration was
+    ///     node's <c>mcpToolNames</c>. A name the pipeline does not know (no such configuration, or no 'Uses'
+    ///     association) fails the run before any MCP or model call, like a missing AiConfiguration (continueOnError
+    ///     applies). A configuration that cannot be used (of another type, without URL, delegation not allowed or
+    ///     without service account, no tool left) gets no MCP call and one warning; one that sets both a service
+    ///     account and an AccessToken fails the run. Returns the offered set and whether every configuration was
     ///     skipped with a warning of its own.
     /// </summary>
     private async Task<(McpToolSet ToolSet, bool AlreadyReported)> LoadConfiguredMcpToolsAsync(
@@ -497,6 +501,14 @@ internal sealed class LlmQueryEngine(
             .Select(name => name.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+
+        // A name the pipeline does not know is a configuration error, not a run without tools (fail-closed and
+        // visible): checked for every name before any MCP call.
+        var unknown = names.FirstOrDefault(name => !etlContext.GlobalConfiguration.IsDefined(name));
+        if (unknown != null)
+        {
+            throw new InvalidOperationException(McpConfigurationSettings.NotAvailableMessage(unknown));
+        }
 
         var servers = new List<McpServerTools>();
         var skipped = 0;
@@ -552,6 +564,7 @@ internal sealed class LlmQueryEngine(
 
         if (configuration.AllowsNoTools)
         {
+            // The form cannot check this pair; the warning is the admin's only hint.
             return "it allows no tools (AllowAllTools is false and AllowedToolNames is empty).";
         }
 
@@ -1012,11 +1025,14 @@ internal sealed class LlmQueryEngine(
                 return answer;
             }
 
-            throw new InvalidOperationException("No text content in Claude response");
+            throw new InvalidOperationException(options.ProviderName == null
+                ? "No text content in Claude response"
+                : $"No text content in the response of the model '{model}' (provider {options.ProviderName})");
         }
 
-        throw new InvalidOperationException(
-            $"Claude exceeded maximum tool rounds ({options.MaxToolRounds})");
+        throw new InvalidOperationException(options.ProviderName == null
+            ? $"Claude exceeded maximum tool rounds ({options.MaxToolRounds})"
+            : $"The model '{model}' (provider {options.ProviderName}) exceeded maximum tool rounds ({options.MaxToolRounds})");
     }
 
     /// <summary>

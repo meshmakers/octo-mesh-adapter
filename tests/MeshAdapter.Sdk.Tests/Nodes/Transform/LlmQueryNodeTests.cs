@@ -112,6 +112,7 @@ public class LlmQueryNodeTests
         Assert.False(LlmQueryNode.ToOptions(Config()).DelegatesToCaller);
         Assert.Null(LlmQueryNode.ToOptions(Config()).Temperature);
         Assert.Equal(2.0, options.MaxTemperature);
+        Assert.Equal("Anthropic", options.ProviderName);
     }
 
     [Theory]
@@ -577,6 +578,21 @@ public class LlmQueryNodeTests
         Assert.Contains("Also check the path of the AiConfiguration's Endpoint URL", text, StringComparison.Ordinal);
         Assert.Contains("usually ends in /v1", text, StringComparison.Ordinal);
         Assert.DoesNotContain(ApiKey, text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnEmptyAnswer_NamesTheModelAndTheProvider_NotClaude()
+    {
+        _aiConfiguration = WithBaseUrl(OpenRouterUrl);
+        _wire.Answers.Enqueue(ProviderWire.OpenAiTextAnswer(""));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() =>
+            RunAsync(Config() with { Provider = LlmProvider.OpenAiCompatible }));
+
+        var text = ex.ToString();
+        Assert.Contains("the model 'claude-test' (provider OpenAiCompatible)", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("from Claude", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Claude response", text, StringComparison.Ordinal);
     }
 
     [Fact]

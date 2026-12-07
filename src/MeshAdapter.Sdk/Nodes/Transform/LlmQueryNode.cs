@@ -197,6 +197,7 @@ internal class LlmQueryNode(
             MaxTokens = config.MaxTokens,
             Temperature = config.Temperature,
             MaxTemperature = 2.0,
+            ProviderName = config.Provider.ToString(),
             ResponseFormat = config.ResponseFormat,
             IncludeRawResponse = config.IncludeRawResponse,
             RawResponseOutputPath = config.RawResponseOutputPath,

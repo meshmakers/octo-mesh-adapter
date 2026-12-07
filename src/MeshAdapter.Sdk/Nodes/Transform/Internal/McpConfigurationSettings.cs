@@ -58,15 +58,18 @@ internal sealed record McpConfigurationSettings(
     ///     configuration of another type is refused because only McpConfiguration is protected against writes from
     ///     pipelines: a ceiling read from another type could be widened by the pipeline it limits.
     /// </summary>
+    internal static string NotAvailableMessage(string name) =>
+        $"McpConfiguration '{name}' is not available to this pipeline. The pipeline needs a 'Uses' " +
+        $"association to the {ModelId}/{TypeName} entity with the well-known name '{name}'; a new or " +
+        "changed configuration takes effect after the pipeline is redeployed.";
+
     internal static McpConfigurationSettings? TryRead(IGlobalConfiguration globalConfiguration, string name,
         out string? problem)
     {
         problem = null;
         if (!globalConfiguration.IsDefined(name))
         {
-            problem = $"McpConfiguration '{name}' is not available to this pipeline. The pipeline needs a 'Uses' " +
-                      $"association to the {ModelId}/{TypeName} entity with the well-known name '{name}'; a new or " +
-                      "changed configuration takes effect after the pipeline is redeployed.";
+            problem = NotAvailableMessage(name);
             return null;
         }
 

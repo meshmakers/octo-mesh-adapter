@@ -276,18 +276,43 @@ internal sealed class LlmMcpSession(
                 nodeContext.Debug($"MCP tools/list response body: {responseText}");
             }
 
-            // Parse SSE response — look for JSON-RPC result in the event stream
-            var jsonRpcResponse = ExtractJsonRpcFromSse(responseText);
-            if (jsonRpcResponse == null)
+            // An answer that is not MCP gets one warning with the reason: the status or the shape, never the body
+            // or a header (the body of a wrong endpoint can echo the request).
+            var host = Uri.TryCreate(url, UriKind.Absolute, out var endpoint) ? endpoint.Host : "the MCP server";
+            if (!response.IsSuccessStatusCode)
             {
-                nodeContext.Warning($"Could not parse MCP tools/list response. Raw: {LogExcerpt(responseText, 200, nodeContext)}");
+                nodeContext.Warning($"MCP tools/list at {host} answered HTTP {(int)response.StatusCode}; no tools " +
+                                    "loaded. Check the server URL and the credentials of the configuration.");
                 return null;
             }
 
-            var doc = JsonSerializer.Deserialize<JsonElement>(jsonRpcResponse);
-            if (!doc.TryGetProperty("result", out var result) ||
-                !result.TryGetProperty("tools", out var tools))
+            // Parse SSE response — look for JSON-RPC result in the event stream
+            var jsonRpcResponse = ExtractJsonRpcFromSse(responseText);
+            JsonElement doc;
+            try
             {
+                doc = jsonRpcResponse == null ? default : JsonSerializer.Deserialize<JsonElement>(jsonRpcResponse);
+            }
+            catch (JsonException)
+            {
+                doc = default;
+            }
+
+            if (doc.ValueKind != JsonValueKind.Object)
+            {
+                nodeContext.Warning($"MCP tools/list at {host} answered HTTP {(int)response.StatusCode}, but not a " +
+                                    "JSON-RPC response; no tools loaded. Check that the server URL is the MCP endpoint.");
+                return null;
+            }
+
+            if (!doc.TryGetProperty("result", out var result) ||
+                !result.TryGetProperty("tools", out var tools) || tools.ValueKind != JsonValueKind.Array)
+            {
+                var reason = doc.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object &&
+                             error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number
+                    ? $"a JSON-RPC error (code {code.GetRawText()})"
+                    : "a JSON-RPC response without a tool list";
+                nodeContext.Warning($"MCP tools/list at {host} answered {reason}; no tools loaded.");
                 return null;
             }
 

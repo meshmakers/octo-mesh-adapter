@@ -317,10 +317,13 @@ public class AnthropicAiQueryNodeMcpTokenMaskingTests
         Assert.Equal(2, _http.McpRequests);
         Assert.All(_http.Credentials, credential => Assert.Equal("Bearer " + LongToken, credential));
         var logged = EverythingLogged();
-        // Both excerpts were logged, each with the mask where the token stood.
+        // The handshake excerpt was logged with the mask where the token stood; the tool list names only its
+        // status, never its body.
         var maskedBody = $"The credential 'Bearer {PipelineSecretRegistry.Mask}' was rejected.";
         Assert.Contains("MCP initialize failed: " + maskedBody, logged);
-        Assert.Contains("Could not parse MCP tools/list response. Raw: " + maskedBody, logged);
+        Assert.Contains("MCP tools/list at ", logged);
+        Assert.Contains(" answered HTTP 401; no tools loaded.", logged);
+        Assert.DoesNotContain("tools/list response. Raw", logged);
         AssertNoPartOfTheLongTokenIn(logged);
         AssertMasked(nodeContext, LongToken);
         Assert.DoesNotContain(LongTokenPayloadPart, dataContext.Get<JsonNode>("$")!.ToJsonString());

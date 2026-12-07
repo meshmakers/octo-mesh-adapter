@@ -115,6 +115,12 @@ internal sealed record LlmQueryOptions
     /// </summary>
     public bool TemperatureIsOptional { get; init; }
 
+    /// <summary>
+    ///     The node's provider option as text (<c>LlmQuery@1</c>); its failure messages then name the model and the
+    ///     provider. <c>null</c> keeps the Claude wording of <c>AnthropicAiQuery@1</c>.
+    /// </summary>
+    public string? ProviderName { get; init; }
+
     /// <summary>Whether a failed query is logged and the pipeline continues.</summary>
     public bool ContinueOnError { get; init; }
 

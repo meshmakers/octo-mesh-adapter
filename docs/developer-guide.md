@@ -1239,8 +1239,17 @@ Differences to `AnthropicAiQuery@1`:
   own `LlmMcpSession` (own token, own MCP session id) and offers the tools in **ceiling ∩ node `mcpToolNames`** (no
   node list = the whole ceiling; names case-insensitive). A configuration is used only when it is really an
   McpConfiguration (type checked, fail-closed: a configuration of another or unknown type is no ceiling) and gets no
-  MCP call, with one warning naming it and the reason, when it is missing, has no `ServerUrl`, allows no tools, allows none of the node's `mcpToolNames`, or when the node runs with `identity: Caller` and
-  `AllowCallerDelegation` is false or no service account is set. The `AccessToken` is registered as a secret of the
+  MCP call, with one warning naming it and the reason, when it has no `ServerUrl`, allows no tools (`AllowAllTools`
+  false and `AllowedToolNames` empty: the form cannot check that pair), allows none of the node's `mcpToolNames`, or
+  when the node runs with `identity: Caller` and `AllowCallerDelegation` is false or no service account is set
+  (delegation exchanges the caller's token through the configuration's service account, so it needs one). With
+  `AllowAllTools` true a stored `AllowedToolNames` is ignored. A name the pipeline does not know (no such
+  configuration, or no 'Uses' association) is a configuration error: the run fails before any MCP or model call,
+  like a missing AiConfiguration, and `continueOnError` logs it as error instead. A `tools/list` answer that is not
+  MCP gets one warning naming the host and the HTTP status, "not a JSON-RPC response" or the JSON-RPC error code,
+  never the body or a header (`Internal/LlmMcpSession`, also for `AnthropicAiQuery@1`). The failure messages of
+  `LlmQuery@1` (empty answer, no text, tool rounds exceeded) name the model and the provider
+  (`LlmQueryOptions.ProviderName`); `AnthropicAiQuery@1` keeps "Claude". The `AccessToken` is registered as a secret of the
   execution before anything is logged, and `McpConfigurationSettings.ToString` leaves it out. **Collisions:** a tool name that more than one server offers is offered on every
   one of them as `{configurationName}__{toolName}` (the configuration name reduced to letters, digits, `_` and `-`);
   a call of that name goes to its own server with the original tool name (`Internal/McpToolSet`). A prefixed name over

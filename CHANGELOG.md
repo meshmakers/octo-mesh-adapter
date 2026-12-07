@@ -12,8 +12,14 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   set fails the run; caller delegation only when `AllowCallerDelegation` is true and a service account is set) and the tenant admin's tool ceiling (`AllowAllTools` or `AllowedToolNames`; false
   with an empty list = no tools). The node's `mcpToolNames` narrows across all servers and can never widen a ceiling; a
   tool name several servers offer is offered as `{configurationName}__{toolName}`; a tool call outside the offered set
-  is refused, logged and never reaches a server. A configuration that is missing, of another type, without URL, or
-  that refuses delegation gets no MCP call and one warning. Without `mcpConfigurationNames` the legacy
+  is refused, logged and never reaches a server. A name the pipeline does not know (no such configuration or no
+  'Uses' association) fails the run before any MCP or model call, like a missing AiConfiguration (`continueOnError`
+  applies). A configuration of another type, without URL, allowing no tools (`AllowAllTools` off and an empty
+  `AllowedToolNames`) or refusing delegation gets no MCP call and one warning; with `AllowAllTools` on a stored
+  `AllowedToolNames` is ignored. A `tools/list` answer that is not MCP (HTTP error status, no JSON-RPC, a JSON-RPC
+  error) gets one warning naming the host and the status or reason, never the body or a header (also for
+  `AnthropicAiQuery@1`, whose warning carried a body excerpt). `LlmQuery@1` failure messages name the model and the
+  provider instead of Claude (`AnthropicAiQuery@1` keeps its wording). Without `mcpConfigurationNames` the legacy
   `mcpServerUrl` / `mcpServiceAccountConfigName` / `mcpToolNames` path is unchanged; with both set a warning names the
   ignored legacy settings.
 

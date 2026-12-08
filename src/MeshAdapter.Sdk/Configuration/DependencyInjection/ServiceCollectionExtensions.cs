@@ -232,7 +232,8 @@ public static class ServiceCollectionExtensions
         // AB#9824: pipeline nodes read runtime entities directly through the engine, past the asset repository's
         // query guard. The read guard logs one warning per execution and node and counts
         // octo.engine.runtime_read.unbounded for every read without take or with take above
-        // RuntimeReadGuard:MaxTake (helm runtimeReadGuard.mode / maxTake). It never changes a read.
+        // RuntimeReadGuard:MaxTake (helm runtimeReadGuard.mode / maxTake). It never changes a read. AB#8911: it also
+        // registers RuntimeReadCapPolicy (DefaultTake, MaxResultTake, Enforce; unset by default), which RtReadPaging asks.
         // Bound from the host's IConfiguration when it has one (every service host does; a bare test container does
         // not, and BindConfiguration would then fail every resolve of the guard and with it the tenant context). An
         // unbindable value surfaces in the guard as one warning (event 41002) and the guard runs as Warn.

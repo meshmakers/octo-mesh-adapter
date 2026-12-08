@@ -6,6 +6,19 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Fixed
 
+- AB#10636 Fix (security): no adapter log line names a subject (`sub`) any more: the leased execution of a verified
+  caller names its client id, the channel caller binder and the e-mail, EntraID and phone directories name the trust and
+  role count only, the subject lookup no longer names an unresolved id, the service-account identity line drops the
+  subject, the cross-tenant proof request's text names the client instead of the subject, and the pipeline node
+  messages of `ResolveNotificationChannel@1` and `WriteVerifiedCaller@1` no longer name the user's id. The notification
+  nodes name a recipient by e-mail, user name or `preference <rtId>`, never the subject id (also the "recipient no
+  longer exists" error, which now reads "The user of recipient '<preference rtId>' …"); `PrepareNotification@1` and
+  the takeover warning and event of `CommitNotificationState@1` share one label (`PrepareNotificationNode.RecipientLabel`),
+  so one recipient has one name. The preferred-channel resolver names only the binding id (a user's runtime id is its
+  subject), and a failed event write no longer logs the event text. Tests: `NoSubjectLogLineTests`,
+  `NoSubjectNodeMessageTests` (every `ResolveNotificationChannel@1` message, `WriteVerifiedCaller@1`, the
+  `CommitNotificationState@1` takeover), `ServiceAccountTokenServiceTests` (identity line),
+  `LeasedPipelineWorkItemFailureKindTests`, `NotificationEngineNodesIntegrationTests`.
 - **AB#10592** (security) — pipeline sessions carry the client id of the acting token: a verified bearer
   caller's (`VerifiedPrincipal.ClientId`, set by `FromHttpRequest`), the service account's
   (`ServiceAccountIdentity.ClientId`) and the cross-tenant proofs'. The engine's write-guard log lines name the client,

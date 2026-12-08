@@ -64,8 +64,8 @@ internal sealed class PhoneVerifiedCallerDirectory(
             record.PreferredChannel);
 
         logger.LogDebug(
-            "[{TenantId}] Resolved phone sender to caller '{SubjectId}' with {RoleCount} role(s) (enrollment {Enrollment}, message {Message} ⇒ effective {Effective})",
-            tenantId, principal.SubjectId, principal.Roles.Count, record.EnrollmentTrust,
+            "[{TenantId}] Resolved phone sender to a verified caller with {RoleCount} role(s) (enrollment {Enrollment}, message {Message} ⇒ effective {Effective})",
+            tenantId, principal.Roles.Count, record.EnrollmentTrust,
             sender.MessageTrust, effectiveTrust);
 
         return new ResolvedCaller(principal, effectiveTrust);

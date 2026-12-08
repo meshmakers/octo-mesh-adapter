@@ -133,7 +133,8 @@ internal class PrepareNotificationNode(
 
         var stateRtId = state?.RtId;
         DateTime? lease = null;
-        var recipientLabel = preference.SubjectId;
+        // The label reaches log lines and events: it never falls back to the subject id.
+        var recipientLabel = PreferenceLabel(preference);
 
         try
         {
@@ -229,10 +230,10 @@ internal class PrepareNotificationNode(
             if (recipientUser == null)
             {
                 throw MeshAdapterPipelineExecutionException.NotificationRecipientMissing(nodeContext, subscriptionName,
-                    preference.SubjectId);
+                    preference.RtId.ToString());
             }
 
-            recipientLabel = RecipientLabel(recipientUser);
+            recipientLabel = RecipientLabel(recipientUser, preference);
             if (NotificationDigest.HasOlderTwin(AsRecipient(preference), recipients.Select(AsRecipient)))
             {
                 throw MeshAdapterPipelineExecutionException.NotificationRecipientDuplicate(nodeContext, subscriptionName,
@@ -364,10 +365,25 @@ internal class PrepareNotificationNode(
             new RtEntityId(SystemNotificationCkIds.RtCkNotificationSubscriptionTypeId, subscription.RtId));
     }
 
-    private static string RecipientLabel(SubjectChannelRecord user) =>
-        !string.IsNullOrWhiteSpace(user.Email) ? user.Email
-        : !string.IsNullOrWhiteSpace(user.Name) ? user.Name
-        : user.SubjectId;
+    /// <summary>
+    /// Names a recipient in log lines, warnings and events: e-mail, then user name, then the notification
+    /// preference rtId — never the user's subject id.
+    /// </summary>
+    internal static string RecipientLabel(SubjectChannelRecord user, RtNotificationPreference preference) =>
+        RecipientLabel(user, preference.RtId.ToString());
+
+    /// <summary>
+    /// The one recipient label of the notification nodes (<c>PrepareNotification@1</c> and
+    /// <c>CommitNotificationState@1</c>): e-mail, then user name, then <c>preference &lt;rtId&gt;</c> when the
+    /// user is unknown or has neither — never the user's subject id.
+    /// </summary>
+    internal static string RecipientLabel(SubjectChannelRecord? user, string preferenceRtId) =>
+        user?.Email is { } email && !string.IsNullOrWhiteSpace(email) ? email
+        : user?.Name is { } name && !string.IsNullOrWhiteSpace(name) ? name
+        : $"preference {preferenceRtId}";
+
+    internal static string PreferenceLabel(RtNotificationPreference preference) =>
+        RecipientLabel(null, preference.RtId.ToString());
 
     private async Task<TimeZoneInfo> ResolveTimeZoneAsync(INodeContext nodeContext, RtNotificationSubscription subscription,
         RtNotificationPreference preference, string recipientLabel)

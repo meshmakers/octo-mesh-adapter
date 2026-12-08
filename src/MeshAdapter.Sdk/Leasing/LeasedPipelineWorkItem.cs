@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Runtime.Contracts;
 using System.Text.Json.Nodes;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
@@ -125,8 +126,8 @@ internal sealed class LeasedPipelineWorkItem(
         if (options.VerifiedPrincipal is not null && string.IsNullOrEmpty(options.CallerAccessToken))
         {
             logger.LogInformation(
-                "Leased execution '{PipelineExecutionId}' runs as '{Subject}' without a delegation token",
-                pipelineExecutionId, options.VerifiedPrincipal.SubjectId);
+                "Leased execution '{PipelineExecutionId}' runs as the verified caller of client '{ClientId}' without a delegation token",
+                pipelineExecutionId, RtLoggableCaller.ClientName(options.VerifiedPrincipal.ClientId));
         }
 
         logger.LogInformation(

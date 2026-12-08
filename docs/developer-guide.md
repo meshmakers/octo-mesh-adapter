@@ -2545,12 +2545,27 @@ A pipeline runs with system rights and reads the repository directly, so the Gra
 ### RuntimeReadGuardOptions
 
 **Configuration Section**: `"RuntimeReadGuard"` (engine-mongodb, registered by the adapter with `AddRuntimeReadGuard`; helm
-`runtimeReadGuard.mode` / `runtimeReadGuard.maxTake`)
+`runtimeReadGuard.mode` / `runtimeReadGuard.maxTake` / `runtimeReadGuard.defaultTake` / `runtimeReadGuard.maxResultTake`)
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
-| `Mode` | text | `Warn` | `Off` or `Warn`. `Warn`: a node that reads runtime entities without `take` or with a `take` above `MaxTake` logs one warning (event 41001, "Unbounded runtime-entity read") per execution and node and counts `octo.engine.runtime_read.unbounded` (labels `tenant`, `ck_type`, `node_type`, `mode`). `Off` logs and counts nothing. Any other value is logged once (event 41002) and treated as `Warn`. The read itself is never changed (env `OCTO_RUNTIMEREADGUARD__MODE`) |
+| `Mode` | text | `Warn` | `Off`, `Warn` or `Enforce` (AB#8911: `Enforce` refuses a capped node read without `take` and without `DefaultTake`, or with a `take` above `MaxResultTake` - else above `MaxTake` - with `RUNTIME_READ_UNBOUNDED`; every other read is reported as in `Warn`). `Warn`: a node that reads runtime entities without `take` or with a `take` above `MaxTake` logs one warning (event 41001, "Unbounded runtime-entity read") per execution and node and counts `octo.engine.runtime_read.unbounded` (labels `tenant`, `ck_type`, `node_type`, `mode`). `Off` logs and counts nothing. Any other value is logged once (event 41002) and treated as `Warn`. The guard itself never changes a read; only `DefaultTake` / `MaxResultTake` do (env `OCTO_RUNTIMEREADGUARD__MODE`) |
 | `MaxTake` | int | `1000` | Largest `take` that counts as bounded; `int.MaxValue` is unbounded (env `OCTO_RUNTIMEREADGUARD__MAXTAKE`); helm fails the render for a `runtimeReadGuard.maxTake` that is not a whole number of at least 1 |
+| `DefaultTake` | int | unset | AB#8911: take of a capped node read without `take`; the result may be incomplete and warning 41003 says so. Unset keeps the whole result (env `OCTO_RUNTIMEREADGUARD__DEFAULTTAKE`, rendered only when set) |
+| `MaxResultTake` | int | unset | AB#8911: largest `take` of a capped node read; a higher `take` is cut in `Warn` (warning 41003) and refused in `Enforce`. In `Warn` a read without `take` is cut only by `DefaultTake`; under `targetTenants` the limit applies per tenant. Not `MaxTake`, which stays the guard's bound and the page size (env `OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE`, rendered only when set) |
+
+**Read cap (AB#8911).** Capped node reads: `GetRtEntitiesByType@1` (by type, per tenant under `targetTenants`) and
+`GetQueryById@1` (simple runtime queries). `RtReadPaging` asks the engine's
+`RuntimeReadCapPolicy` before it pages, so the pages never sum beyond the capped take; a refusal throws
+`RuntimeReadUnboundedException` (`RUNTIME_READ_UNBOUNDED`, naming node type, node path, CK type, take and limit) before
+anything is read, and the execution fails with it. Not capped: `GetRtEntitiesByWellKnownName@1` (its read is bounded by the names it resolves, and a cut result would
+turn existing names into insert operations, `RtReadPaging.ReadAsync(applyCap: false)`), interface reads
+(`ckInterfaceId`, take required),
+aggregation queries (AB#10603), `GetAssociationTargets@1` (no `take` option yet) and the internal reads of other nodes
+(warn-only through the guard). Rollout: switch caps on for an environment only after the evidence showed which pipelines
+are affected and those got an explicit take - information event 41101 (`MeshAdapter.PagedRuntimeRead`: node, tenant, CK type, total, pages; logged at level Information) names every capped node read that returned more than `MaxTake` entities - a cap of at least `MaxTake` affects only those (the guard's warning 41001 does not fire for the paged node reads) - `Warn` everywhere, then `defaultTake`/`maxResultTake` per
+environment, `Enforce` last; each switch is a values change with the usual go. A take of at most 1000 with paging
+(`skip`) is the recommended page size.
 
 Detection sits in the engine's runtime reads, so every node is covered, including future ones; reads outside a pipeline
 are reported with node type `unknown`, at most once per tenant, CK type and hour. Details:

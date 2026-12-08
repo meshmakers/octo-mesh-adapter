@@ -15,7 +15,10 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.MeshAdapter;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Extract;
+using Meshmakers.Octo.Runtime.Engine.MongoDb.RuntimeQueries;
+using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace MeshAdapter.Sdk.Tests.Nodes.Extract;
 
@@ -231,6 +234,56 @@ public class GetRtEntitiesByWellKnownNameTypeNodeTests : SessionNodeTestBase
 
         Assert.Equal([(0, 1000), (1000, 1000), (2000, 1000)], calls);
         Assert.Equal(all[^1].RtId.ToString(), dataContext.Get<JsonObject>("$.items[0]")!["rtId"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("Warn")]
+    [InlineData("Enforce")]
+    public async Task ReadCap_NeverCutsTheRead_SoNoExistingNameBecomesAnInsert(string mode)
+    {
+        // AB#8911 (review finding): with DefaultTake 3 / MaxResultTake 5 a cut read would miss wk-12 and, with
+        // GenerateInsertOperation, write it as an Insert with a new RtId (a duplicate). The node is exempt from the cap.
+        var all = Enumerable.Range(1, 12)
+            .Select(i => new RtEntity(TestRtCkTypeId, new OctoObjectId(i.ToString("x24"))) { RtWellKnownName = $"wk-{i}" })
+            .ToList();
+        var calls = new List<(int? Skip, int? Take)>();
+        IResultSet<RtEntity> Slice(int? skip, int? take)
+        {
+            calls.Add((skip, take));
+            var page = all.Skip(skip ?? 0).Take(take ?? int.MaxValue).ToList();
+            return new ResultSet<RtEntity>(page, all.Count, null, null);
+        }
+
+        A.CallTo(() => TenantRepository.GetRtEntitiesByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
+                A<RtEntityQueryOptions>._, A<int?>._, A<int?>._))
+            .ReturnsLazily((IOctoSession _, RtCkId<CkTypeId> _, RtEntityQueryOptions _, int? skip, int? take) =>
+                Task.FromResult(Slice(skip, take)));
+        A.CallTo(() => TenantRepository.GetRtEntitiesByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
+                A<RtEntityQueryOptions>._, A<int?>._, A<int?>._, A<bool>._))
+            .ReturnsLazily((IOctoSession _, RtCkId<CkTypeId> _, RtEntityQueryOptions _, int? skip, int? take,
+                bool _) => Task.FromResult(Slice(skip, take)));
+
+        var options = new RuntimeReadGuardOptions { Mode = mode, DefaultTake = 3, MaxResultTake = 5 };
+        using var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection().AddMetrics()
+            .BuildServiceProvider();
+        var meters = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
+            .GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>(services);
+        var paging = new RtReadPaging(() => 4, NullLogger.Instance,
+            RuntimeReadCapPolicy.Create(() => options, NullLogger.Instance, meters));
+
+        var config = DefaultConfig();
+        config.GenerateInsertOperation = true;
+        var input = new JsonObject { ["items"] = new JsonArray { new JsonObject { ["name"] = "wk-12" } } };
+        using var doc = JsonDocument.Parse(input.ToJsonString());
+        using var dataContext = new DataContextImpl(doc.RootElement);
+        var (nodeContext, next) = PrepareNode(dataContext, config, "GetRtEntitiesByWellKnownName");
+
+        await new GetRtEntitiesByWellKnownNameTypeNode(next, EtlContext, CkCache, paging)
+            .ProcessObjectAsync(dataContext, nodeContext);
+
+        var item = dataContext.Get<JsonObject>("$.items[0]")!;
+        Assert.Equal(all[^1].RtId.ToString(), item["rtId"]!.GetValue<string>());
+        Assert.Equal(12, calls.Sum(c => c.Take ?? 0));
     }
 
     private static (INodeContext nodeContext, NodeDelegate next) PrepareNode<TConfig>(

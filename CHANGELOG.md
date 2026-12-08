@@ -4,6 +4,26 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Added
+
+- AB#8911 (Feature AB#8793): operators can cap the runtime reads of `GetRtEntitiesByType@1` (by type, also per tenant
+  under `targetTenants`) and `GetQueryById@1` (simple runtime queries). Configuration
+  `RuntimeReadGuard`: `Mode` `Off` | `Warn` | `Enforce`, new `DefaultTake` and `MaxResultTake` (helm
+  `runtimeReadGuard.defaultTake` / `runtimeReadGuard.maxResultTake`, rendered as `OCTO_RUNTIMEREADGUARD__DEFAULTTAKE` /
+  `__MAXRESULTTAKE` only when set; a value that is not a whole number of at least 1 fails the render). Shipped defaults
+  are unchanged (`Warn`, no caps): every result stays complete. With `DefaultTake` a read without take uses it; with
+  `MaxResultTake` a higher take is cut in `Warn`; both log warning 41003 once per execution and node and count
+  `octo.engine.runtime_read.unbounded` with `mode=capped`. In `Enforce` a read without take (and without
+  `DefaultTake`) or above `MaxResultTake` (else `MaxTake`) fails the node with `RUNTIME_READ_UNBOUNDED` (node type,
+  path, CK type, take, limit) before anything is read, counted with `mode=enforce`. The cap is decided before paging,
+  so pages never sum beyond it. Not capped: `GetRtEntitiesByWellKnownName@1` (bounded by the names it resolves; a cut
+  result would turn existing names into insert operations), interface reads, aggregation queries,
+  `GetAssociationTargets@1` (no take option) and internal reads of other nodes. `MaxResultTake` is a new name on purpose: `MaxTake` stays the guard's
+  bound and page size, which the chart renders on every cluster. Rollout: Warn everywhere, caps per environment after
+  the affected pipelines (information event 41101 names the node reads above `MaxTake`) got an explicit take, Enforce last; each a separate values change. Needs
+  octo-construction-kit-engine-mongodb with `RuntimeReadCapPolicy`. Tests: `RtReadPagingCapTests`,
+  `tests/chart/test-chart.sh`.
+
 ### Fixed
 
 - AB#10031 Fix: the LLM golden-request unit tests pass on Windows, and the default `JsonFormatSample` of

@@ -32,7 +32,9 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Common;
 ///     <para>
 ///         Large totals stay visible: a read that needed more than one page logs one information event
 ///         (<see cref="PagedReadEvent" />) with node, tenant, CK type, total and pages. It is not the guard's warning;
-///         a cap on the total stays with AB#8911.
+///         the cap on the total (AB#8911) is decided before the read by <see cref="RuntimeReadCapPolicy" />
+///         (<see cref="ApplyCap" />): <c>RuntimeReadGuard:DefaultTake</c>, <c>RuntimeReadGuard:MaxResultTake</c> and mode
+///         <c>Enforce</c>; unset (default) it changes nothing.
 ///     </para>
 /// </summary>
 public sealed class RtReadPaging
@@ -49,18 +51,24 @@ public sealed class RtReadPaging
 
     private readonly Func<int> _pageSize;
     private readonly ILogger _logger;
+    private readonly RuntimeReadCapPolicy? _capPolicy;
 
-    /// <summary>Creates the paging with the page size of the adapter's read guard options.</summary>
-    public RtReadPaging(IOptionsMonitor<RuntimeReadGuardOptions> options, ILogger<RtReadPaging> logger)
-        : this(() => options.CurrentValue.MaxTake, logger)
+    /// <summary>
+    ///     Creates the paging with the page size of the adapter's read guard options and, when the host registered it
+    ///     (<c>AddRuntimeReadGuard</c>), the read cap of AB#8911.
+    /// </summary>
+    public RtReadPaging(IOptionsMonitor<RuntimeReadGuardOptions> options, ILogger<RtReadPaging> logger,
+        RuntimeReadCapPolicy? capPolicy = null)
+        : this(() => options.CurrentValue.MaxTake, logger, capPolicy)
     {
     }
 
-    /// <summary>Creates the paging with a page size source (tests).</summary>
-    internal RtReadPaging(Func<int> pageSize, ILogger logger)
+    /// <summary>Creates the paging with a page size source and an optional cap (tests).</summary>
+    internal RtReadPaging(Func<int> pageSize, ILogger logger, RuntimeReadCapPolicy? capPolicy = null)
     {
         _pageSize = pageSize;
         _logger = logger;
+        _capPolicy = capPolicy;
     }
 
     /// <summary>The largest take of one read: <c>RuntimeReadGuard:MaxTake</c>, or 1000 when it is below 1.</summary>
@@ -102,7 +110,10 @@ public sealed class RtReadPaging
     }
 
     /// <summary>
-    ///     Reads a result of runtime entities (or graph items) in pages.
+    ///     Reads a result of runtime entities (or graph items) in pages. AB#8911: the caller's take is first decided by
+    ///     the read cap (<see cref="RuntimeReadCapPolicy" />, when registered): the read then runs with the capped take
+    ///     (default or maximum), so the pages never sum beyond it, or it is refused in mode Enforce with
+    ///     <see cref="RuntimeReadUnboundedException" /> before anything is read.
     /// </summary>
     /// <param name="skip">The caller's skip, or null.</param>
     /// <param name="take">The caller's take, or null for all.</param>
@@ -112,9 +123,18 @@ public sealed class RtReadPaging
     ///     first page). A counting read returns the total in <see cref="IResultSet{TDocument}.TotalCount" />.
     /// </param>
     /// <param name="signal">Who reads what, for the paged-read event.</param>
+    /// <param name="applyCap">
+    ///     False for a read whose result is bounded by its input and must never be cut: <c>GetRtEntitiesByWellKnownName@1</c>
+    ///     reads exactly the entities of the names it was given, and a cut result would turn the missing ones into insert
+    ///     operations (duplicates). Such a read is paged as before, but neither capped nor refused.
+    /// </param>
     public async Task<IResultSet<TEntity>> ReadAsync<TEntity>(int? skip, int? take, RtEntityQueryOptions queryOptions,
-        Func<int?, int?, bool, Task<IResultSet<TEntity>>> readPage, PagedReadSignal signal)
+        Func<int?, int?, bool, Task<IResultSet<TEntity>>> readPage, PagedReadSignal signal, bool applyCap = true)
     {
+        if (applyCap)
+        {
+            take = ApplyCap(take, signal);
+        }
         if (!NeedsPaging(take))
         {
             return await readPage(skip, take, true);
@@ -347,6 +367,28 @@ public sealed class RtReadPaging
         }
 
         return merged;
+    }
+
+    /// <summary>
+    ///     The take the read runs with after the read cap of AB#8911: unchanged without a cap policy or when it leaves
+    ///     the take alone, the default or maximum when it caps; throws <see cref="RuntimeReadUnboundedException" /> when
+    ///     it refuses (mode Enforce).
+    /// </summary>
+    internal int? ApplyCap(int? take, PagedReadSignal signal)
+    {
+        if (_capPolicy is null)
+        {
+            return take;
+        }
+
+        var decision = _capPolicy.Apply(signal.TenantId, signal.CkTypeId, signal.NodeType, signal.NodePath, take);
+        return decision.Outcome switch
+        {
+            RuntimeReadCapOutcome.Refused => throw new RuntimeReadUnboundedException(signal.NodeType, signal.NodePath,
+                signal.CkTypeId, take, decision.Limit),
+            RuntimeReadCapOutcome.Capped => decision.Take,
+            _ => take
+        };
     }
 
     private void Report(PagedReadSignal signal, long totalCount, int pages, int pageSize)

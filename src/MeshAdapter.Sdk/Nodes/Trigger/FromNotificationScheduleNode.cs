@@ -55,9 +55,12 @@ internal class FromNotificationScheduleNode(IEventHubControl eventHubControl) : 
                 }
                 catch (Exception ex)
                 {
-                    context.NodeContext.Warning(
-                        "[{TenantId}] Notification run failed for preference '{PreferenceRtId}': {Error}",
-                        message.TenantId, message.PreferenceRtId, ex.Message);
+                    if (!ex.IsFailedOnPurpose())
+                    {
+                        context.NodeContext.Warning(
+                            "[{TenantId}] Notification run failed for preference '{PreferenceRtId}': {Error}",
+                            message.TenantId, message.PreferenceRtId, ex.Message);
+                    }
                 }
                 finally
                 {

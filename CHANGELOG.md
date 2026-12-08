@@ -78,6 +78,14 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Added
 
+- AB#9941: a run the SDK node `Fail@1` ends on purpose is an expected outcome here too: the adapter logs the
+  orchestrator's one warning line with node path and message and nothing at error level. The trigger context,
+  `HttpRequestService`, both HTTP triggers, the leased run and every trigger that logs a failed run go through the SDK's
+  `PipelineRunFailureLogging`. The execution is still reported `Failed` with the message, an HTTP route still answers
+  500 with it in `errorMessage`, and a leased run still releases with it and the failure kind `Failed`.
+  A leased run also keeps the `OutputData` set before the failure, as a dedicated adapter does. `FromSignal@1` and
+  `FromMicrosoftGraph@1` count such a batch as processed (no error status line, no 30 s error back-off), and
+  `FromTeamsBot@1` reports `last activity failed on purpose: <message>` instead of an error line.
 - `DeployPipeline@1` deploys through the CK method `System.Communication/Pipeline.Deploy-1` when the adapter knows its
   asset repository (`Adapter:AssetRepositoryServicesUri`, chart value `assetRepositoryServiceUri`, AB#9563); without it
   the REST call stays exactly as before (per adapter, no global flag; one INFO line at startup names the path). A

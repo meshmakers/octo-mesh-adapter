@@ -6,11 +6,14 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Fixed
 
-- AB#10031 Fix (tests): the LLM golden-request unit tests pass on Windows. The multi-line `JsonFormatSample` and
-  `JsonSchema` of `AnthropicAiQueryGoldenScenario` are raw string literals, which take the line ends of the source file;
-  a Windows checkout with `core.autocrlf` made them `\r\n`, so the request bodies grew by 6 and 16 bytes. They are now
-  normalised to `\n`, as a pipeline configuration read from YAML always is; the request text the nodes build was already
-  host-independent. `.gitattributes` pins the recorded golden files to LF. The byte-exact comparison is unchanged.
+- AB#10031 Fix: the LLM golden-request unit tests pass on Windows, and the default `JsonFormatSample` of
+  `AnthropicAiQuery@1` has `\n` line ends on every build host. A raw string literal takes the line ends of the source
+  file, and a Windows checkout with `core.autocrlf` makes them `\r\n`. In the tests, the multi-line `JsonFormatSample` and
+  `JsonSchema` of `AnthropicAiQueryGoldenScenario` therefore grew the request bodies by 6 and 16 bytes. They are now
+  normalised to `\n`, as a pipeline configuration read from YAML always is. In the product, the node's default sample
+  (used when a pipeline sets none) is normalised the same way, so a build from a Windows checkout sends the same prompt
+  bytes as the Linux build. The CI packages are unchanged. Test: `AnthropicAiQueryConfigurationTests`. `.gitattributes`
+  pins the recorded golden files to LF. The byte-exact comparison is unchanged.
 
 - AB#10636 Fix (security): no adapter log line names a subject (`sub`) any more: the leased execution of a verified
   caller names its client id, the channel caller binder and the e-mail, EntraID and phone directories name the trust and

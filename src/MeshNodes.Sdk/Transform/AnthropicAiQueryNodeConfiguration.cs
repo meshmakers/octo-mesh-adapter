@@ -302,7 +302,7 @@ public record AnthropicAiQueryNodeConfiguration : SourceTargetPathNodeConfigurat
     /// </summary>
     /// <remarks>
     ///     The default is normalised to "\n": a raw string literal takes the line ends of the source file, so a
-    ///     build from a Windows checkout (core.autocrlf) would otherwise send "\r\n" in the prompt (AB#10031).
+    ///     build from a Windows checkout (core.autocrlf) would otherwise send "\r\n" in the prompt.
     /// </remarks>
     [PropertyGroup("Output", 3, "code")]
     public string JsonFormatSample { get; set; } = """

@@ -65,7 +65,7 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
             ContinueOnError = true,
             // Multi-line strings that reach the request text are normalised to "\n": a raw string literal
             // takes the line ends of the source file, which a Windows checkout (core.autocrlf) makes "\r\n",
-            // while a pipeline configuration read from YAML always carries "\n" (AB#10031).
+            // while a pipeline configuration read from YAML always carries "\n".
             JsonFormatSample = """
                                {
                                  "invoiceNumber": "RE-2026-0815",

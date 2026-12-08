@@ -9,7 +9,7 @@ public class AnthropicAiQueryConfigurationTests
     public void DefaultJsonFormatSample_HasTheSameLineEndsOnEveryBuildHost()
     {
         // The default is a raw string literal; a build from a Windows checkout (core.autocrlf) gave it "\r\n",
-        // so a pipeline without its own sample sent other prompt bytes than one built on Linux (AB#10031).
+        // so a pipeline without its own sample sent other prompt bytes than one built on Linux.
         var sample = new AnthropicAiQueryNodeConfiguration().JsonFormatSample;
 
         Assert.DoesNotContain('\r', sample);

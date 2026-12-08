@@ -1,0 +1,3 @@
+# Recorded wire transcripts of the LLM golden-request tests are byte-exact LF files on every
+# checkout (AB#10031); core.autocrlf would otherwise give them CRLF on Windows.
+tests/MeshAdapter.Sdk.Tests/Resources/GoldenRequests/** text eol=lf

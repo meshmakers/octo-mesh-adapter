@@ -63,12 +63,15 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
             Temperature = 0.1,
             ResponseFormat = "json",
             ContinueOnError = true,
+            // Multi-line strings that reach the request text are normalised to "\n": a raw string literal
+            // takes the line ends of the source file, which a Windows checkout (core.autocrlf) makes "\r\n",
+            // while a pipeline configuration read from YAML always carries "\n" (AB#10031).
             JsonFormatSample = """
                                {
                                  "invoiceNumber": "RE-2026-0815",
                                  "grossTotal": 1190.00
                                }
-                               """,
+                               """.ReplaceLineEndings("\n"),
             TargetPath = "$.ai.result"
         };
 
@@ -172,7 +175,7 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
                   },
                   "required": ["title", "facts"]
                 }
-                """,
+                """.ReplaceLineEndings("\n"),
             MaxJsonRepairAttempts = 1,
             UsageOutputPath = "$.usage",
             CacheSource = true,

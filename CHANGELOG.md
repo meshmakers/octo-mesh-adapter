@@ -6,6 +6,12 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Fixed
 
+- AB#10031 Fix (tests): the LLM golden-request unit tests pass on Windows. The multi-line `JsonFormatSample` and
+  `JsonSchema` of `AnthropicAiQueryGoldenScenario` are raw string literals, which take the line ends of the source file;
+  a Windows checkout with `core.autocrlf` made them `\r\n`, so the request bodies grew by 6 and 16 bytes. They are now
+  normalised to `\n`, as a pipeline configuration read from YAML always is; the request text the nodes build was already
+  host-independent. `.gitattributes` pins the recorded golden files to LF. The byte-exact comparison is unchanged.
+
 - AB#10636 Fix (security): no adapter log line names a subject (`sub`) any more: the leased execution of a verified
   caller names its client id, the channel caller binder and the e-mail, EntraID and phone directories name the trust and
   role count only, the subject lookup no longer names an unresolved id, the service-account identity line drops the

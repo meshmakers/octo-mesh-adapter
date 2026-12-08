@@ -47,7 +47,10 @@ public record CreateUpdateInfoNodeConfiguration : SourceTargetPathNodeConfigurat
     public OctoObjectId? RtId { get; set; }
 
     /// <summary>
-    /// When true, the RtId will be generated if it is not existing when RtIdPath is set
+    /// When true, the node generates the RtId of an entity that has none: with RtIdPath when the path holds no
+    /// value, without RtIdPath for every INSERT. The generated id is the RtEntity.RtId of the update info, so a later
+    /// node (for example CreateAssociationUpdate) reads the id the entity is stored with. An UPDATE or DELETE without
+    /// RtId or RtIdPath still fails, because a generated id names no existing entity.
     /// </summary>
     [PropertyGroup("Entity", 2)]
     public bool GenerateRtId { get; set; } = false;

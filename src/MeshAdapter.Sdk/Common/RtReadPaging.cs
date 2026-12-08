@@ -123,10 +123,18 @@ public sealed class RtReadPaging
     ///     first page). A counting read returns the total in <see cref="IResultSet{TDocument}.TotalCount" />.
     /// </param>
     /// <param name="signal">Who reads what, for the paged-read event.</param>
+    /// <param name="applyCap">
+    ///     False for a read whose result is bounded by its input and must never be cut: <c>GetRtEntitiesByWellKnownName@1</c>
+    ///     reads exactly the entities of the names it was given, and a cut result would turn the missing ones into insert
+    ///     operations (duplicates). Such a read is paged as before, but neither capped nor refused.
+    /// </param>
     public async Task<IResultSet<TEntity>> ReadAsync<TEntity>(int? skip, int? take, RtEntityQueryOptions queryOptions,
-        Func<int?, int?, bool, Task<IResultSet<TEntity>>> readPage, PagedReadSignal signal)
+        Func<int?, int?, bool, Task<IResultSet<TEntity>>> readPage, PagedReadSignal signal, bool applyCap = true)
     {
-        take = ApplyCap(take, signal);
+        if (applyCap)
+        {
+            take = ApplyCap(take, signal);
+        }
         if (!NeedsPaging(take))
         {
             return await readPage(skip, take, true);

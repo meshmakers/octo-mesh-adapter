@@ -365,9 +365,9 @@
 - name: OCTO_RUNTIMEREADGUARD__MAXTAKE
   value: {{ $readGuardMaxTake | int64 | quote }}
 {{- /*
-  AB#8911 - the read cap of the node reads with a take (GetRtEntitiesByType@1, GetRtEntitiesByWellKnownName@1,
-  GetQueryById@1 simple queries): defaultTake (take of a read without take) and maxResultTake (largest total a node
-  read returns; Warn cuts, Enforce refuses with RUNTIME_READ_UNBOUNDED). Rendered only when set, so an adapter without
+  AB#8911 - the read cap of the node reads with a take (GetRtEntitiesByType@1, GetQueryById@1 simple queries; not
+  GetRtEntitiesByWellKnownName@1): defaultTake (take of a read without take) and maxResultTake (largest take of a
+  node read; Warn cuts, Enforce refuses with RUNTIME_READ_UNBOUNDED). Rendered only when set, so an adapter without
   them keeps every result; anything that is not a whole number of at least 1 fails the render.
 */}}
 {{- range $key, $env := dict "defaultTake" "OCTO_RUNTIMEREADGUARD__DEFAULTTAKE" "maxResultTake" "OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE" }}

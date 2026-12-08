@@ -157,6 +157,27 @@ public sealed class RtReadPagingCapTests : IDisposable
         Assert.Equal(6, result.Items.Count());
     }
 
+    [Theory]
+    [InlineData("Warn", null)]
+    [InlineData("Warn", 5000)]
+    [InlineData("Enforce", null)]
+    [InlineData("Enforce", 5000)]
+    public async Task ApplyCapFalse_NeverCutsNorRefuses_ButStillPages(string mode, int? take)
+    {
+        // GetRtEntitiesByWellKnownName@1: a cut result would turn the names left out into insert operations.
+        _options.Mode = mode;
+        _options.DefaultTake = 3;
+        _options.MaxResultTake = 5;
+        var all = Entities(12);
+        var calls = new List<(int? Skip, int? Take)>();
+
+        var result = await Paging(4).ReadAsync(null, take, RtEntityQueryOptions.Create(), Engine(all, calls), Signal,
+            applyCap: false);
+
+        Assert.Equal(all.Select(e => e.RtId), result.Items.Select(e => e.RtId));
+        Assert.All(calls, c => Assert.True(c.Take <= 4));
+    }
+
     private sealed class TestMeterFactory : IMeterFactory
     {
         private readonly List<Meter> _created = [];

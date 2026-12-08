@@ -144,12 +144,15 @@ runtimeReadGuard:
   # The largest take that counts as bounded (same default as the asset repository's guard) and the page size of the
   # paged node reads (AB#10354). Not a cap: results stay complete.
   maxTake: 1000
-  # AB#8911 — read cap of GetRtEntitiesByType@1, GetRtEntitiesByWellKnownName@1 and GetQueryById@1 (simple queries).
-  # Both unset by default: nothing is capped. Switch them on per environment only after the read guard's warnings
-  # showed which pipelines are affected and those got an explicit take (rollout order: Warn, then caps, Enforce last).
+  # AB#8911 — read cap of GetRtEntitiesByType@1 and GetQueryById@1 (simple queries); GetRtEntitiesByWellKnownName@1
+  # is never capped (its read is bounded by the names it resolves). Both unset by default: nothing is capped. Switch
+  # them on per environment only after the evidence showed which pipelines are affected - the information event
+  # 41101 (MeshAdapter.PagedRuntimeRead) names every node read that returned more than maxTake entities - and those
+  # got an explicit take (rollout order: Warn, then caps, Enforce last).
   # defaultTake: the take of a node read without take (the result may be incomplete; a warning says so).
   # defaultTake: 1000
-  # maxResultTake: the largest total a node read returns; a higher take is cut in Warn and refused in Enforce.
+  # maxResultTake: the largest take a node read may have; a higher take is cut in Warn and refused in Enforce (in
+  # Warn a read without take is cut only by defaultTake; under targetTenants the limit applies per tenant).
   # maxResultTake: 1000
 
 # AB#10093: mode of the runtime engine's default writer rule in this adapter (octo-construction-kit-engine

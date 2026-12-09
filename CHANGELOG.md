@@ -51,6 +51,8 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   2000 and no `MaxResultTake` an omitted take reads at most 1000, as an explicit take may (needs
   octo-construction-kit-engine-mongodb with AB#10713). `RtReadPaging` refuses node reads without take or above the page
   size when `Enforce` is configured but the host did not register `RuntimeReadCapPolicy` (error event 41102, once).
+  The adapter validates the section at start (`RuntimeReadGuardStartupValidation`), so 41002 is logged before the
+  first read.
   Bug fix that also affects `Warn`: an unbindable `RuntimeReadGuard` section no longer fails every paged node read
   through `RtReadPaging.PageSize`; the page size is then the default 1000. Shipped defaults are unchanged (`Warn`, no
   caps). Tests: `RtReadPagingCapTests`, `RuntimeReadGuardRegistrationTests`, node tests of `GetRtEntitiesByType@1` and

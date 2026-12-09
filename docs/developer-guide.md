@@ -2599,7 +2599,8 @@ A pipeline runs with system rights and reads the repository directly, so the Gra
 | `DefaultTake` | int | unset | AB#8911: take of a capped node read without `take`; the result may be incomplete and warning 41003 says so. Unset keeps the whole result (env `OCTO_RUNTIMEREADGUARD__DEFAULTTAKE`, rendered only when set). AB#10713: never above the effective maximum (`MaxResultTake`, else in `Enforce` `MaxTake`): with `Enforce`, `MaxTake` 1000 and `DefaultTake` 2000 an omitted take reads at most 1000; a larger value is logged at startup (warning 41002) |
 | `MaxResultTake` | int | unset | AB#8911: largest `take` of a capped node read; a higher `take` is cut in `Warn` (warning 41003) and refused in `Enforce`. In `Warn` a read without `take` is cut only by `DefaultTake`; under `targetTenants` the limit applies per tenant. Not `MaxTake`, which stays the guard's bound and the page size (env `OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE`, rendered only when set) |
 
-**Configuration errors (AB#10713).** The chart refuses every `runtimeReadGuard` number that is not a whole number from
+**Configuration errors (AB#10713).** The adapter validates the section when it starts (hosted service
+`RuntimeReadGuardStartupValidation`: warning or error 41002 before the first read). The chart refuses every `runtimeReadGuard` number that is not a whole number from
 1 to 2147483647 (a fractional `250.5`, a value above Int32, text) when it renders. Should such a value still reach the
 adapter (a hand-written environment variable, a hot reload), the section cannot be bound: in `Enforce` the node reads
 fail closed (no `DefaultTake`, no `MaxResultTake`, limit the raw `MaxTake` up to 1000, else 1000; error 41002) and the

@@ -2,6 +2,7 @@ using Meshmakers.Octo.Runtime.Engine.MongoDb.RuntimeQueries;
 using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace MeshAdapter.Sdk.Tests.Configuration;
@@ -100,6 +101,34 @@ public class RuntimeReadGuardRegistrationTests
         Assert.Equal(RuntimeReadGuardOptions.DefaultMaxTake, paging.PageSize);
         Assert.Null(paging.ApplyCap(null, Signal));
         Assert.Equal(5000, paging.ApplyCap(5000, Signal));
+    }
+
+    [Fact]
+    public async Task AB10713_TheAdapterStart_ReportsADefaultTakeAboveTheMaximum_BeforeAnyRead()
+    {
+        using var logs = new MeshAdapter.Sdk.Tests.Helpers.RecordingLoggerProvider();
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["RuntimeReadGuard:Mode"] = "Enforce",
+                ["RuntimeReadGuard:MaxTake"] = "1000",
+                ["RuntimeReadGuard:DefaultTake"] = "2000"
+            })
+            .Build());
+        services.AddLogging(logging => logging.AddProvider(logs));
+        services.AddOctoMeshAdapter();
+        await using var provider = services.BuildServiceProvider();
+        var validation = provider.GetServices<Microsoft.Extensions.Hosting.IHostedService>()
+            .OfType<Meshmakers.Octo.Sdk.MeshAdapter.Services.RuntimeReadGuardStartupValidation>()
+            .Single();
+
+        await validation.StartAsync(CancellationToken.None);
+
+        var report = Assert.Single(logs.Entries, e => e.Message.Contains("is above the effective maximum"));
+        Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Warning, report.Level);
+        Assert.Contains("2000", report.Message);
+        Assert.Contains("1000", report.Message);
     }
 
     [Fact]

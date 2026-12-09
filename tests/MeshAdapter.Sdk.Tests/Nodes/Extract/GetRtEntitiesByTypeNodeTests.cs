@@ -343,7 +343,7 @@ public class GetRtEntitiesByTypeNodeTests : SessionNodeTestBase
         Assert.Equal([(0, 250), (250, 250), (500, 250)], calls);
     }
 
-    // ---- AB#10713: the read cap wired into the node ---------------------------------------------------------------
+    // ---- The read cap wired into the node ---------------------------------------------------------------
 
     private async Task<IResultSet<RtEntity>?> RunWithCapAsync(RuntimeReadGuardOptions options, int? take)
     {

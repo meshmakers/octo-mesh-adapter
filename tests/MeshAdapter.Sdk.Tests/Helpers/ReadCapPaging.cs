@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace MeshAdapter.Sdk.Tests.Helpers;
 
 /// <summary>
-///     AB#10713: an <see cref="RtReadPaging" /> with the real read cap (<see cref="RuntimeReadCapPolicy" />) on given
+///     An <see cref="RtReadPaging" /> with the real read cap (<see cref="RuntimeReadCapPolicy" />) on given
 ///     options, for node-level tests of the cap wiring. Dispose it to dispose the meters.
 /// </summary>
 public sealed class ReadCapPaging : IDisposable

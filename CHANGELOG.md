@@ -54,7 +54,8 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   The adapter validates the section at start (`RuntimeReadGuardStartupValidation`), so 41002 is logged before the
   first read.
   Bug fix that also affects `Warn`: an unbindable `RuntimeReadGuard` section no longer fails every paged node read
-  through `RtReadPaging.PageSize`; the page size is then the default 1000. Shipped defaults are unchanged (`Warn`, no
+  through `RtReadPaging.PageSize`; the page size is then the default 1000. The public three-parameter constructor of
+  `RtReadPaging` stays (binary compatibility for compiled adapters). Shipped defaults are unchanged (`Warn`, no
   caps). Tests: `RtReadPagingCapTests`, `RuntimeReadGuardRegistrationTests`, node tests of `GetRtEntitiesByType@1` and
   `GetQueryById@1`, `tests/chart/test-chart.sh`.
 

@@ -2607,7 +2607,7 @@ public class GetQueryByIdNodeTests : SessionNodeTestBase
         }
     }
 
-    // ---- AB#10713: the read cap wired into the node (simple queries) ----------------------------------------------
+    // ---- The read cap wired into the node (simple queries) ----------------------------------------------
 
     private async Task<QueryResult?> RunSimpleQueryWithCapAsync(RuntimeReadGuardOptions options, int? take)
     {

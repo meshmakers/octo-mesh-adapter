@@ -15,7 +15,7 @@ namespace MeshAdapter.Sdk.Tests.Common;
 ///     AB#8911: the read cap in the node read path - the pages never sum beyond the capped take (abuse case A5), the
 ///     default applies to a read without take, a take above MaxResultTake is cut in Warn, Enforce refuses with
 ///     <c>RUNTIME_READ_UNBOUNDED</c> before anything is read, and without options the result is the full one.
-///     AB#10713: an omitted take gets the same bound as an explicit one, a missing policy in Enforce refuses, and an
+///     An omitted take gets the same bound as an explicit one, a missing policy in Enforce refuses, and an
 ///     unbindable section no longer fails every read through the page size.
 /// </summary>
 public sealed class RtReadPagingCapTests : IDisposable
@@ -181,7 +181,21 @@ public sealed class RtReadPagingCapTests : IDisposable
         Assert.All(calls, c => Assert.True(c.Take <= 4));
     }
 
-    // ---- AB#10713 ----------------------------------------------------------------------------------------------
+    [Fact]
+    public void PublicConstructor_KeepsTheThreeParameterSignature_ForCompiledCallers()
+    {
+        // A compiled adapter built against an earlier SDK binds this exact signature; an optional fourth parameter
+        // alone would change it (MissingMethodException at run time).
+        var ctor = typeof(RtReadPaging).GetConstructor([
+            typeof(Microsoft.Extensions.Options.IOptionsMonitor<RuntimeReadGuardOptions>),
+            typeof(Microsoft.Extensions.Logging.ILogger<RtReadPaging>), typeof(RuntimeReadCapPolicy)
+        ]);
+
+        Assert.NotNull(ctor);
+        Assert.True(ctor.IsPublic);
+    }
+
+    // ---- Missing policy, unbindable section, bounded DefaultTake ----
 
     [Fact]
     public async Task Enforce_DefaultTakeAboveMaxTake_WithoutMaxResultTake_AnOmittedTakeReadsAtMostMaxTake()
@@ -298,7 +312,7 @@ public sealed class RtReadPagingCapTests : IDisposable
     [Fact]
     public async Task UnbindableSection_InWarn_NoLongerFailsTheRead_PagesWithTheDefault()
     {
-        // The bug of AB#10713: PageSize read options.CurrentValue without a catch, so an unbindable section failed
+        // The bug of PageSize read options.CurrentValue without a catch, so an unbindable section failed
         // every node read, also in Warn. Now the page size is the default 1000 and the read returns everything.
         var monitor = FakeItEasy.A.Fake<Microsoft.Extensions.Options.IOptionsMonitor<RuntimeReadGuardOptions>>();
         FakeItEasy.A.CallTo(() => monitor.CurrentValue)

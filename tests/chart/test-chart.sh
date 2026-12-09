@@ -163,7 +163,7 @@ for key in defaultTake maxResultTake; do
     fi
   done
 done
-# AB#10713 - every read guard number must be what the engine can bind (Int32): a fractional value (int64 would cut
+# Every read guard number must be what the engine can bind (Int32): a fractional value (int64 would cut
 # 250.5 to 250) or a value above 2147483647 (the engine's binding of the whole section would fail) fails the render;
 # 2147483647 itself renders. --set passes 250.5, 1e+06 and leading zeros as strings (the regex refuses them) and the
 # large values as int64; --set-json and a values file pass a fraction as float64 (the floor check refuses it). A string

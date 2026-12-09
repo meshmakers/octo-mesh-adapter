@@ -70,7 +70,7 @@ public class RuntimeReadGuardRegistrationTests
     [InlineData("250.5")]
     [InlineData("abc")]
     [InlineData("3000000000")]
-    public void AB10713_UnbindableSection_Enforce_TheAdapterFailsClosed(string defaultTake)
+    public void UnbindableSection_Enforce_TheAdapterFailsClosed(string defaultTake)
     {
         // The whole host wiring: the guard reads the raw mode from the adapter's IConfiguration.
         using var provider = BuildWith(new Dictionary<string, string?>
@@ -89,7 +89,7 @@ public class RuntimeReadGuardRegistrationTests
     }
 
     [Fact]
-    public void AB10713_UnbindableSection_Warn_ReadsRunUnchanged()
+    public void UnbindableSection_Warn_ReadsRunUnchanged()
     {
         using var provider = BuildWith(new Dictionary<string, string?>
         {
@@ -104,7 +104,7 @@ public class RuntimeReadGuardRegistrationTests
     }
 
     [Fact]
-    public async Task AB10713_TheAdapterStart_ReportsADefaultTakeAboveTheMaximum_BeforeAnyRead()
+    public async Task TheAdapterStart_ReportsADefaultTakeAboveTheMaximum_BeforeAnyRead()
     {
         using var logs = new MeshAdapter.Sdk.Tests.Helpers.RecordingLoggerProvider();
         var services = new ServiceCollection();
@@ -132,7 +132,7 @@ public class RuntimeReadGuardRegistrationTests
     }
 
     [Fact]
-    public void AB10713_Enforce_DefaultTakeAboveMaxTake_IsBoundedByMaxTake()
+    public void Enforce_DefaultTakeAboveMaxTake_IsBoundedByMaxTake()
     {
         using var provider = BuildWith(new Dictionary<string, string?>
         {

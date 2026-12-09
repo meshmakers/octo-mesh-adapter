@@ -146,7 +146,7 @@
 
 
 {{- /*
-  AB#10713 - a runtime read guard number (maxTake, defaultTake, maxResultTake) as the engine binds it: a whole number
+  A runtime read guard number (maxTake, defaultTake, maxResultTake) as the engine binds it: a whole number
   from 1 to 2147483647 (Int32). Anything else fails the render: a fractional value (250.5) would be cut by int64, a
   value above Int32 would make the engine's binding of the whole section fail (in Enforce the node reads then fail
   closed, see octo-construction-kit-engine-mongodb docs/runtime-read-guard.md). Helm reads the numbers of a values file
@@ -385,8 +385,8 @@
   AB#8911 - the read cap of the node reads with a take (GetRtEntitiesByType@1, GetQueryById@1 simple queries; not
   GetRtEntitiesByWellKnownName@1): defaultTake (take of a read without take) and maxResultTake (largest take of a
   node read; Warn cuts, Enforce refuses with RUNTIME_READ_UNBOUNDED). Rendered only when set, so an adapter without
-  them keeps every result; anything that is not a whole number from 1 to 2147483647 fails the render (AB#10713:
-  also a fractional value and a value above Int32).
+  them keeps every result; anything that is not a whole number from 1 to 2147483647 fails the render (also
+  a fractional value and a value above Int32).
 */}}
 {{- range $key, $env := dict "defaultTake" "OCTO_RUNTIMEREADGUARD__DEFAULTTAKE" "maxResultTake" "OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE" }}
 {{- if and (hasKey $readGuard $key) (not (kindIs "invalid" (get $readGuard $key))) }}

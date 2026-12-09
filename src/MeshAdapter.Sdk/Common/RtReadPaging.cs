@@ -38,7 +38,7 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Common;
 ///         <c>Enforce</c>; unset (default) it changes nothing.
 ///     </para>
 ///     <para>
-///         AB#10713: a host that configures mode <c>Enforce</c> but did not register the policy
+///         A host that configures mode <c>Enforce</c> but did not register the policy
 ///         (<c>AddRuntimeReadGuard</c>) gets no silent read without cap: a node read without take or with a take above
 ///         the page size is refused with <see cref="RuntimeReadUnboundedException" /> and one error (event
 ///         <see cref="CapPolicyMissingEvent" />) is logged; a configured cap in <c>Warn</c> without the policy is logged
@@ -52,7 +52,7 @@ public sealed class RtReadPaging
     public static readonly EventId PagedReadEvent = new(41101, "MeshAdapter.PagedRuntimeRead");
 
     /// <summary>
-    ///     AB#10713: the read guard section asks for a cap (mode <c>Enforce</c>, or a <c>DefaultTake</c> /
+    ///     The read guard section asks for a cap (mode <c>Enforce</c>, or a <c>DefaultTake</c> /
     ///     <c>MaxResultTake</c>) but the host did not register <see cref="RuntimeReadCapPolicy" />.
     /// </summary>
     public static readonly EventId CapPolicyMissingEvent = new(41102, "MeshAdapter.RuntimeReadCapPolicyMissing");
@@ -74,8 +74,20 @@ public sealed class RtReadPaging
 
     /// <summary>
     ///     Creates the paging with the page size of the adapter's read guard options and, when the host registered it
-    ///     (<c>AddRuntimeReadGuard</c>), the read cap of AB#8911. <paramref name="configuration" /> (optional) gives the
-    ///     raw <c>RuntimeReadGuard:Mode</c> when the section cannot be bound and the policy is missing (AB#10713).
+    ///     (<c>AddRuntimeReadGuard</c>), the read cap. Keeps the binary signature of earlier releases for compiled
+    ///     callers; without <see cref="IConfiguration" /> the raw <c>RuntimeReadGuard:Mode</c> of a section that cannot
+    ///     be bound is not read.
+    /// </summary>
+    public RtReadPaging(IOptionsMonitor<RuntimeReadGuardOptions> options, ILogger<RtReadPaging> logger,
+        RuntimeReadCapPolicy? capPolicy)
+        : this(options, logger, capPolicy, null)
+    {
+    }
+
+    /// <summary>
+    ///     Creates the paging with the page size of the adapter's read guard options and, when the host registered it
+    ///     (<c>AddRuntimeReadGuard</c>), the read cap. <paramref name="configuration" /> (optional) gives the raw
+    ///     <c>RuntimeReadGuard:Mode</c> when the section cannot be bound and the policy is missing.
     /// </summary>
     public RtReadPaging(IOptionsMonitor<RuntimeReadGuardOptions> options, ILogger<RtReadPaging> logger,
         RuntimeReadCapPolicy? capPolicy = null, IConfiguration? configuration = null)
@@ -104,7 +116,7 @@ public sealed class RtReadPaging
 
     /// <summary>
     ///     The largest take of one read: <c>RuntimeReadGuard:MaxTake</c>, or 1000 when it is below 1 or the section
-    ///     cannot be bound (AB#10713: before, an unbindable section failed every node read, also in Warn).
+    ///     cannot be bound (Before, an unbindable section failed every node read, also in Warn).
     /// </summary>
     public int PageSize
     {
@@ -436,7 +448,7 @@ public sealed class RtReadPaging
     }
 
     /// <summary>
-    ///     AB#10713: the host did not register <see cref="RuntimeReadCapPolicy" />. Without options (nodes created
+    ///     The host did not register <see cref="RuntimeReadCapPolicy" />. Without options (nodes created
     ///     without dependency injection) nothing changes. With mode <c>Enforce</c> - from the options, or from the raw
     ///     <c>Mode</c> when the section cannot be bound - a read without take or with a take above the page size is
     ///     refused (fail-closed, never a silent read without cap) and one error is logged; a take of at most the page

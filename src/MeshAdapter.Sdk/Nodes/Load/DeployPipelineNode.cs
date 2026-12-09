@@ -7,22 +7,28 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services;
+using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants.Methods;
 using Meshmakers.Octo.Sdk.ServiceClient.CommunicationControllerServices;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Load;
 
 /// <summary>
-/// Deploys a specific pipeline within the same data flow to its assigned adapter
-/// via the Communication Controller API. Reads the pipeline's definition and adapter
-/// assignment from the runtime repository, validates the target is within the same
+/// Deploys a specific pipeline within the same data flow to its assigned adapter. Reads the pipeline's
+/// definition and adapter assignment from the runtime repository, validates the target is within the same
 /// data flow and is not the currently executing pipeline.
 /// </summary>
+/// <remarks>
+/// AB#9563: an adapter whose options carry <c>Adapter:AssetRepositoryServicesUri</c> deploys through the CK method
+/// <c>System.Communication/Pipeline.Deploy-1</c> (asset repository, GraphQL); without it the REST call of the
+/// communication controller stays exactly as before. Both run as the configured service account.
+/// </remarks>
 [NodeConfiguration(typeof(DeployPipelineNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
 internal class DeployPipelineNode(
     NodeDelegate next,
     IMeshEtlContext etlContext,
     IServiceAccountCommunicationClientFactory communicationClientFactory,
+    IServiceAccountPipelineDeployMethodFactory deployMethodFactory,
     IServiceAccountTokenService serviceAccountTokenService) : IPipelineNode
 {
     private static readonly RtCkId<CkTypeId> PipelineCkTypeId = new("System.Communication/Pipeline");
@@ -140,6 +146,17 @@ internal class DeployPipelineNode(
             return;
         }
 
+        // AB#10404: an asset repository URI that breaks the https-unless-cluster-internal rule is refused before the
+        // service account's token is even acquired: no token goes to that URI, and there is no silent fallback to the
+        // REST call either (the operator meant the method path). The message never carries the value.
+        if (deployMethodFactory.IsRefused)
+        {
+            nodeContext.Error(
+                $"Pipeline {targetPipelineRtId} is not deployed: Adapter:AssetRepositoryServicesUri is refused " +
+                $"(value not shown): {deployMethodFactory.RefusalReason}.");
+            return;
+        }
+
         // AB#8699: the controller call runs as exactly the configured service account. Its token is
         // RETURNED and handed to a client of its own — never written into the process-wide
         // IServiceClientAccessToken, which is the adapter's own identity and shared by every pipeline.
@@ -160,17 +177,43 @@ internal class DeployPipelineNode(
         // Deploy the pipeline
         nodeContext.Debug($"Deploying pipeline {targetPipelineRtId} to adapter {adapterEntity.RtId}");
 
-        var communicationServicesClient = communicationClientFactory.Create(accessToken);
-        // AB#9053: the REST method stays here on purpose. Its replacement, the CK method
-        // System.Communication/Pipeline.Deploy-1, is called through the asset repository (GraphQL), and the adapter
-        // has no asset repository endpoint yet. AB#9563 adds that endpoint and switches this call; until then the
-        // [Obsolete] warning of the SDK (communication wave 3) is suppressed at exactly this call site.
+        if (deployMethodFactory.IsConfigured)
+        {
+            // AB#9563: the CK method, in the tenant of the executing pipeline (its service account lives there).
+            // Errors carry the method's code: a declared error (PIPELINE_DEPLOY_REJECTED, ...) as the result, every
+            // other refusal (METHOD_FORBIDDEN without CommunicationManagement, ...) as CkMethodCallException.
+            CkMethodError? error;
+            try
+            {
+                var result = await deployMethodFactory.Create(etlContext.TenantId, accessToken).DeployAsync(
+                    targetPipelineRtId.Value.ToString(), adapterEntity.RtId.ToString(), pipelineDefinition);
+                error = result.Error;
+            }
+            catch (CkMethodCallException e)
+            {
+                error = e.Error;
+            }
+
+            if (error != null)
+            {
+                nodeContext.Error(
+                    $"Pipeline {targetPipelineRtId} was not deployed to adapter {adapterEntity.RtId}: {error.Code}: {error.Message}");
+                return;
+            }
+        }
+        else
+        {
+            var communicationServicesClient = communicationClientFactory.Create(accessToken);
+            // AB#9053 / AB#9563: the REST call stays for an adapter without Adapter:AssetRepositoryServicesUri. The
+            // [Obsolete] warning of the SDK (communication wave 3) is suppressed at exactly this call site; it goes
+            // when the REST path is closed (AB#9354).
 #pragma warning disable CS0618
-        await communicationServicesClient.DeployPipelineAsync(
-            adapterEntity.RtId.ToString(),
-            targetPipelineRtId.Value.ToString(),
-            pipelineDefinition);
+            await communicationServicesClient.DeployPipelineAsync(
+                adapterEntity.RtId.ToString(),
+                targetPipelineRtId.Value.ToString(),
+                pipelineDefinition);
 #pragma warning restore CS0618
+        }
 
         nodeContext.Info($"Pipeline {targetPipelineRtId} deployed successfully to adapter {adapterEntity.RtId}");
 

@@ -67,7 +67,7 @@ internal sealed class LlmQueryEngine(
             var apiKey = ResolveApiKey(options, etlContext, nodeContext) ?? string.Empty;
             // AB#5538: the API key is masked in every diagnostic output of this execution.
             nodeContext.RegisterSecret(apiKey);
-            if (string.IsNullOrEmpty(apiKey) && !options.HasSealedProviderEndpoint)
+            if (string.IsNullOrEmpty(apiKey) && !options.HasSealedProviderEndpoint && !options.HasConfiguredBaseUrl)
             {
                 throw new ArgumentException(
                     options.HasInlineApiKeyOption
@@ -102,6 +102,8 @@ internal sealed class LlmQueryEngine(
 
             // Resolve MCP server URL from AiConfiguration if available
             var mcpServerUrl = ResolveMcpServerUrl(options, etlContext, nodeContext);
+            // Named McpConfigurations replace the legacy URL, identity and tool settings of the node.
+            var usesMcpConfigurations = options.McpConfigurationNames is { Length: > 0 };
 
             // Resolve the model: template (AB#8498) -> AiConfiguration (aiModel) -> node config
             var model = ResolveModel(options, etlContext, nodeContext, template);
@@ -120,7 +122,8 @@ internal sealed class LlmQueryEngine(
             // Images and PDFs for the model, read and checked (type, limits) before any call.
             var attachments = LlmAttachmentLoader.Load(options, dataContext, nodeContext);
 
-            if (string.IsNullOrEmpty(mainContent) && string.IsNullOrEmpty(mcpServerUrl) && attachments.Count == 0)
+            if (string.IsNullOrEmpty(mainContent) && string.IsNullOrEmpty(mcpServerUrl) && !usesMcpConfigurations &&
+                attachments.Count == 0)
             {
                 nodeContext.Warning($"No content found at path: {options.Path}");
                 handedOver = true;
@@ -132,9 +135,9 @@ internal sealed class LlmQueryEngine(
             var contextBuilder = new StringBuilder();
             if (!string.IsNullOrEmpty(mainContent))
             {
-                contextBuilder.AppendLine("Main Content:");
-                contextBuilder.AppendLine(mainContent);
-                contextBuilder.AppendLine();
+                contextBuilder.AppendLf("Main Content:");
+                contextBuilder.AppendLf(mainContent);
+                contextBuilder.AppendLf();
             }
 
             // AB#8658: with cacheSource only the main content is cached — dataPaths and the caller below
@@ -144,7 +147,7 @@ internal sealed class LlmQueryEngine(
 
             if (options.DataPaths is { Length: > 0 })
             {
-                contextBuilder.AppendLine("Additional Context:");
+                contextBuilder.AppendLf("Additional Context:");
 
                 foreach (var dataPath in options.DataPaths)
                 {
@@ -156,11 +159,11 @@ internal sealed class LlmQueryEngine(
                             continue;
                         }
 
-                        contextBuilder.AppendLine($"Data from {dataPath}:");
+                        contextBuilder.AppendLf($"Data from {dataPath}:");
 
                         if (kind == DataKind.String)
                         {
-                            contextBuilder.AppendLine(dataContext.Get<string>(dataPath));
+                            contextBuilder.AppendLf(dataContext.Get<string>(dataPath));
                         }
                         else
                         {
@@ -169,11 +172,11 @@ internal sealed class LlmQueryEngine(
                             // a JsonElement which re-serializes equivalently to the former node's
                             // JsonNode.ToJsonString(WriteIndented).
                             var value = dataContext.Get<object?>(dataPath);
-                            contextBuilder.AppendLine(
+                            contextBuilder.AppendLf(
                                 JsonSerializer.Serialize(value, LlmPromptBuilder.IndentedPromptOptions));
                         }
 
-                        contextBuilder.AppendLine();
+                        contextBuilder.AppendLf();
                     }
                     catch (Exception ex)
                     {
@@ -199,28 +202,28 @@ internal sealed class LlmQueryEngine(
             if (etlContext.VerifiedPrincipal is { } caller
                 && (caller.Name is not null || caller.Email is not null))
             {
-                contextBuilder.AppendLine(
+                contextBuilder.AppendLf(
                     "Calling user (the verified identity of the person you are talking to — address them " +
                     "personally, treat \"ich\"/\"meine\" as this user, and answer any question about who they " +
                     "are, their name, username or e-mail directly from here, never via tools. The data you " +
                     "can query is already scoped to what this user may see):");
                 if (caller.Name is not null)
                 {
-                    contextBuilder.AppendLine($"  name: {caller.Name}");
+                    contextBuilder.AppendLf($"  name: {caller.Name}");
                 }
 
                 if (caller.Email is not null)
                 {
-                    contextBuilder.AppendLine($"  email: {caller.Email}");
+                    contextBuilder.AppendLf($"  email: {caller.Email}");
                 }
 
                 if (caller.Roles is { Count: > 0 })
                 {
-                    contextBuilder.AppendLine($"  roles: {string.Join(", ", caller.Roles)}");
+                    contextBuilder.AppendLf($"  roles: {string.Join(", ", caller.Roles)}");
                 }
 
-                contextBuilder.AppendLine($"  tenant: {caller.TenantId ?? etlContext.TenantId}");
-                contextBuilder.AppendLine();
+                contextBuilder.AppendLf($"  tenant: {caller.TenantId ?? etlContext.TenantId}");
+                contextBuilder.AppendLf();
             }
 
             var fullContext = contextBuilder.ToString();
@@ -244,50 +247,24 @@ internal sealed class LlmQueryEngine(
                 ])
                 : new ChatMessage(ChatRole.User, sourcePart + instructionPart);
 
-            // AB#8685: an MCP URL (often inherited from the AiConfiguration's McpServerUrl) without an
-            // identity to call it with is skipped instead of called unauthenticated — the MCP service
-            // enforces authentication (AB#4315) and only answers 401. One warning names the node and
-            // the missing setting; the query runs without tools.
-            var mcpSkippedForMissingIdentity = !string.IsNullOrEmpty(mcpServerUrl) && !HasMcpIdentity(options);
-            if (mcpSkippedForMissingIdentity)
+            McpToolSet mcpToolSet;
+            List<AITool>? chatTools;
+            bool mcpConfigured;
+            // True when every reason for missing tools has already been reported with its own warning.
+            bool mcpAlreadyReported;
+            if (usesMcpConfigurations)
             {
-                nodeContext.Warning(BuildMissingMcpIdentityWarning(options.NodeDisplayName,
-                    nodeContext.NodePath.ToString()));
+                WarnAboutIgnoredLegacyMcpSettings(options, mcpServerUrl, nodeContext);
+                (mcpToolSet, mcpAlreadyReported) = await LoadConfiguredMcpToolsAsync(options, nodeContext);
+                chatTools = mcpToolSet.Count > 0 ? mcpToolSet.Tools.ToList() : null;
+                mcpConfigured = true;
             }
-
-            // Load MCP tools if configured
-            List<AITool>? mcpTools = null;
-            var mcpAuthorized = false;
-            if (!string.IsNullOrEmpty(mcpServerUrl) && !mcpSkippedForMissingIdentity)
+            else
             {
-                // Authenticate to the MCP server via a ServiceAccountConfiguration (AB#4315).
-                // With mcpDelegateToCaller the token instead runs on the calling user's identity and
-                // any failure is fatal rather than degrading (AB#5031).
-                // AB#8699: a configured service account that yields no token is fail-closed — no MCP
-                // call; EnsureAccessTokenAsync has warned and the query runs without tools.
-                mcpAuthorized = await McpSession.EnsureAccessTokenAsync(options.McpServiceAccountConfigName,
-                    options.DelegatesToCaller, nodeContext);
-
-                if (mcpAuthorized)
-                {
-                    mcpTools = await McpSession.LoadToolsAsync(mcpServerUrl, etlContext.TenantId,
-                        options.McpClientName, nodeContext);
-
-                    // Filter tools if mcpToolNames is specified
-                    if (mcpTools != null && options.McpToolNames is { Length: > 0 })
-                    {
-                        var allowedNames =
-                            new HashSet<string>(options.McpToolNames, StringComparer.OrdinalIgnoreCase);
-                        mcpTools = mcpTools.Where(t => allowedNames.Contains(t.Name)).ToList();
-                    }
-
-                    nodeContext.Info($"Loaded {mcpTools?.Count ?? 0} MCP tools from OctoMesh");
-                }
+                (mcpToolSet, chatTools, mcpAlreadyReported) =
+                    await LoadLegacyMcpToolsAsync(options, mcpServerUrl, nodeContext);
+                mcpConfigured = !string.IsNullOrEmpty(mcpServerUrl);
             }
-
-            // AB#8685 / AB#8699: MCP was configured but is not called — no identity configured, or the
-            // configured service account yielded no token. Either case has already been warned about once.
-            var mcpNotCalled = !string.IsNullOrEmpty(mcpServerUrl) && !mcpAuthorized;
 
             // AB#4562 follow-up: when MCP was configured but no tools could be loaded (server
             // unreachable, auth rejected, name filter matched nothing), the pipeline's static
@@ -301,11 +278,11 @@ internal sealed class LlmQueryEngine(
             // invoices are open" with invented tool calls and invented invoices.
             var mcpExpected = ExpectsMcpTools(options);
             var systemPrompt = LlmPromptBuilder.BuildEffectiveSystemPrompt(baseSystemPrompt,
-                mcpConfigured: !string.IsNullOrEmpty(mcpServerUrl) || mcpExpected, mcpToolCount: mcpTools?.Count ?? 0);
+                mcpConfigured: mcpConfigured || mcpExpected, mcpToolCount: chatTools?.Count ?? 0);
             // AB#8685: a skipped MCP has already been reported with its own warning — one per execution.
-            if (!ReferenceEquals(systemPrompt, baseSystemPrompt) && !mcpNotCalled)
+            if (!ReferenceEquals(systemPrompt, baseSystemPrompt) && !mcpAlreadyReported)
             {
-                nodeContext.Warning(string.IsNullOrEmpty(mcpServerUrl)
+                nodeContext.Warning(!mcpConfigured
                     ? "The pipeline expects MCP tools but no MCP server URL is configured (AiConfiguration." +
                       "McpServerUrl / node mcpServerUrl) — appending a no-tools instruction to the system " +
                       "prompt so the model does not simulate tool calls."
@@ -319,8 +296,7 @@ internal sealed class LlmQueryEngine(
 
             // Execute the chat (with optional tool use loop)
             var aiResponse = await ExecuteChatAsync(options, apiKey, model, maxTokens, sampling, systemPrompt,
-                mcpNotCalled ? null : mcpServerUrl, userMessage, mcpTools, nodeContext, usage, historyMessages,
-                responseFormat);
+                userMessage, mcpToolSet, chatTools, nodeContext, usage, historyMessages, responseFormat);
 
             // A text answer that CONTAINS tool-call markup is a simulation: real tool use arrives
             // as API content blocks, never as text. Its "results" are invented, so the answer is
@@ -333,7 +309,9 @@ internal sealed class LlmQueryEngine(
 
             if (string.IsNullOrEmpty(aiResponse))
             {
-                throw new InvalidOperationException("Empty response from Claude");
+                throw new InvalidOperationException(options.ProviderName == null
+                    ? "Empty response from Claude"
+                    : $"Empty response from the model '{model}' (provider {options.ProviderName})");
             }
 
             nodeContext.Info($"Received AI response with {aiResponse.Length} characters");
@@ -441,6 +419,217 @@ internal sealed class LlmQueryEngine(
     }
 
     /// <summary>
+    ///     The MCP tools of a node without <c>mcpConfigurationNames</c>, unchanged: the URL from the
+    ///     AiConfiguration or the node, the identity of the node and its <c>mcpToolNames</c> as the only filter.
+    ///     Returns the offered set, the list handed to the chat client (as before: <c>null</c> when no tools were
+    ///     loaded) and whether a missing tool set has already been reported.
+    /// </summary>
+    private async Task<(McpToolSet ToolSet, List<AITool>? ChatTools, bool AlreadyReported)> LoadLegacyMcpToolsAsync(
+        LlmQueryOptions options, string? mcpServerUrl, INodeContext nodeContext)
+    {
+        // An MCP URL (often inherited from the AiConfiguration's McpServerUrl) without an
+        // identity to call it with is skipped instead of called unauthenticated — the MCP service
+        // enforces authentication and only answers 401. One warning names the node and
+        // the missing setting; the query runs without tools.
+        var mcpSkippedForMissingIdentity = !string.IsNullOrEmpty(mcpServerUrl) && !HasMcpIdentity(options);
+        if (mcpSkippedForMissingIdentity)
+        {
+            nodeContext.Warning(BuildMissingMcpIdentityWarning(options.NodeDisplayName,
+                nodeContext.NodePath.ToString()));
+        }
+
+        // Load MCP tools if configured
+        List<AITool>? mcpTools = null;
+        var mcpAuthorized = false;
+        if (!string.IsNullOrEmpty(mcpServerUrl) && !mcpSkippedForMissingIdentity)
+        {
+            // Authenticate to the MCP server via a ServiceAccountConfiguration.
+            // With mcpDelegateToCaller the token instead runs on the calling user's identity and
+            // any failure is fatal rather than degrading.
+            // A configured service account that yields no token is fail-closed — no MCP
+            // call; EnsureAccessTokenAsync has warned and the query runs without tools.
+            mcpAuthorized = await McpSession.EnsureAccessTokenAsync(options.McpServiceAccountConfigName,
+                options.DelegatesToCaller, nodeContext);
+
+            if (mcpAuthorized)
+            {
+                mcpTools = await McpSession.LoadToolsAsync(
+                    LlmMcpSession.LegacyEndpointUrl(mcpServerUrl, etlContext.TenantId), options.McpClientName,
+                    nodeContext);
+
+                // Filter tools if mcpToolNames is specified
+                if (mcpTools != null && options.McpToolNames is { Length: > 0 })
+                {
+                    var allowedNames =
+                        new HashSet<string>(options.McpToolNames, StringComparer.OrdinalIgnoreCase);
+                    mcpTools = mcpTools.Where(t => allowedNames.Contains(t.Name)).ToList();
+                }
+
+                nodeContext.Info($"Loaded {mcpTools?.Count ?? 0} MCP tools from OctoMesh");
+            }
+        }
+
+        // MCP was configured but is not called — no identity configured, or the
+        // configured service account yielded no token. Either case has already been warned about once.
+        var mcpNotCalled = !string.IsNullOrEmpty(mcpServerUrl) && !mcpAuthorized;
+        var toolSet = mcpNotCalled || mcpTools == null
+            ? McpToolSet.Empty
+            : McpToolSet.FromSingleServer(McpSession,
+                LlmMcpSession.LegacyEndpointUrl(mcpServerUrl!, etlContext.TenantId), mcpTools);
+        return (toolSet, mcpTools, mcpNotCalled);
+    }
+
+    /// <summary>
+    ///     The MCP tools of the McpConfigurations the node names, in the node's order. Per configuration: its
+    ///     endpoint URL (as is), its identity (its service account, its bearer AccessToken, none for a public server,
+    ///     or the caller when the node delegates and the configuration allows it) and its tool ceiling, narrowed by the
+    ///     node's <c>mcpToolNames</c>. A name the pipeline does not know (no such configuration, or no 'Uses'
+    ///     association) fails the run before any MCP or model call, like a missing AiConfiguration (continueOnError
+    ///     applies). Every configuration is checked before the first token exchange or MCP call: one that sets both a
+    ///     service account and an AccessToken, or whose ServerUrl breaks the https rule, fails the run. A configuration
+    ///     that cannot be used (of another type, without URL, delegation not allowed or without service account, no
+    ///     tool left) gets no MCP call and one warning. Returns the offered set and whether every configuration was
+    ///     skipped with a warning of its own.
+    /// </summary>
+    private async Task<(McpToolSet ToolSet, bool AlreadyReported)> LoadConfiguredMcpToolsAsync(
+        LlmQueryOptions options, INodeContext nodeContext)
+    {
+        var nodeNarrowing = options.McpToolNames is { Length: > 0 }
+            ? new HashSet<string>(options.McpToolNames, StringComparer.OrdinalIgnoreCase)
+            : null;
+        var names = options.McpConfigurationNames!
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // A name the pipeline does not know is a configuration error, not a run without tools (fail-closed and
+        // visible): checked for every name before any MCP call.
+        var unknown = names.FirstOrDefault(name => !etlContext.GlobalConfiguration.IsDefined(name));
+        if (unknown != null)
+        {
+            throw new InvalidOperationException(McpConfigurationSettings.NotAvailableMessage(unknown));
+        }
+
+        // First pass: every configuration is read and checked (type, credential pair, ServerUrl rule) before any
+        // token exchange or MCP call, so a refused second configuration never follows a call to the first.
+        var read = new List<(string Name, McpConfigurationSettings? Configuration, string? Problem)>();
+        foreach (var name in names)
+        {
+            var configuration = McpConfigurationSettings.TryRead(etlContext.GlobalConfiguration, name, out var problem);
+            configuration?.EnsureUsable(nodeContext);
+            read.Add((name, configuration, problem));
+        }
+
+        var servers = new List<McpServerTools>();
+        var skipped = 0;
+        foreach (var (name, configuration, problem) in read)
+        {
+            var skipReason = configuration == null
+                ? problem
+                : await TryLoadConfiguredServerAsync(configuration, options, nodeNarrowing, servers, nodeContext);
+            if (skipReason != null)
+            {
+                skipped++;
+                nodeContext.Warning($"{options.NodeDisplayName} makes no MCP call for McpConfiguration '{name}': " +
+                                    skipReason);
+            }
+        }
+
+        var toolSet = McpToolSet.FromServers(servers, message => nodeContext.Warning(message));
+        return (toolSet, servers.Count == 0 && skipped > 0);
+    }
+
+    /// <summary>
+    ///     Loads the effective tools of one McpConfiguration, already checked with
+    ///     <see cref="McpConfigurationSettings.EnsureUsable" />, into <paramref name="servers" />. Returns why it was
+    ///     skipped without an MCP call, or <c>null</c> when its server was asked for its tools.
+    /// </summary>
+    private async Task<string?> TryLoadConfiguredServerAsync(McpConfigurationSettings configuration,
+        LlmQueryOptions options, HashSet<string>? nodeNarrowing, List<McpServerTools> servers,
+        INodeContext nodeContext)
+    {
+        var name = configuration.Name;
+        var hasServiceAccount = !string.IsNullOrEmpty(configuration.ServiceAccountConfigurationName);
+        var hasAccessToken = !string.IsNullOrEmpty(configuration.AccessToken);
+
+        if (string.IsNullOrEmpty(configuration.ServerUrl))
+        {
+            return "it has no ServerUrl.";
+        }
+
+        if (configuration.AllowsNoTools)
+        {
+            // The form cannot check this pair; the warning is the admin's only hint.
+            return "it allows no tools (AllowAllTools is false and AllowedToolNames is empty).";
+        }
+
+        if (!configuration.AllowAllTools && nodeNarrowing != null &&
+            !configuration.AllowedToolNames.Any(nodeNarrowing.Contains))
+        {
+            return "none of the node's mcpToolNames is in its AllowedToolNames.";
+        }
+
+        if (options.DelegatesToCaller && !configuration.AllowCallerDelegation)
+        {
+            return "the node runs on the caller's identity (identity: Caller), but the configuration does not " +
+                   "allow caller delegation (AllowCallerDelegation is false).";
+        }
+
+        if (options.DelegatesToCaller && !hasServiceAccount)
+        {
+            return "the node runs on the caller's identity (identity: Caller), but the configuration names no " +
+                   "ServiceAccountConfigurationName to delegate through.";
+        }
+
+        var session = new LlmMcpSession(etlContext, httpClientFactory, serviceAccountTokenService);
+        if (hasServiceAccount)
+        {
+            // Delegation is fail-closed (throws), as on the legacy path; a service account without a token has
+            // warned inside EnsureAccessTokenAsync and gets no MCP call.
+            if (!await session.EnsureAccessTokenAsync(configuration.ServiceAccountConfigurationName,
+                    options.DelegatesToCaller, nodeContext))
+            {
+                return $"ServiceAccountConfiguration '{configuration.ServiceAccountConfigurationName}' yielded no token.";
+            }
+        }
+        else if (hasAccessToken)
+        {
+            session.UseAccessToken(configuration.AccessToken!, nodeContext);
+        }
+        // Neither: a public server, called without an Authorization header.
+
+        // The ServerUrl is the full MCP endpoint and is used as is.
+        var tools = await session.LoadToolsAsync(configuration.ServerUrl, options.McpClientName, nodeContext) ?? [];
+        var effective = tools
+            .Where(tool => configuration.Allows(tool.Name) &&
+                           (nodeNarrowing == null || nodeNarrowing.Contains(tool.Name)))
+            .ToList();
+        nodeContext.Info($"Loaded {effective.Count} of {tools.Count} MCP tools from McpConfiguration '{name}'");
+        servers.Add(new McpServerTools(name, session, configuration.ServerUrl, effective));
+        return null;
+    }
+
+    /// <summary>
+    ///     With <c>mcpConfigurationNames</c> the node's <c>mcpServerUrl</c>, the AiConfiguration's
+    ///     <c>McpServerUrl</c> and the node's <c>mcpServiceAccountConfigName</c> are not used; one warning says so
+    ///     when any of them is set.
+    /// </summary>
+    internal static void WarnAboutIgnoredLegacyMcpSettings(LlmQueryOptions options, string? resolvedLegacyUrl,
+        INodeContext nodeContext)
+    {
+        if (string.IsNullOrEmpty(resolvedLegacyUrl) && string.IsNullOrEmpty(options.McpServiceAccountConfigName))
+        {
+            return;
+        }
+
+        nodeContext.Warning(
+            $"{options.NodeDisplayName} uses mcpConfigurationNames: the MCP server URL of the node or of the " +
+            "AiConfiguration (McpServerUrl) and the node's mcpServiceAccountConfigName are ignored. Server, identity " +
+            "and allowed tools come from the McpConfigurations; remove the legacy settings.");
+    }
+
+    /// <summary>
     ///     True when the node runs in guaranteed-JSON mode (AB#8498): a non-empty <c>jsonSchema</c> with
     ///     <c>responseFormat: json</c>. A schema on a text-format node is ignored with a warning rather
     ///     than failing pipelines that only switched the format.
@@ -521,6 +710,14 @@ internal sealed class LlmQueryEngine(
                 nodeContext.Debug(
                     $"API key loaded from configuration '{options.ApiKeyConfigurationName}'");
                 return key;
+            }
+
+            if (options.HasConfiguredBaseUrl)
+            {
+                // A keyless endpoint (a local model): no key header is sent.
+                nodeContext.Info(
+                    $"AiConfiguration '{options.ApiKeyConfigurationName}' has no ApiKey: no key is sent to its baseUrl.");
+                return string.Empty;
             }
 
             nodeContext.Warning(
@@ -622,14 +819,15 @@ internal sealed class LlmQueryEngine(
 
         // Prefer the temperature configured on the AiConfiguration entity (temperature),
         // mirroring the maxTokens/aiModel resolution. 0.0 is a meaningful value, so the only
-        // rejection criteria are absence and the API's valid range (0.0 to 1.0). Parsed with
+        // rejection criteria are absence and the node's range (0.0 to MaxTemperature: 1.0 for
+        // AnthropicAiQuery, 2.0 for LlmQuery; the provider refuses what it does not accept). Parsed with
         // the invariant culture; accepts the value both as JSON number and as string.
         var value = ReadAiConfigurationProperty(options.ApiKeyConfigurationName, "temperature", etlContext,
             nodeContext);
         if (value != null &&
             double.TryParse(value.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture,
                 out var temperature) &&
-            temperature is >= 0.0 and <= 1.0)
+            temperature >= 0.0 && temperature <= options.MaxTemperature)
         {
             nodeContext.Debug(
                 $"Temperature {temperature} loaded from configuration '{options.ApiKeyConfigurationName}'");
@@ -698,8 +896,8 @@ internal sealed class LlmQueryEngine(
     ///     results. Returns the text of the answer.
     /// </summary>
     private async Task<string> ExecuteChatAsync(LlmQueryOptions options, string apiKey, string model, int maxTokens,
-        RunSampling sampling, string systemPrompt, string? mcpServerUrl, ChatMessage userMessage,
-        List<AITool>? mcpTools, INodeContext nodeContext, AiUsageAccumulator usage,
+        RunSampling sampling, string systemPrompt, ChatMessage userMessage, McpToolSet mcpToolSet,
+        List<AITool>? chatTools, INodeContext nodeContext, AiUsageAccumulator usage,
         List<ChatMessage>? historyMessages = null, ChatResponseFormat? responseFormat = null)
     {
         using var client = chatClientFactory(apiKey);
@@ -719,7 +917,7 @@ internal sealed class LlmQueryEngine(
             ModelId = model,
             MaxOutputTokens = maxTokens,
             Instructions = systemPrompt,
-            Tools = mcpTools,
+            Tools = chatTools,
             ResponseFormat = responseFormat
         };
         if (sampling.Temperature is { } temperature)
@@ -731,10 +929,8 @@ internal sealed class LlmQueryEngine(
             };
         }
 
-        // What the model may call is what it was offered. The allowlist of the node must hold for the calls
-        // the model asks for, not only for the list it is shown.
-        var offeredTools = new HashSet<string>(mcpTools?.Select(t => t.Name) ?? [], StringComparer.Ordinal);
-
+        // What the model may call is what it was offered (mcpToolSet). The allowlist of the node and the ceiling
+        // of the McpConfigurations must hold for the calls the model asks for, not only for the list it is shown.
         for (var round = 0; round < (options.MaxToolRounds + 1); round++)
         {
             ChatResponse response;
@@ -766,7 +962,7 @@ internal sealed class LlmQueryEngine(
                 var toolResults = new List<AIContent>();
                 foreach (var call in response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>())
                 {
-                    if (!offeredTools.Contains(call.Name))
+                    if (!mcpToolSet.TryGetRoute(call.Name, out var route))
                     {
                         nodeContext.Warning(
                             $"The model asked for the tool '{call.Name}', which was not offered to it. The call is refused.");
@@ -782,8 +978,8 @@ internal sealed class LlmQueryEngine(
 
                     try
                     {
-                        var toolResult = await McpSession.CallToolAsync(mcpServerUrl, etlContext.TenantId,
-                            call.Name, call.Arguments);
+                        var toolResult = await route.Session.CallToolAsync(route.EndpointUrl, route.ToolName,
+                            call.Arguments);
 
                         toolResults.Add(new FunctionResultContent(call.CallId,
                             CapToolResult(RedactSecrets(toolResult, nodeContext), call.Name,
@@ -825,11 +1021,14 @@ internal sealed class LlmQueryEngine(
                 return answer;
             }
 
-            throw new InvalidOperationException("No text content in Claude response");
+            throw new InvalidOperationException(options.ProviderName == null
+                ? "No text content in Claude response"
+                : $"No text content in the response of the model '{model}' (provider {options.ProviderName})");
         }
 
-        throw new InvalidOperationException(
-            $"Claude exceeded maximum tool rounds ({options.MaxToolRounds})");
+        throw new InvalidOperationException(options.ProviderName == null
+            ? $"Claude exceeded maximum tool rounds ({options.MaxToolRounds})"
+            : $"The model '{model}' (provider {options.ProviderName}) exceeded maximum tool rounds ({options.MaxToolRounds})");
     }
 
     /// <summary>

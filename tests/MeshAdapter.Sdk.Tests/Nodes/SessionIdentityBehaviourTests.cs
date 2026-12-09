@@ -121,7 +121,8 @@ public class SessionIdentityBehaviourTests : SessionNodeTestBase
         var (dataContext, nodeContext, next) = PrepareTest(config);
 
         var node = new DeployPipelineNode(next, EtlContext,
-            A.Fake<IServiceAccountCommunicationClientFactory>(), A.Fake<IServiceAccountTokenService>());
+            A.Fake<IServiceAccountCommunicationClientFactory>(), A.Fake<IServiceAccountPipelineDeployMethodFactory>(),
+            A.Fake<IServiceAccountTokenService>());
         await Record.ExceptionAsync(() => node.ProcessObjectAsync(dataContext, nodeContext));
 
         AssertSystemSessionOpened();

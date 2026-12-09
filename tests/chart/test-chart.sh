@@ -140,6 +140,175 @@ for bad in abc 0 -5 true; do
 done
 read_guard_null="$(render dedicated -f "$here/dedicated-values.yaml" --set runtimeReadGuard.maxTake=null)"
 expect_env "dedicated (read guard maxTake null)" "$read_guard_null" OCTO_RUNTIMEREADGUARD__MAXTAKE 1000
+# AB#8911 - the read caps are rendered only when set (default: no cap on any adapter); Enforce renders as given;
+# a cap that is not a whole number of at least 1 fails the render.
+for label in member dedicated; do
+  [[ "$label" == member ]] && out="$member_operator" || out="$dedicated"
+  expect_absent "$label (read cap default)" "$out" "OCTO_RUNTIMEREADGUARD__DEFAULTTAKE"
+  expect_absent "$label (read cap default)" "$out" "OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE"
+done
+read_cap="$(render dedicated -f "$here/dedicated-values.yaml" --set runtimeReadGuard.mode=Enforce \
+  --set runtimeReadGuard.defaultTake=250 --set runtimeReadGuard.maxResultTake=100000)"
+expect_env "dedicated (read cap)" "$read_cap" OCTO_RUNTIMEREADGUARD__MODE Enforce
+expect_env "dedicated (read cap)" "$read_cap" OCTO_RUNTIMEREADGUARD__DEFAULTTAKE 250
+expect_env "dedicated (read cap)" "$read_cap" OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE 100000
+read_cap_null="$(render dedicated -f "$here/dedicated-values.yaml" --set runtimeReadGuard.defaultTake=null)"
+expect_absent "dedicated (read cap null)" "$read_cap_null" "OCTO_RUNTIMEREADGUARD__DEFAULTTAKE"
+for key in defaultTake maxResultTake; do
+  for bad in abc 0 -5 true; do
+    if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "runtimeReadGuard.$key=$bad" >/dev/null 2>&1; then
+      fail "read cap $key=$bad: the render must fail"
+    else
+      pass
+    fi
+  done
+done
+
+# AB#10093 - default writer mode of the runtime engine: AuditOnly by default for every adapter (also a pool member),
+# the operator's projection or a ValueOverride renders as given, anything else fails the render.
+for label in member dedicated; do
+  [[ "$label" == member ]] && out="$member_operator" || out="$dedicated"
+  expect_env "$label (default writer mode default)" "$out" OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE AuditOnly
+done
+for mode in Off AuditOnly Enforce; do
+  out="$(render dedicated -f "$here/dedicated-values.yaml" --set "dataPermissions.defaultWriteMode=$mode")"
+  expect_env "dedicated (default writer mode $mode)" "$out" OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE "$mode"
+  if [[ "$(grep -c 'name: OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE' <<<"$out")" == 1 ]]; then pass; else fail "default writer mode $mode: rendered more or less than once"; fi
+done
+out="$(render dedicated -f "$here/dedicated-values.yaml" --set dataPermissions.defaultWriteMode=null)"
+expect_env "dedicated (default writer mode null)" "$out" OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE AuditOnly
+# The operator's context file (quoted strings, lowest layer) and a ValueOverride on top: the override wins.
+out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set dataPermissions.defaultWriteMode=AuditOnly <<<'dataPermissions: {"defaultWriteMode": "Enforce"}')"
+expect_env "dedicated (ValueOverride over the operator's mode)" "$out" OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE AuditOnly
+out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin <<<'dataPermissions: {"defaultWriteMode": "Enforce"}')"
+expect_env "dedicated (operator's mode Enforce)" "$out" OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE Enforce
+for bad in enforce LogOnly true 1 "Enforce "; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "dataPermissions.defaultWriteMode=$bad" >/dev/null 2>&1; then
+    fail "default writer mode '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+err="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" -f /dev/stdin <<<'dataPermissions: {defaultWriteMode: Off}' 2>&1 >/dev/null || true)"
+if grep -qF 'in quotes' <<<"$err"; then pass; else fail "default writer mode unquoted Off: expected the YAML boolean hint, got '$err'"; fi
+# Odin's decision on AB#10093: the operator's lower bound (--set, beats every values file) wins over a lower
+# per-adapter mode; a higher per-adapter mode stays.
+for case in "Enforce Off Enforce" "Enforce AuditOnly Enforce" "AuditOnly Off AuditOnly" "AuditOnly Enforce Enforce" "Off Off Off" "Off Enforce Enforce" "Enforce '' Enforce"; do
+  read -r floor mode want <<<"$case"
+  [[ "$mode" == "''" ]] && mode=""
+  out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set "dataPermissions.minimumWriteMode=$floor" <<<"dataPermissions: {\"defaultWriteMode\": \"$mode\", \"minimumWriteMode\": \"Off\"}")"
+  expect_env "dedicated (bound $floor, adapter '$mode')" "$out" OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE "$want"
+done
+for bad in enforce LogOnly true 1; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "dataPermissions.minimumWriteMode=$bad" >/dev/null 2>&1; then
+    fail "write mode bound '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+# A typed bound (plain --set: YAML boolean or integer) never renders Off; it fails the render.
+for bad in false true 0 2; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "dataPermissions.minimumWriteMode=$bad" >/dev/null 2>&1; then
+    fail "typed write mode bound '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+# dataPermissions that is neither unset nor a map fails (no silent fallback to an empty map).
+for bad in false 0; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "dataPermissions=$bad" >/dev/null 2>&1; then
+    fail "dataPermissions=$bad: the render must fail"
+  else
+    pass
+  fi
+done
+if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "dataPermissions=" >/dev/null 2>&1; then
+  fail "dataPermissions empty string: the render must fail"
+else
+  pass
+fi
+for bad in "dataPermissions.defaultWritesMode=Enforce" "dataPermissions.defaultWriters.mode=Enforce" "dataPermissions=Enforce"; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "$bad" >/dev/null 2>&1; then
+    fail "default writer mode key '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+
+# AB#10577 - mode of the per-type writer sets: nothing rendered by default (engine default AuditOnly, no adapter
+# changes); the operator's projection and bound render as given; a ValueOverride may raise, never lower the mode.
+TR=OCTO_DATAPERMISSIONS__DEFAULTWRITERS__TYPEROLESMODE
+for label in member dedicated; do
+  [[ "$label" == member ]] && out="$member_operator" || out="$dedicated"
+  expect_absent "$label (type roles mode default: nothing rendered)" "$out" "$TR"
+done
+for mode in Off AuditOnly Enforce; do
+  # The operator's shape: the cluster's mode as projection (context file) and as the bound (--set).
+  out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set "dataPermissions.minimumTypeRolesMode=$mode" <<<"dataPermissions: {\"typeRolesMode\": \"$mode\"}")"
+  expect_env "dedicated (operator type roles mode $mode)" "$out" "$TR" "$mode"
+  if [[ "$(grep -c "name: $TR" <<<"$out")" == 1 ]]; then pass; else fail "type roles mode $mode: rendered more or less than once"; fi
+  expect_env "dedicated (type roles $mode leaves the default writer mode)" "$out" OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE AuditOnly
+done
+out="$(render dedicated -f "$here/dedicated-values.yaml" --set dataPermissions.typeRolesMode=null)"
+expect_absent "dedicated (type roles mode null: nothing rendered)" "$out" "$TR"
+out="$(render dedicated -f "$here/dedicated-values.yaml" --set-string dataPermissions.typeRolesMode= --set-string dataPermissions.minimumTypeRolesMode=)"
+expect_absent "dedicated (type roles mode and bound empty: nothing rendered)" "$out" "$TR"
+out="$(render dedicated -f "$here/dedicated-values.yaml" --set dataPermissions.defaultWriteMode=Enforce)"
+expect_absent "dedicated (default writer Enforce renders no type roles mode)" "$out" "$TR"
+# Lower-bound table: bound (--set, '' = none) / per-adapter mode ('' = unset) / rendered.
+for case in "Enforce Off Enforce" "Enforce AuditOnly Enforce" "Enforce '' Enforce" "AuditOnly Off AuditOnly" "AuditOnly Enforce Enforce" \
+            "Off Off Off" "Off '' Off" "Off Enforce Enforce" "'' Off AuditOnly" "'' AuditOnly AuditOnly" "'' Enforce Enforce"; do
+  read -r floor mode want <<<"$case"
+  [[ "$mode" == "''" ]] && mode=""
+  [[ "$floor" == "''" ]] && floor=""
+  # The workload's own minimumTypeRolesMode "Off" is overridden here by a --set; the empty-floor rows ("''") model an
+  # explicit empty --set, which the operator never sends - see the row without any --set below.
+  out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set-string "dataPermissions.minimumTypeRolesMode=$floor" <<<"dataPermissions: {\"typeRolesMode\": \"$mode\", \"minimumTypeRolesMode\": \"Off\"}")"
+  expect_env "dedicated (type roles bound '$floor', adapter '$mode')" "$out" "$TR" "$want"
+done
+# Without any --set (a cluster without operator.typeRolesMode) the chart takes the workload's own bound: it renders Off.
+# The chart cannot tell it from the operator's; the operator refuses that rendered release against the floor AuditOnly
+# (octo-communication-operator WorkloadContextValuesBuilder.TypeRolesModeCheckBound, DeployAsyncTests).
+out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin <<<'dataPermissions: {"typeRolesMode": "Off", "minimumTypeRolesMode": "Off"}')"
+expect_env "dedicated (workload's own bound Off without the operator's --set: rendered, refused by the operator)" "$out" "$TR" Off
+# A workload's own minimumTypeRolesMode cannot lower the floor below the operator's --set.
+out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set dataPermissions.minimumTypeRolesMode=Enforce <<<'dataPermissions: {"typeRolesMode": "Off", "minimumTypeRolesMode": "Off"}')"
+expect_env "dedicated (workload bound Off under the operator's Enforce)" "$out" "$TR" Enforce
+for bad in enforce LogOnly true 1 "Enforce " " "; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "dataPermissions.typeRolesMode=$bad" >/dev/null 2>&1; then
+    fail "type roles mode '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+for bad in enforce LogOnly true 1; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "dataPermissions.minimumTypeRolesMode=$bad" >/dev/null 2>&1; then
+    fail "type roles bound '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+for bad in false true 0 2; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "dataPermissions.minimumTypeRolesMode=$bad" >/dev/null 2>&1; then
+    fail "typed type roles bound '$bad': the render must fail"
+  else
+    pass
+  fi
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "dataPermissions.typeRolesMode=$bad" >/dev/null 2>&1; then
+    fail "typed type roles mode '$bad': the render must fail"
+  else
+    pass
+  fi
+done
+err="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" -f /dev/stdin <<<'dataPermissions: {typeRolesMode: Off}' 2>&1 >/dev/null || true)"
+if grep -qF 'dataPermissions.typeRolesMode must be Off, AuditOnly or Enforce as a string' <<<"$err" && grep -qF 'in quotes' <<<"$err"; then pass; else fail "type roles mode unquoted Off: expected the YAML boolean hint, got '$err'"; fi
+for bad in "dataPermissions.typeRoleMode=Enforce" "dataPermissions.TypeRolesMode=Enforce" "dataPermissions.defaultWriters.typeRolesMode=Enforce"; do
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "$bad" >/dev/null 2>&1; then
+    fail "type roles mode key '$bad': the render must fail"
+  else
+    pass
+  fi
+done
 
 echo "octo-mesh-adapter chart: LLM gateway URL (AB#8691)"
 
@@ -158,6 +327,106 @@ if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set llmGa
 else
   pass
 fi
+
+echo "octo-mesh-adapter chart: asset repository URI (AB#9563)"
+
+# 8. Default: no variable, so DeployPipeline@1 keeps the REST call of the communication controller.
+expect_absent "assetRepositoryServiceUri default" "$dedicated" "OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI"
+
+# 9. Set: rendered as a plain value; the node then deploys through Pipeline.Deploy-1.
+with_assets="$(render dedicated -f "$here/dedicated-values.yaml" \
+  --set assetRepositoryServiceUri=http://octo-mesh-asset-rep-services.octo.svc.cluster.local/)"
+expect_contains "assetRepositoryServiceUri set" "$with_assets" "OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI"
+expect_contains "assetRepositoryServiceUri set" "$with_assets" '"http://octo-mesh-asset-rep-services.octo.svc.cluster.local/"'
+
+# 10. Not an absolute http(s) URL, or one with user info, a query, a fragment or text after a blank: the render fails.
+for bad in octo-asset-repo ftp://assets.example.com/ 'https://user:pw@assets.example.com/' \
+  'https://assets.example.com/?x=1' 'https://assets.example.com/#f' 'https://assets.example.com/ trailing'; do
+  if err="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "assetRepositoryServiceUri=$bad" 2>&1 >/dev/null)"; then
+    fail "assetRepositoryServiceUri '$bad': the render must fail"
+  else
+    pass
+    # The error names the setting and the reason, never the rejected value (it may carry user info).
+    expect_contains "assetRepositoryServiceUri '$bad' error" "$err" "assetRepositoryServiceUri is invalid"
+    expect_absent "assetRepositoryServiceUri '$bad' error" "$err" "$bad"
+  fi
+done
+# The user-info case once more on its own: neither the password nor the user may reach the Helm error.
+err="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" \
+  --set-string 'assetRepositoryServiceUri=https://leakuser:leakpw@assets.example.com/' 2>&1 >/dev/null || true)"
+expect_absent "assetRepositoryServiceUri user-info error" "$err" "leakpw"
+expect_absent "assetRepositoryServiceUri user-info error" "$err" "leakuser"
+
+# 11. AB#10404: the adapter sends its service-account token to this URL, and the value comes from the operator's
+#     cluster context or a per-adapter ValueOverride (both are plain Helm values here). Same invariant as the operator
+#     chart (octo-helm-core #56): https unless the host is cluster-internal. One render per abuse case (reference:
+#     Ariadne's bypass probes on #56, AB#9563 comment 6718198). Each value goes through a values file as a YAML
+#     double-quoted scalar, so a backslash or a newline reaches the chart unchanged (--set-string swallows them).
+asset_values="$(mktemp "${TMPDIR:-/tmp}/ab10404-asset-values.XXXXXX")"
+trap 'rm -f "$asset_values"' EXIT
+render_asset() { # $1 = YAML double-quoted scalar body; prints stderr of a failed render, exit code of helm
+  printf 'assetRepositoryServiceUri: "%s"\n' "$1" >"$asset_values"
+  helm template dedicated "$chart" -f "$here/dedicated-values.yaml" -f "$asset_values" 2>&1 >/dev/null
+}
+expect_refused() { # $1 = label, $2 = YAML scalar body, $3 = a part of the value that must not reach the error
+  local err
+  if err="$(render_asset "$2")"; then
+    fail "assetRepositoryServiceUri $1: the render must fail"
+  else
+    pass
+    expect_contains "assetRepositoryServiceUri $1 error" "$err" "assetRepositoryServiceUri is invalid"
+    expect_absent "assetRepositoryServiceUri $1 error" "$err" "$3"
+  fi
+}
+expect_accepted() { # $1 = label, $2 = value (no YAML escapes)
+  local out
+  printf 'assetRepositoryServiceUri: "%s"\n' "$2" >"$asset_values"
+  if out="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" -f "$asset_values" 2>/dev/null)"; then
+    pass
+    expect_env "assetRepositoryServiceUri $1" "$out" OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI "$2"
+  else
+    fail "assetRepositoryServiceUri $1: the render must succeed"
+  fi
+}
+
+expect_refused "plain http to a public host" "http://leakhost.example.com/" "leakhost"
+expect_refused ".svc as a middle label of a public name" "http://a.svc.leakhost.com/" "leakhost"
+expect_refused "cluster suffix, port, then a public name" "http://a.svc.cluster.local:80.leakhost.com/" "leakhost"
+expect_refused "backslash in the host (http)" 'http://svc.ns.svc\\leakhost.com/' "leakhost"
+expect_refused "backslash in the host (https)" 'https://assets.example.com\\leakhost/' "leakhost"
+expect_refused "two ports" "http://leakhost.svc:80:80/" "leakhost"
+expect_refused "trailing dot" "http://leakhost.octo.svc.cluster.local./" "leakhost"
+expect_refused "empty label" "http://leakhost..svc.cluster.local/" "leakhost"
+expect_refused "label starting with -" "http://-leakhost.svc/" "leakhost"
+expect_refused "percent-encoded dot" "http://leakhost%2esvc/" "leakhost"
+expect_refused ".svc only in the path" "http://leakhost.example.com/x.svc" "leakhost"
+expect_refused "upper-case label" "http://Leakhost.octo.svc.cluster.local/" "Leakhost"
+expect_refused "upper-case cluster suffix" "http://leakhost.octo.svc.Cluster.Local/" "leakhost"
+expect_refused "cluster suffix extended by a public domain" "http://asset-repo.octo.svc.cluster.local.leakhost.com/" "leakhost"
+expect_refused "upper-case scheme" "HTTP://leakhost.octo.svc/" "leakhost"
+expect_refused "one slash only" "http:/leakhost.octo.svc/" "leakhost"
+expect_refused "blank in the host" "http://leak host.octo.svc/" "leak host"
+expect_refused "empty host (http)" "http://:8099/" ":8099"
+expect_refused "empty host (https)" "https://:8443/" ":8443"
+expect_refused "IPv6 literal (http)" "http://[::1]/" "[::1]"
+expect_refused "IPv6 literal (https)" "https://[2001:db8::99]/" "2001:db8::99"
+expect_refused "non-numeric port" "http://leakhost.octo.svc:abc/" "leakhost"
+expect_refused "integer IPv4 literal" "http://3405803783/" "3405803783"
+expect_refused "hex IPv4 literal" "http://0xcb007107/" "0xcb007107"
+expect_refused "user info over http" "http://leakuser:leakpw@asset-repo.octo.svc/" "leakpw"
+expect_refused "user info over https (user)" "https://leakuser:leakpw@assets.example.com/" "leakuser"
+expect_refused "query" "https://leakhost.example.com/?x=1" "leakhost"
+expect_refused "fragment" "https://leakhost.example.com/#f" "leakhost"
+expect_refused "trailing newline" 'http://leakhost.octo.svc/\n' "leakhost"
+expect_accepted "https to a public host with port and path" "https://assets.example.com:8443/base/"
+expect_accepted "http to <svc>.<ns>.svc.cluster.local" "http://octo-mesh-asset-rep-services.octo.svc.cluster.local/"
+expect_accepted "http to <svc>.<ns>.svc.cluster.local with port and path" "http://asset-repo.octo.svc.cluster.local:8080/base/"
+# A bare service name and a short *.svc name resolve through the DNS search domains and can reach an
+# off-cluster host; no namespace label is refused too. The same values arrive as a per-adapter ValueOverride.
+expect_refused "http to a bare service name" "http://leakhost/" "leakhost"
+expect_refused "http to a bare service name with port" "http://leakhost:8080/" "leakhost"
+expect_refused "http to a short *.svc name" "http://leakhost.octo.svc/" "leakhost"
+expect_refused "http to <svc>.svc.cluster.local without namespace" "http://leakhost.svc.cluster.local/" "leakhost"
 
 echo "  $((checks - failures))/$checks checks passed"
 if ((failures > 0)); then

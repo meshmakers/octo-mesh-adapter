@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.Common.Services;
@@ -762,6 +763,91 @@ internal class MeshAdapterPipelineExecutionException : PipelineExecutionExceptio
         return new MeshAdapterPipelineExecutionException($"[{nodeContext.NodePath}]: ReportDefinitionUri is missing. Please set the ReportDefinitionUri property.");
     }
 
+    public static Exception ReportParameterNameReserved(INodeContext nodeContext, string name)
+    {
+        return new MeshAdapterPipelineExecutionException(
+            $"[{nodeContext.NodePath}]: The report parameter name '{name}' is reserved for the report output format. " +
+            "Set the OutputFormat property of the node instead, or rename the report parameter.");
+    }
+
+    public static Exception ReportRequestFailed(INodeContext nodeContext, string requested, string failure,
+        string? serviceMessage, string? hint = null)
+    {
+        // The service answers {"errorMessage": ...}; any other body is quoted as it is, shortened.
+        // Redacted before it is parsed and cut: a cut could split a registered value so that it is no longer masked.
+        var detail = nodeContext.SecretRegistry?.Redact(serviceMessage) ?? serviceMessage;
+        try
+        {
+            if (JsonNode.Parse(detail ?? string.Empty) is JsonObject json &&
+                json["errorMessage"]?.GetValue<string>() is { } errorMessage)
+            {
+                detail = errorMessage;
+            }
+        }
+        catch (Exception)
+        {
+            // not JSON: the raw text is the message
+        }
+
+        // Again after the parse: unescaping the JSON string can turn text into a registered value that was not
+        // visible in the raw body (and the cut below must see the masked text).
+        detail = nodeContext.SecretRegistry?.Redact(detail) ?? detail;
+
+        if (detail is { Length: > 500 })
+        {
+            detail = detail[..500] + "...";
+        }
+
+        return new MeshAdapterPipelineExecutionException(
+            $"[{nodeContext.NodePath}]: The report request for output format '{requested}' failed ({failure}): " +
+            $"{(string.IsNullOrWhiteSpace(detail) ? "no message from the report service" : detail)}" +
+            (hint == null ? string.Empty : $". {hint}"));
+    }
+
+    public static Exception ReportNotPrepared(INodeContext nodeContext, string requested, string failure,
+        string message)
+    {
+        var detail = nodeContext.SecretRegistry?.Redact(message) ?? message;
+        return new MeshAdapterPipelineExecutionException(
+            $"[{nodeContext.NodePath}]: The report for output format '{requested}' could not be prepared, nothing was " +
+            $"sent to the report service ({failure}): {detail}");
+    }
+
+    public static Exception ReportAnsweredButNodeFailed(INodeContext nodeContext, string requested, string failure,
+        string message)
+    {
+        var detail = nodeContext.SecretRegistry?.Redact(message) ?? message;
+        return new MeshAdapterPipelineExecutionException(
+            $"[{nodeContext.NodePath}]: The report service answered the request for output format '{requested}', but " +
+            $"the node failed while processing the answer ({failure}): {detail}. The report may already be stored; " +
+            "check the target folder before running the pipeline again.");
+    }
+
+    public static Exception ReportOutputFormatNotConfirmed(INodeContext nodeContext, string requested,
+        string? confirmed)
+    {
+        // Only a known format name is quoted: the value comes from the service answer and is otherwise unchecked.
+        ReportOutputFormatDto? known = confirmed != null && !int.TryParse(confirmed, out _) &&
+                                       Enum.TryParse<ReportOutputFormatDto>(confirmed, true, out var parsed) &&
+                                       Enum.IsDefined(parsed)
+            ? parsed
+            : null;
+        var confirmation = confirmed == null
+            ? "no output format"
+            : known != null
+                ? $"output format '{known}'"
+                : "an output format value that is no known format name";
+        // Only a missing or a Pdf confirmation points to a service that does not know the parameter.
+        var hint = confirmed == null || known == ReportOutputFormatDto.Pdf
+            ? "The report service is most likely too old to render this format and stored a PDF instead; update " +
+              "the report service or set OutputFormat to Pdf."
+            : "The stored file is not in the requested format; check the report service before running the " +
+              "pipeline again.";
+        return new MeshAdapterPipelineExecutionException(
+            $"[{nodeContext.NodePath}]: The report was requested in output format '{requested}', but the report " +
+            $"service confirmed {confirmation}. {hint}");
+    }
+
     public static Exception ReportFileNamePrefixMissing(INodeContext nodeContext)
     {
         return new MeshAdapterPipelineExecutionException($"[{nodeContext.NodePath}]: ReportFileNamePrefix is missing. Please set the ReportFileNamePrefix property.");
@@ -857,11 +943,15 @@ internal class MeshAdapterPipelineExecutionException : PipelineExecutionExceptio
             $"[{nodeContext.NodePath}]: Subscription '{subscriptionName}' has no {missing}. Open the subscription and pick one.");
     }
 
+    /// <summary>
+    /// The user of a notification recipient no longer exists. The message names the recipient by its
+    /// notification preference rtId, never by the user's subject id: the message reaches logs and events.
+    /// </summary>
     public static Exception NotificationRecipientMissing(INodeContext nodeContext, string subscriptionName,
-        string? subjectId)
+        string preferenceRtId)
     {
         return new MeshAdapterPipelineExecutionException(
-            $"[{nodeContext.NodePath}]: The user '{subjectId}' of a recipient of subscription '{subscriptionName}' no longer exists. Delete the recipient.");
+            $"[{nodeContext.NodePath}]: The user of recipient '{preferenceRtId}' of subscription '{subscriptionName}' no longer exists. Delete the recipient.");
     }
 
     public static Exception NotificationRecipientDuplicate(INodeContext nodeContext, string subscriptionName,

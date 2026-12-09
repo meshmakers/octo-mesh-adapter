@@ -83,19 +83,11 @@ internal class AnthropicAiQueryNode(
                 "the AI service and no key may be configured on the node. Remove 'apiKey'.");
         }
 
-        var url = adapterConfiguration?.LlmGatewayUrl;
-        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var baseUrl) ||
-            (baseUrl.Scheme != Uri.UriSchemeHttps && baseUrl.Scheme != Uri.UriSchemeHttp) ||
-            !string.IsNullOrEmpty(baseUrl.UserInfo) || !string.IsNullOrEmpty(baseUrl.Query) ||
-            !string.IsNullOrEmpty(baseUrl.Fragment))
-        {
-            throw new InvalidOperationException(
-                $"{NodeDisplayName} with keySource Central needs the AI service's LLM gateway, but this adapter has " +
-                "no valid 'Adapter:LlmGatewayUrl' (OCTO_ADAPTER__LLMGATEWAYURL). Nothing was sent.");
-        }
-
-        var callerRef = $"pipeline:{etlContext.PipelineRtEntityId.RtId}/execution:{etlContext.PipelineExecutionId:N}";
-        return new LlmGatewayAccess(baseUrl, LlmGatewayAccess.IsValidCallerRef(callerRef) ? callerRef : null);
+        return LlmGatewayAccess.TryCreate(adapterConfiguration?.LlmGatewayUrl,
+                   etlContext.PipelineRtEntityId.RtId.ToString(), etlContext.PipelineExecutionId) ??
+               throw new InvalidOperationException(
+                   $"{NodeDisplayName} with keySource Central needs the AI service's LLM gateway, but this adapter has " +
+                   "no valid 'Adapter:LlmGatewayUrl' (OCTO_ADAPTER__LLMGATEWAYURL). Nothing was sent.");
     }
 
     /// <summary>The node's configuration as the engine reads it: every value as configured.</summary>

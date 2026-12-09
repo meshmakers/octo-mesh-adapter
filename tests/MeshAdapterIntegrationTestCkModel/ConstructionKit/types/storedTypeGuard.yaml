@@ -1,0 +1,17 @@
+$schema: https://schemas.meshmakers.cloud/construction-kit-elements.schema.json
+types:
+# AB#10499: two concrete types in one collection (root GuardedSettingRoot): GuardedSetting only an unused in-process
+# channel may write (writeAccess), OpenSetting is unguarded. A pipeline caller naming OpenSetting with the rtId of a
+# stored GuardedSetting must never write it (stored-type invariant of the engine).
+- typeId: GuardedSettingRoot
+  derivedFromCkTypeId: ${System}/Entity
+  isAbstract: true
+  attributes:
+  - id: ${this}/SettingValue
+    name: SettingValue
+- typeId: GuardedSetting
+  derivedFromCkTypeId: ${this}/GuardedSettingRoot
+  writeAccess:
+    channels: [ MeshAdapterIntegrationTest/NoCaller ]
+- typeId: OpenSetting
+  derivedFromCkTypeId: ${this}/GuardedSettingRoot

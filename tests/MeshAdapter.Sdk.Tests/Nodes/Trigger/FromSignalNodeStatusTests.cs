@@ -1,7 +1,9 @@
 using System.Net;
 using FakeItEasy;
+using MeshAdapter.Sdk.Tests.Helpers;
 using Meshmakers.Octo.MeshAdapter.Nodes.Trigger;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
+using Meshmakers.Octo.Sdk.Common.Services;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Trigger;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services.CallerBinding;
@@ -43,12 +45,22 @@ public class FromSignalNodeStatusTests
         return (context, reports);
     }
 
-    private static FromSignalNode BuildNode(HttpMessageHandler handler)
+    private static FromSignalNode BuildNode(HttpMessageHandler handler, IChannelCallerBinder? callerBinder = null)
     {
         var factory = A.Fake<IHttpClientFactory>();
         A.CallTo(() => factory.CreateClient(A<string>._))
             .ReturnsLazily(() => new HttpClient(handler, disposeHandler: false));
-        return new FromSignalNode(NullLogger<FromSignalNode>.Instance, factory, A.Fake<IChannelCallerBinder>());
+        return new FromSignalNode(NullLogger<FromSignalNode>.Instance, factory,
+            callerBinder ?? A.Fake<IChannelCallerBinder>());
+    }
+
+    private static IChannelCallerBinder AnonymousCallerBinder()
+    {
+        var callerBinder = A.Fake<IChannelCallerBinder>();
+        A.CallTo(callerBinder).Where(call => call.Method.Name == nameof(IChannelCallerBinder.BindAsync))
+            .WithReturnType<Task<ChannelBindingResult>>()
+            .Returns(ChannelBindingResult.Anonymous);
+        return callerBinder;
     }
 
     private static FromSignalNodeConfiguration LegacyConfig() => new()
@@ -132,6 +144,31 @@ public class FromSignalNodeStatusTests
         await node.StopAsync(context);
 
         Assert.True(Assert.Single(reports).IsError);
+    }
+
+    [Fact]
+    public async Task BatchFailedOnPurpose_IsProcessed_WithoutAnErrorLineOrTheErrorBackoff()
+    {
+        const string body = """[{"envelope":{"sourceNumber":"+43677222222222","dataMessage":{"message":"hi"}}}]""";
+        var first = true;
+        var handler = new CountingHandler(_ =>
+        {
+            var content = first ? body : "[]";
+            first = false;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(content) };
+        });
+        var node = BuildNode(handler, AnonymousCallerBinder());
+        var (context, reports) = BuildContext(LegacyConfig());
+        var failedOnPurpose = await FailedOnPurposeRuns.CreateExceptionAsync();
+        A.CallTo(() => context.ExecuteAsync(A<ExecutePipelineOptions>._, A<object?>._)).ThrowsAsync(failedOnPurpose);
+
+        await node.StartAsync(context);
+        await WaitUntilAsync(() => handler.Calls >= 5);
+        await node.StopAsync(context);
+
+        var report = Assert.Single(reports);
+        Assert.False(report.IsError);
+        Assert.EndsWith(" · received 1, processed 1, rejected 0", report.Message);
     }
 
     private sealed class CountingHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler

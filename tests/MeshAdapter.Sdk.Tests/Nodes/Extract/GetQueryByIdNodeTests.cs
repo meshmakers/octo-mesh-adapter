@@ -15,6 +15,7 @@ using Meshmakers.Octo.Runtime.Contracts.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Runtime.Contracts.StreamData;
+using Meshmakers.Octo.Runtime.Engine.Repositories.Query;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.MeshAdapter;
@@ -2538,4 +2539,69 @@ public class GetQueryByIdNodeTests : SessionNodeTestBase
     }
 
     #endregion
+
+    // ---- AB#10354: simple runtime queries read in bounded pages --------------------------------------------------
+
+    private List<(int? Skip, int? Take)> GivenGraphWithItems(int count)
+    {
+        var all = Enumerable.Range(1, count)
+            .Select(i => new RtEntityGraphItem(new RtCkId<CkTypeId>("TestModel/TestType"),
+                new OctoObjectId(i.ToString("x24")))).ToList();
+        var calls = new List<(int? Skip, int? Take)>();
+
+        IResultSet<RtEntityGraphItem> Slice(int? skip, int? take, bool countTotal)
+        {
+            calls.Add((skip, take));
+            IEnumerable<RtEntityGraphItem> items = all.Skip(skip ?? 0);
+            if (take is { } t)
+            {
+                items = items.Take(t);
+            }
+
+            var page = items.ToList();
+            return new ResultSet<RtEntityGraphItem>(page, countTotal ? all.Count : (skip ?? 0) + page.Count, null,
+                null);
+        }
+
+        A.CallTo(() => TenantRepository.GetRtEntitiesGraphByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
+                A<RtEntityQueryOptions>._, A<ICollection<NavigationPair>>._, A<int?>._, A<int?>._))
+            .ReturnsLazily((IOctoSession _, RtCkId<CkTypeId> _, RtEntityQueryOptions _, ICollection<NavigationPair> _,
+                int? skip, int? take) => Task.FromResult(Slice(skip, take, true)));
+        A.CallTo(() => TenantRepository.GetRtEntitiesGraphByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
+                A<RtEntityQueryOptions>._, A<ICollection<NavigationPair>>._, A<int?>._, A<int?>._, A<bool>._))
+            .ReturnsLazily((IOctoSession _, RtCkId<CkTypeId> _, RtEntityQueryOptions _, ICollection<NavigationPair> _,
+                int? skip, int? take, bool countTotal) => Task.FromResult(Slice(skip, take, countTotal)));
+        return calls;
+    }
+
+    [Theory]
+    [InlineData(null, null, 2500, 3)]
+    [InlineData(100, 5000, 2400, 3)]
+    [InlineData(null, 5, 5, 1)]
+    public async Task SimpleQuery_ReturnsTheSameRows_AndEveryEngineReadIsBounded(int? skip, int? take,
+        int expectedRows, int expectedReads)
+    {
+        var calls = GivenGraphWithItems(2500);
+        var config = CreateConfig(skip, take);
+        var (dataContext, nodeContext, next) = PrepareTest<GetQueryByIdNodeConfiguration>(config);
+        SetupSimpleQuery(new RtSimpleRtQuery
+        {
+            QueryCkTypeId = "TestModel/TestType",
+            Columns = new AttributeStringValueList([])
+        });
+        QueryResult? result = null;
+        CaptureSetCall(dataContext, "$.queryResult", qr => result = qr);
+
+        await CreateNode(next).ProcessObjectAsync(dataContext, nodeContext);
+
+        Assert.NotNull(result);
+        Assert.Equal(Enumerable.Range((skip ?? 0) + 1, expectedRows).Select(i => new OctoObjectId(i.ToString("x24"))),
+            result!.Rows.Select(r => r.RtId!.Value));
+        Assert.Equal(expectedReads, calls.Count);
+        Assert.All(calls, c => Assert.True(c.Take is not null and <= 1000));
+        if (take is <= 1000)
+        {
+            Assert.Equal((skip, take), calls.Single());
+        }
+    }
 }

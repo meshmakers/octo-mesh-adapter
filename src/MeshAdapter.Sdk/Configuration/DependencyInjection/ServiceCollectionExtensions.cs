@@ -205,6 +205,10 @@ public static class ServiceCollectionExtensions
         // AB#8699: DeployPipeline@1 calls the controller as its service account with a client of its own,
         // so the account's token never enters the process-wide holder below.
         services.AddSingleton<IServiceAccountCommunicationClientFactory, ServiceAccountCommunicationClientFactory>();
+        // AB#9563: with Adapter:AssetRepositoryServicesUri set, DeployPipeline@1 deploys through the CK method
+        // Pipeline.Deploy-1 instead (per adapter, no global flag); one INFO line at startup names the path.
+        services.AddSingleton<IServiceAccountPipelineDeployMethodFactory, ServiceAccountPipelineDeployMethodFactory>();
+        services.AddHostedService<PipelineDeployPathStartupLog>();
         services.AddSingleton<ICommunicationServiceClientAccessToken>(provider =>
             (ICommunicationServiceClientAccessToken)provider.GetRequiredService<IServiceClientAccessToken>());
         services.AddCkModelSystemNotificationV2();
@@ -228,12 +232,18 @@ public static class ServiceCollectionExtensions
         // AB#9824: pipeline nodes read runtime entities directly through the engine, past the asset repository's
         // query guard. The read guard logs one warning per execution and node and counts
         // octo.engine.runtime_read.unbounded for every read without take or with take above
-        // RuntimeReadGuard:MaxTake (helm runtimeReadGuard.mode / maxTake). It never changes a read.
+        // RuntimeReadGuard:MaxTake (helm runtimeReadGuard.mode / maxTake). It never changes a read. AB#8911: it also
+        // registers RuntimeReadCapPolicy (DefaultTake, MaxResultTake, Enforce; unset by default), which RtReadPaging asks.
         // Bound from the host's IConfiguration when it has one (every service host does; a bare test container does
         // not, and BindConfiguration would then fail every resolve of the guard and with it the tenant context). An
         // unbindable value surfaces in the guard as one warning (event 41002) and the guard runs as Warn.
         services.AddOptions<RuntimeReadGuardOptions>().Configure<IServiceProvider>((options, provider) =>
             provider.GetService<IConfiguration>()?.GetSection(RuntimeReadGuardOptions.SectionName).Bind(options));
+
+        // AB#10354: GetRtEntitiesByType@1, GetRtEntitiesByWellKnownName@1, GetQueryById@1 (simple queries) and
+        // GetAssociationTargets@1 read in pages of at most RuntimeReadGuard:MaxTake when their take is missing or larger,
+        // so every read they send stays below the guard's limit.
+        services.AddSingleton<RtReadPaging>();
 
         services.AddOctoServiceInfrastructure();
 

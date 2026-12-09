@@ -284,6 +284,39 @@
 - name: OCTO_ADAPTER__REPORTINGSERVICEURL
   value: {{ .Values.reportingServiceUri | quote }}
 {{/*
+  AB#9563 - base URI of the asset repository (AdapterOptions.AssetRepositoryServicesUri). Rendered only
+  when set: without it DeployPipeline@1 keeps the REST call of the communication controller; with it the
+  node deploys through the CK method Pipeline.Deploy-1. The switch is per adapter, no global flag.
+  AB#10404 - the adapter sends its service-account token to this URL, and the value reaches the chart both from
+  the operator's cluster context and from a per-adapter ValueOverride (Path assetRepositoryServiceUri), so the
+  chart enforces the same invariant as the operator chart (octo-helm-core #56), the operator and the adapter:
+  https unless the host is cluster-internal (<service>.<namespace>(.<label>)*.svc.cluster.local; lower-case DNS
+  labels, the first starting with a letter). A bare service name and a short *.svc name are refused, they go
+  through the DNS search domains and can resolve off-cluster.
+  Residual risk the URL cannot close: every name with fewer than ndots (5) dots,
+  <service>.<namespace>.svc.cluster.local included, is first tried with the search domains of the pod and the
+  node, also for an existing Service, so a search domain with a wildcard record can answer before the cluster
+  DNS; an ExternalName Service under that name points at an external host. Prefer https; a cluster domain other
+  than cluster.local needs https.
+  The authority is a host of
+  [A-Za-z0-9.-] plus an optional numeric port, so user info, a backslash, a blank, an empty host and an IPv6
+  literal fail for https too; the scheme is lower case. The error messages never print the value.
+*/}}
+{{- with .Values.assetRepositoryServiceUri }}
+{{- $assetRepoUri := toString . }}
+{{- if not (regexMatch "^https?://[A-Za-z0-9]([-A-Za-z0-9.]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[^\\s?#]*)?$" $assetRepoUri) }}
+{{- fail "assetRepositoryServiceUri is invalid: it must be an absolute http(s) URL whose host has only letters, digits, '.' and '-' with an optional numeric port, without user info, query, fragment or blanks (the value is not printed, it may carry credentials)" }}
+{{- end }}
+{{- if hasPrefix "http://" $assetRepoUri }}
+{{- $assetRepoHost := regexReplaceAll ":[0-9]+$" (regexReplaceAll "^http://([^/]+).*$" $assetRepoUri "${1}") "" }}
+{{- if not (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+\\.svc\\.cluster\\.local$" $assetRepoHost) }}
+{{- fail "assetRepositoryServiceUri is invalid: it must use https unless the host is cluster-internal (<service>.<namespace>.svc.cluster.local), because the adapter sends its service-account token there (the value is not printed)" }}
+{{- end }}
+{{- end }}
+- name: OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI
+  value: {{ . | quote }}
+{{- end }}
+{{/*
   AB#8691 — base URL of the AI service's central-key LLM gateway
   (MeshAdapterConfiguration.LlmGatewayUrl). AnthropicAiQuery@1 with keySource: Central
   posts to {url}/llm/anthropic/v1/messages with the pipeline service account's token.
@@ -306,8 +339,9 @@
   value: {{ .Values.serviceTokenEnforcement | default "Enforce" | quote }}
 {{/*
   AB#9824 — runtime read guard of the pipeline nodes: Warn logs and counts unbounded
-  runtime-entity reads (no take or take above maxTake), Off does nothing. Never changes
-  a read. Always rendered so the mode is readable in `kubectl describe pod`.
+  runtime-entity reads (no take or take above maxTake), Off does nothing. Without the caps
+  of AB#8911 (below) it never changes a read; Enforce (AB#8911) refuses a capped node read
+  above its limit. Always rendered so the mode is readable in `kubectl describe pod`.
 */}}
 {{- $readGuard := .Values.runtimeReadGuard | default dict }}
 {{- /* An unquoted `mode: Off` in a values file is the YAML 1.1 bool false: render it as Off (true as Warn) instead of letting `default` turn it into Warn. */}}
@@ -330,6 +364,108 @@
 {{- /* Helm reads the numbers of a values file as float64 (1000000 would render as 1e+06): render an integer. */}}
 - name: OCTO_RUNTIMEREADGUARD__MAXTAKE
   value: {{ $readGuardMaxTake | int64 | quote }}
+{{- /*
+  AB#8911 - the read cap of the node reads with a take (GetRtEntitiesByType@1, GetQueryById@1 simple queries; not
+  GetRtEntitiesByWellKnownName@1): defaultTake (take of a read without take) and maxResultTake (largest take of a
+  node read; Warn cuts, Enforce refuses with RUNTIME_READ_UNBOUNDED). Rendered only when set, so an adapter without
+  them keeps every result; anything that is not a whole number of at least 1 fails the render.
+*/}}
+{{- range $key, $env := dict "defaultTake" "OCTO_RUNTIMEREADGUARD__DEFAULTTAKE" "maxResultTake" "OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE" }}
+{{- if and (hasKey $readGuard $key) (not (kindIs "invalid" (get $readGuard $key))) }}
+{{- $cap := get $readGuard $key }}
+{{- if or (kindIs "bool" $cap) (kindIs "map" $cap) (kindIs "slice" $cap) (and (kindIs "string" $cap) (not (regexMatch "^[0-9]+$" $cap))) }}
+{{- fail (printf "runtimeReadGuard.%s must be a whole number of at least 1, got '%v'" $key $cap) }}
+{{- end }}
+{{- if lt (int64 $cap) 1 }}
+{{- fail (printf "runtimeReadGuard.%s must be a whole number of at least 1, got '%v'" $key $cap) }}
+{{- end }}
+- name: {{ $env }}
+  value: {{ $cap | int64 | quote }}
+{{- end }}
+{{- end }}
+{{- /*
+  AB#10093 - mode of the runtime engine's default writer rule (octo-construction-kit-engine,
+  DataPermissions:DefaultWriters:Mode): a caller without a role of the type's writer set may not write an
+  entity of a type no enforced data policy governs. The communication operator projects the cluster's mode
+  (OperatorOptions.DefaultWriteMode) as dataPermissions.defaultWriteMode (lowest layer) and passes it as the lower
+  bound dataPermissions.minimumWriteMode with --set, which no values file overrides. The adapter runs the higher of
+  the two (Off < AuditOnly < Enforce): a per-adapter ValueOverride may raise the mode, never lower it below the
+  cluster's (Odin's decision on AB#10093). No bound (an operator without it) = no lower bound.
+  Always rendered (unset, null or "" = AuditOnly, the engine default) so the mode is readable in
+  `kubectl describe pod`. Anything but Off, AuditOnly or Enforce as a string fails the render; an unquoted Off in
+  a values file is the YAML boolean false and fails with a hint instead of silently switching the rule off.
+*/}}
+{{- $dataPermissions := .Values.dataPermissions }}
+{{- if kindIs "invalid" $dataPermissions }}
+{{- $dataPermissions = dict }}
+{{- end }}
+{{- if not (kindIs "map" $dataPermissions) }}
+{{- fail (printf "dataPermissions must be a map with the key defaultWriteMode, got '%v'" $dataPermissions) }}
+{{- end }}
+{{- range $k, $_ := $dataPermissions }}
+{{- if not (has $k (list "defaultWriteMode" "minimumWriteMode" "typeRolesMode" "minimumTypeRolesMode")) }}
+{{- fail (printf "dataPermissions.%s is not a known value: the default writer mode is set only by dataPermissions.defaultWriteMode, the mode of the per-type writer sets only by dataPermissions.typeRolesMode (Off, AuditOnly or Enforce)" $k) }}
+{{- end }}
+{{- end }}
+{{- $defaultWriteMode := $dataPermissions.defaultWriteMode }}
+{{- if kindIs "bool" $defaultWriteMode }}
+{{- fail (printf "dataPermissions.defaultWriteMode must be Off, AuditOnly or Enforce as a string, got the YAML boolean '%v' (write \"Off\" in quotes)" $defaultWriteMode) }}
+{{- end }}
+{{- if or (kindIs "invalid" $defaultWriteMode) (and (kindIs "string" $defaultWriteMode) (eq $defaultWriteMode "")) }}
+{{- $defaultWriteMode = "AuditOnly" }}
+{{- end }}
+{{- $writeModes := list "Off" "AuditOnly" "Enforce" }}
+{{- if not (and (kindIs "string" $defaultWriteMode) (has $defaultWriteMode $writeModes)) }}
+{{- fail (printf "dataPermissions.defaultWriteMode must be Off, AuditOnly or Enforce, got '%v'" $defaultWriteMode) }}
+{{- end }}
+{{- $minimumWriteMode := $dataPermissions.minimumWriteMode }}
+{{- if not (or (kindIs "invalid" $minimumWriteMode) (and (kindIs "string" $minimumWriteMode) (eq $minimumWriteMode ""))) }}
+{{- if not (and (kindIs "string" $minimumWriteMode) (has $minimumWriteMode $writeModes)) }}
+{{- fail (printf "dataPermissions.minimumWriteMode must be Off, AuditOnly or Enforce, got '%v' (the communication operator sets it)" $minimumWriteMode) }}
+{{- end }}
+{{- $rank := dict "Off" 0 "AuditOnly" 1 "Enforce" 2 }}
+{{- if lt (get $rank $defaultWriteMode) (get $rank $minimumWriteMode) }}
+{{- $defaultWriteMode = $minimumWriteMode }}
+{{- end }}
+{{- end }}
+- name: OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE
+  value: {{ $defaultWriteMode | quote }}
+{{- /*
+  AB#10577 - mode of the engine's per-type writer sets (DataPermissions:DefaultWriters:TypeRolesMode; e.g. the
+  deploy-deciding System.Communication types need CommunicationManagement or TenantManagement). The communication
+  operator projects the cluster's mode (OperatorOptions.TypeRolesMode) as dataPermissions.typeRolesMode and passes it as
+  the lower bound dataPermissions.minimumTypeRolesMode with --set. Rendered as
+  OCTO_DATAPERMISSIONS__DEFAULTWRITERS__TYPEROLESMODE only when one of the two is set; both unset renders nothing (engine
+  default AuditOnly, an upgraded chart changes no adapter). The adapter runs the higher of typeRolesMode and the bound
+  (Off < AuditOnly < Enforce); without a bound the floor is the engine default AuditOnly, so a per-adapter ValueOverride
+  may raise the mode. The chart cannot tell the operator's --set from a workload's own minimumTypeRolesMode: while the
+  cluster sets no mode (no --set), a workload could render Off here, and the operator refuses such a rendered release
+  against the floor AuditOnly (WorkloadContextValuesBuilder.TypeRolesModeCheckBound). Anything but Off, AuditOnly or
+  Enforce as a string fails the render; an unquoted Off is the YAML boolean false and fails with a hint.
+*/}}
+{{- $typeRolesMode := $dataPermissions.typeRolesMode }}
+{{- if kindIs "bool" $typeRolesMode }}
+{{- fail (printf "dataPermissions.typeRolesMode must be Off, AuditOnly or Enforce as a string, got the YAML boolean '%v' (write \"Off\" in quotes)" $typeRolesMode) }}
+{{- end }}
+{{- $typeRolesSet := not (or (kindIs "invalid" $typeRolesMode) (and (kindIs "string" $typeRolesMode) (eq $typeRolesMode ""))) }}
+{{- if and $typeRolesSet (not (and (kindIs "string" $typeRolesMode) (has $typeRolesMode $writeModes))) }}
+{{- fail (printf "dataPermissions.typeRolesMode must be Off, AuditOnly or Enforce, got '%v'" $typeRolesMode) }}
+{{- end }}
+{{- $minimumTypeRolesMode := $dataPermissions.minimumTypeRolesMode }}
+{{- $typeRolesBoundSet := not (or (kindIs "invalid" $minimumTypeRolesMode) (and (kindIs "string" $minimumTypeRolesMode) (eq $minimumTypeRolesMode ""))) }}
+{{- if and $typeRolesBoundSet (not (and (kindIs "string" $minimumTypeRolesMode) (has $minimumTypeRolesMode $writeModes))) }}
+{{- fail (printf "dataPermissions.minimumTypeRolesMode must be Off, AuditOnly or Enforce, got '%v' (the communication operator sets it)" $minimumTypeRolesMode) }}
+{{- end }}
+{{- if or $typeRolesSet $typeRolesBoundSet }}
+{{- $typeRolesRank := dict "Off" 0 "AuditOnly" 1 "Enforce" 2 }}
+{{- $typeRolesFloor := ternary $minimumTypeRolesMode "AuditOnly" $typeRolesBoundSet }}
+{{- $effectiveTypeRolesMode := $typeRolesFloor }}
+{{- if and $typeRolesSet (gt (get $typeRolesRank $typeRolesMode) (get $typeRolesRank $typeRolesFloor)) }}
+{{- $effectiveTypeRolesMode = $typeRolesMode }}
+{{- end }}
+- name: OCTO_DATAPERMISSIONS__DEFAULTWRITERS__TYPEROLESMODE
+  value: {{ $effectiveTypeRolesMode | quote }}
+{{- end }}
 {{- if .Values.authUri }}
 - name: OCTO_ADAPTER__AUTHORITYURL
   value: {{ .Values.authUri | quote }}

@@ -69,6 +69,240 @@ public class RuntimeReadGuardPipelineFixture : IdentityCredentialPipelineFixture
         await session.CommitTransactionAsync();
     }
 
+    /// <summary>The number of <see cref="ControlType" /> entities <see cref="EnsureDuplicateSortKeyControlsAsync" /> adds.</summary>
+    public const int DuplicateSortKeyCount = 7;
+
+    private bool _duplicateSortKeyControls;
+
+    /// <summary>
+    ///     AB#10354: adds <see cref="DuplicateSortKeyCount" /> controls that share one ControlName (a non-unique sort key),
+    ///     once per fixture.
+    /// </summary>
+    public async Task EnsureDuplicateSortKeyControlsAsync()
+    {
+        if (_duplicateSortKeyControls)
+        {
+            return;
+        }
+
+        var repository = GetSystemContext().GetSystemTenantRepository();
+        var type = new RtCkId<CkTypeId>(ControlType);
+        for (var i = 0; i < DuplicateSortKeyCount; i++)
+        {
+            var control = await repository.CreateTransientRtEntityByRtCkIdAsync(type);
+            control.SetAttributeValue("ControlName", AttributeValueTypesDto.String, "control-same");
+            await InsertAsync(type, control);
+        }
+
+        _duplicateSortKeyControls = true;
+    }
+
+    /// <summary>The number of users <see cref="EnsurePagingRolesAsync" /> assigns to its second role.</summary>
+    public const int PagingRoleUserCount = 5;
+
+    private (string Empty, string Many)? _pagingRoles;
+
+    /// <summary>
+    ///     AB#10354: a role without users and a role with <see cref="PagingRoleUserCount" /> assigned users, once per
+    ///     fixture.
+    /// </summary>
+    public async Task<(string Empty, string Many)> EnsurePagingRolesAsync()
+    {
+        if (_pagingRoles is { } roles)
+        {
+            return roles;
+        }
+
+        var empty = await CreateRoleAsync("PagingEmptyRole");
+        var repository = GetSystemContext().GetSystemTenantRepository();
+        var roleType = new RtCkId<CkTypeId>(RoleCkTypeId);
+        var userType = new RtCkId<CkTypeId>(UserCkTypeId);
+        var role = await repository.CreateTransientRtEntityByRtCkIdAsync(roleType);
+        role.SetAttributeValue("Name", AttributeValueTypesDto.String, "PagingManyRole");
+        role.SetAttributeValue("NormalizedName", AttributeValueTypesDto.String, "PAGINGMANYROLE");
+        var inserts = new List<EntityUpdateInfo<RtEntity>> { EntityUpdateInfo<RtEntity>.CreateInsert(roleType, role) };
+        var associations = new List<AssociationUpdateInfo>();
+        for (var i = 0; i < PagingRoleUserCount; i++)
+        {
+            var name = $"paging-user-{i}";
+            var user = await repository.CreateTransientRtEntityByRtCkIdAsync(userType);
+            user.SetAttributeValue("UserName", AttributeValueTypesDto.String, name);
+            user.SetAttributeValue("NormalizedUserName", AttributeValueTypesDto.String, name.ToUpperInvariant());
+            user.SetAttributeValue("Email", AttributeValueTypesDto.String, $"{name}@example.invalid");
+            user.SetAttributeValue("NormalizedEmail", AttributeValueTypesDto.String,
+                $"{name}@example.invalid".ToUpperInvariant());
+            user.SetAttributeValue("EmailConfirmed", AttributeValueTypesDto.Boolean, true);
+            user.SetAttributeValue("PhoneNumberConfirmed", AttributeValueTypesDto.Boolean, false);
+            user.SetAttributeValue("TwoFactorEnabled", AttributeValueTypesDto.Boolean, false);
+            user.SetAttributeValue("LockoutEnabled", AttributeValueTypesDto.Boolean, true);
+            user.SetAttributeValue("AccessFailedCount", AttributeValueTypesDto.Integer, 0);
+            user.SetAttributeValue("ResetPasswordOnLogin", AttributeValueTypesDto.Boolean, false);
+            inserts.Add(EntityUpdateInfo<RtEntity>.CreateInsert(userType, user));
+            associations.Add(AssociationUpdateInfo.CreateInsert(new RtEntityId(userType, user.RtId),
+                new RtEntityId(roleType, role.RtId), new RtCkId<CkAssociationRoleId>(AssignedRoleId)));
+        }
+
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        var result = new OperationResult();
+        await repository.ApplyChangesAsync(session, inserts, associations, result);
+        if (result.HasErrors || result.HasFatalErrors)
+        {
+            throw new InvalidOperationException("Seeding the paging users failed: " +
+                                                string.Join(", ", result.Messages.Select(m => m.MessageText)));
+        }
+
+        await session.CommitTransactionAsync();
+        _pagingRoles = (empty, role.RtId.ToString());
+        return _pagingRoles.Value;
+    }
+
+    /// <summary>The role of <see cref="EnsureRelatedControlsAsync" />: System/Related, Entity to Entity, N:N.</summary>
+    public const string RelatedRoleId = "System/Related";
+
+    private string? _relatedOrigin;
+
+    /// <summary>The number of controls <see cref="EnsureRelatedControlsAsync" /> added so far (0 or 7).</summary>
+    public int RelatedControlCount => _relatedOrigin is null ? 0 : 7;
+
+    /// <summary>
+    ///     AB#10354: a <see cref="ControlType" /> origin with System/Related targets on both sides, once per fixture:
+    ///     outbound to one shared control and three more, inbound from the shared control and two more. The shared control
+    ///     is reachable on both ends of the role (a symmetric association). Returns the origin's rtId.
+    /// </summary>
+    public async Task<string> EnsureRelatedControlsAsync()
+    {
+        if (_relatedOrigin is { } origin)
+        {
+            return origin;
+        }
+
+        var repository = GetSystemContext().GetSystemTenantRepository();
+        var type = new RtCkId<CkTypeId>(ControlType);
+        var role = new RtCkId<CkAssociationRoleId>(RelatedRoleId);
+        var inserts = new List<EntityUpdateInfo<RtEntity>>();
+
+        async Task<RtEntityId> AddAsync(string name)
+        {
+            var control = await repository.CreateTransientRtEntityByRtCkIdAsync(type);
+            control.SetAttributeValue("ControlName", AttributeValueTypesDto.String, name);
+            inserts.Add(EntityUpdateInfo<RtEntity>.CreateInsert(type, control));
+            return new RtEntityId(type, control.RtId);
+        }
+
+        var originId = await AddAsync("related-origin");
+        var sharedId = await AddAsync("related-shared");
+        var associations = new List<AssociationUpdateInfo>
+        {
+            AssociationUpdateInfo.CreateInsert(originId, sharedId, role),
+            AssociationUpdateInfo.CreateInsert(sharedId, originId, role)
+        };
+        for (var i = 0; i < 3; i++)
+        {
+            associations.Add(AssociationUpdateInfo.CreateInsert(originId, await AddAsync($"related-out-{i}"), role));
+        }
+
+        for (var i = 0; i < 2; i++)
+        {
+            associations.Add(AssociationUpdateInfo.CreateInsert(await AddAsync($"related-in-{i}"), originId, role));
+        }
+
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        var result = new OperationResult();
+        await repository.ApplyChangesAsync(session, inserts, associations, result);
+        if (result.HasErrors || result.HasFatalErrors)
+        {
+            throw new InvalidOperationException("Seeding the related controls failed: " +
+                                                string.Join(", ", result.Messages.Select(m => m.MessageText)));
+        }
+
+        await session.CommitTransactionAsync();
+        _relatedOrigin = originId.RtId.ToString();
+        return _relatedOrigin;
+    }
+
+    private string? _archivedTargetsOrigin;
+
+    /// <summary>
+    ///     The live (not archived) controls <see cref="EnsureOriginWithArchivedTargetsAsync" /> added so far (0 or 4:
+    ///     the origin and its three live targets).
+    /// </summary>
+    public int ArchivedTargetsLiveControlCount => _archivedTargetsOrigin is null ? 0 : 4;
+
+    /// <summary>The live targets of <see cref="EnsureOriginWithArchivedTargetsAsync" />.</summary>
+    public const int ArchivedTargetsLiveTargetCount = 3;
+
+    /// <summary>
+    ///     AB#10354, Kassandra: a <see cref="ControlType" /> origin with five outbound System/Related edges, once per
+    ///     fixture; two of the targets are archived afterwards, so the origin has five edges but three live targets.
+    ///     Returns the origin's rtId.
+    /// </summary>
+    public async Task<string> EnsureOriginWithArchivedTargetsAsync()
+    {
+        if (_archivedTargetsOrigin is { } origin)
+        {
+            return origin;
+        }
+
+        var repository = GetSystemContext().GetSystemTenantRepository();
+        var type = new RtCkId<CkTypeId>(ControlType);
+        var role = new RtCkId<CkAssociationRoleId>(RelatedRoleId);
+        var inserts = new List<EntityUpdateInfo<RtEntity>>();
+
+        async Task<RtEntityId> AddAsync(string name)
+        {
+            var control = await repository.CreateTransientRtEntityByRtCkIdAsync(type);
+            control.SetAttributeValue("ControlName", AttributeValueTypesDto.String, name);
+            inserts.Add(EntityUpdateInfo<RtEntity>.CreateInsert(type, control));
+            return new RtEntityId(type, control.RtId);
+        }
+
+        var originId = await AddAsync("archived-origin");
+        var associations = new List<AssociationUpdateInfo>();
+        for (var i = 0; i < ArchivedTargetsLiveTargetCount; i++)
+        {
+            associations.Add(AssociationUpdateInfo.CreateInsert(originId, await AddAsync($"archived-live-{i}"), role));
+        }
+
+        var archived = new List<RtEntityId>();
+        for (var i = 0; i < 2; i++)
+        {
+            var target = await AddAsync($"archived-gone-{i}");
+            archived.Add(target);
+            associations.Add(AssociationUpdateInfo.CreateInsert(originId, target, role));
+        }
+
+        using (var session = await repository.GetSessionAsync())
+        {
+            session.StartTransaction();
+            var result = new OperationResult();
+            await repository.ApplyChangesAsync(session, inserts, associations, result);
+            if (result.HasErrors || result.HasFatalErrors)
+            {
+                throw new InvalidOperationException("Seeding the archived-target controls failed: " +
+                                                    string.Join(", ", result.Messages.Select(m => m.MessageText)));
+            }
+
+            await session.CommitTransactionAsync();
+        }
+
+        using (var session = await repository.GetSessionAsync())
+        {
+            session.StartTransaction();
+            foreach (var target in archived)
+            {
+                await repository.UpdateOneRtEntityByIdAsync(session, type, target.RtId,
+                    new RtEntity(type, target.RtId) { RtState = RtState.Archived });
+            }
+
+            await session.CommitTransactionAsync();
+        }
+
+        _archivedTargetsOrigin = originId.RtId.ToString();
+        return _archivedTargetsOrigin;
+    }
+
     /// <summary>Stores a <c>System/SimpleRtQuery</c> on <see cref="ControlType" /> (no page size of its own).</summary>
     public async Task<string> CreateControlQueryAsync()
     {
@@ -127,7 +361,10 @@ public class RuntimeReadGuardPipelineFixture : IdentityCredentialPipelineFixture
     private sealed class GuardLoggerProvider(List<GuardLogEntry> sink) : ILoggerProvider
     {
         public ILogger CreateLogger(string categoryName) =>
-            categoryName.EndsWith(".RuntimeReadGuard", StringComparison.Ordinal) ? new GuardLogger(sink) : NullLogger;
+            categoryName.EndsWith(".RuntimeReadGuard", StringComparison.Ordinal) ||
+            categoryName.EndsWith(".RtReadPaging", StringComparison.Ordinal) // AB#10354: the paged-read event
+                ? new GuardLogger(sink)
+                : NullLogger;
 
         public void Dispose()
         {

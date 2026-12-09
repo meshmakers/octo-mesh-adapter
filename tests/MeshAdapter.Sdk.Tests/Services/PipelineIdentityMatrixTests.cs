@@ -169,6 +169,36 @@ public class PipelineIdentityMatrixTests
         TriggerKind.ExecutePipelineCommand, TriggerKind.Channel
     ];
 
+    /// <summary>
+    ///     A pipeline session carries no principal kind, whichever identity it resolves to: the verified caller, the
+    ///     service account (also as the fall-back of a caller-less trigger) or the service account asked for explicitly
+    ///     (<c>identity: ServiceAccount</c>). Construction kit types with a <c>writeAccess</c> block refuse such a
+    ///     non-system session (message 144, fail closed), and that is what keeps a pipeline session from writing workloads
+    ///     and Helm repositories (System.Communication 4.22.0). System sessions (<c>identity: System</c>,
+    ///     <c>ApplyChanges@1</c>, a pipeline without a service account) are not restricted by <c>writeAccess</c>; the
+    ///     controller's deploy-time elevation gate covers them. Setting <c>Client</c> here, for example because a service
+    ///     account is a client-credentials client, would silently admit every pipeline session to those types: change it
+    ///     only together with their <c>writeAccess</c>. <c>MeshEtlContextIdentitySelectionTests</c> pins that the session
+    ///     receives these contexts unchanged.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(AllTriggerKinds))]
+    public async Task APipelineSession_CarriesNoPrincipalKind(TriggerKind kind)
+    {
+        GivenAServiceAccountIsConfigured("CommunicationManagement", "Accounting", "Reader");
+        var resolver = ResolverFor(kind);
+
+        var effective = await resolver.ResolveAsync(TestContext.Current.CancellationToken);
+        var serviceAccount = await resolver.ResolveServiceAccountAsync(TestContext.Current.CancellationToken);
+
+        Assert.False(effective.IsSystem);
+        Assert.Equal(RtPrincipalKind.Unknown, effective.PrincipalKind);
+        Assert.Null(effective.WriteChannel);
+        Assert.False(serviceAccount.IsSystem);
+        Assert.Equal(RtPrincipalKind.Unknown, serviceAccount.PrincipalKind);
+        Assert.Null(serviceAccount.WriteChannel);
+    }
+
     [Theory]
     [MemberData(nameof(AllTriggerKinds))]
     public async Task WithAServiceAccount_TheCallerWinsWhereverThereIsOne(TriggerKind kind)

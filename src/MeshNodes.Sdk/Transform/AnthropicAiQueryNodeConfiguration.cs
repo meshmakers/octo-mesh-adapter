@@ -5,9 +5,10 @@ namespace Meshmakers.Octo.MeshAdapter.Nodes.Transform;
 /// <summary>
 /// Configuration for Anthropic AI Query node that uses Claude to extract information from data.
 /// Deprecated: existing pipelines keep running unchanged on the shared engine; new pipelines use
-/// <see cref="LlmQueryNodeConfiguration" /> (<c>LlmQuery@1</c>). Most options carry over by name, but not all
-/// (no inline <c>apiKey</c>, no <c>keySource</c>, no <c>mcpDelegateToCaller</c>, other defaults); the migration
-/// notes of the node documentation list the differences.
+/// <see cref="LlmQueryNodeConfiguration" /> (<c>LlmQuery@1</c>). Most options carry over by name, <c>keySource</c>
+/// included, but not all (no inline <c>apiKey</c>, <c>identity: Caller</c> instead of <c>mcpDelegateToCaller</c>,
+/// an optional <c>temperature</c> in 0.0-2.0, other defaults); the migration notes of the node documentation list
+/// the differences.
 /// </summary>
 [NodeDeprecated("Use LlmQuery@1 instead; see the migration notes in the node documentation.")]
 [NodeName("AnthropicAiQuery", 1)]
@@ -305,6 +306,10 @@ public record AnthropicAiQueryNodeConfiguration : SourceTargetPathNodeConfigurat
     /// <summary>
     /// Sample JSON format for structured responses
     /// </summary>
+    /// <remarks>
+    ///     The default is normalised to "\n": a raw string literal takes the line ends of the source file, so a
+    ///     build from a Windows checkout (core.autocrlf) would otherwise send "\r\n" in the prompt.
+    /// </remarks>
     [PropertyGroup("Output", 3, "code")]
     public string JsonFormatSample { get; set; } = """
     {
@@ -314,7 +319,7 @@ public record AnthropicAiQueryNodeConfiguration : SourceTargetPathNodeConfigurat
       "netTotal": 1000.00,
       "taxAmount": 200.00
     }
-    """;
+    """.ReplaceLineEndings("\n");
 
     /// <summary>
     ///     Optional JSON Schema (as a JSON string) the answer must satisfy; only used with

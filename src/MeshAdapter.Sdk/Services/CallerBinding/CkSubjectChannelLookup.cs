@@ -48,8 +48,7 @@ internal sealed class CkSubjectChannelLookup(
         {
             // Not a runtime id (e.g. a cross-tenant provisioning source user id, AB#4661) —
             // unresolved, the caller falls back to e-mail.
-            logger.LogDebug("[{TenantId}] SubjectId '{SubjectId}' is no runtime id; unresolved",
-                tenantId, subjectId);
+            logger.LogDebug("[{TenantId}] The subject id is no runtime id; unresolved", tenantId);
             return null;
         }
 
@@ -65,7 +64,7 @@ internal sealed class CkSubjectChannelLookup(
             if (userEntity == null)
             {
                 await session.CommitTransactionAsync();
-                logger.LogDebug("[{TenantId}] No user with subjectId '{SubjectId}'", tenantId, subjectId);
+                logger.LogDebug("[{TenantId}] No user with the given subject id", tenantId);
                 return null;
             }
 

@@ -33,6 +33,29 @@ internal sealed record LlmGatewayAccess(Uri BaseUrl, string? CallerRef)
     internal static bool IsValidCallerRef(string? value) => value != null && CallerRefPattern.IsMatch(value);
 
     /// <summary>
+    ///     The gateway of one execution: the adapter's <c>LlmGatewayUrl</c> when it is an absolute http or https URL
+    ///     without user info, query or fragment, and the caller reference of the execution (none when the gateway would
+    ///     not accept it). <c>null</c> when the URL is missing or not usable: the node fails closed.
+    /// </summary>
+    /// <param name="gatewayUrl">The adapter setting <c>Adapter:LlmGatewayUrl</c>.</param>
+    /// <param name="pipelineRtId">The pipeline of the execution, for the caller reference.</param>
+    /// <param name="executionId">The execution, for the caller reference.</param>
+    internal static LlmGatewayAccess? TryCreate(string? gatewayUrl, string pipelineRtId, Guid executionId)
+    {
+        if (string.IsNullOrWhiteSpace(gatewayUrl) ||
+            !Uri.TryCreate(gatewayUrl.Trim(), UriKind.Absolute, out var baseUrl) ||
+            (baseUrl.Scheme != Uri.UriSchemeHttps && baseUrl.Scheme != Uri.UriSchemeHttp) ||
+            !string.IsNullOrEmpty(baseUrl.UserInfo) || !string.IsNullOrEmpty(baseUrl.Query) ||
+            !string.IsNullOrEmpty(baseUrl.Fragment))
+        {
+            return null;
+        }
+
+        var callerRef = $"pipeline:{pipelineRtId}/execution:{executionId:N}";
+        return new LlmGatewayAccess(baseUrl, IsValidCallerRef(callerRef) ? callerRef : null);
+    }
+
+    /// <summary>
     ///     Reads a gateway refusal: an error body with an OctoMesh <c>code</c> (<c>{"type":"error","error":{…},
     ///     "code":…,"details":{…}}</c>). A provider error the gateway passed through carries no <c>code</c> and is
     ///     left to the client's provider error handling.

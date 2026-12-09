@@ -58,8 +58,10 @@ internal class AdapterEventService(IServiceProvider serviceProvider, ILogger<Ada
             // Auditing must never turn an invocation into a 500. The catch is deliberately
             // broader than the event store's own exception so that a missing tenant id or an
             // absent event model degrades to this warning instead of failing the request.
-            logger.LogWarning(e, "Failed to store {Level} event for tenant {TenantId}: {Message}",
-                level, tenantId, message);
+            // The event text is not logged: an event may name a user by its subject id, and the event store
+            // is where that belongs, never the service log.
+            logger.LogWarning(e, "Failed to store {Level} event for tenant {TenantId} (entity {AssociatedRtEntityId})",
+                level, tenantId, associatedRtEntityId?.ToString() ?? "none");
         }
     }
 }

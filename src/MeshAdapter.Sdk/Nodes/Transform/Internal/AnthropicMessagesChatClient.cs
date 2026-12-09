@@ -155,7 +155,7 @@ internal sealed class AnthropicMessagesChatClient(
                 throw new HttpRequestException(LlmIntermediaryError.BuildMessage("the Anthropic API",
                     LlmIntermediaryError.HostOf(MessagesEndpoint), response.StatusCode, response.ReasonPhrase,
                     Encoding.UTF8.GetByteCount(jsonRequest), response.Content.Headers.ContentType?.ToString(),
-                    responseContent));
+                    responseContent), null, response.StatusCode);
             }
 
             var message = BuildAnthropicApiErrorMessage(response.StatusCode, responseContent);
@@ -165,7 +165,7 @@ internal sealed class AnthropicMessagesChatClient(
                 throw new LlmSamplingRejectedException(message, providerError);
             }
 
-            throw new HttpRequestException(message);
+            throw new HttpRequestException(message, null, response.StatusCode);
         }
 
         return ToChatResponse(JsonSerializer.Deserialize<JsonElement>(responseContent), model);

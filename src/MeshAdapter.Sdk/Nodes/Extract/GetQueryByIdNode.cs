@@ -30,15 +30,22 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Extract;
 /// <param name="context">Mesh ETL context</param>
 /// <param name="ckCacheService">Construction Kit cache service</param>
 /// <param name="systemContext">System context used to resolve the tenant-scoped stream-data repository</param>
+/// <param name="paging">Bounded pages for simple runtime queries without take or with one above the read guard's
+/// limit (AB#10354); default page size 1000 when not given</param>
 [NodeConfiguration(typeof(GetQueryByIdNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
 public class GetQueryByIdNode(
     NodeDelegate next,
     IMeshEtlContext context,
     ICkCacheService ckCacheService,
-    ISystemContext systemContext)
+    ISystemContext systemContext,
+    RtReadPaging? paging = null)
     : IPipelineNode
 {
+    private const string NodeType = "GetQueryById@1";
+
+    private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
+
     /// <inheritdoc />
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
@@ -132,11 +139,19 @@ public class GetQueryByIdNode(
             context.TenantRepository.TenantId, queryCkTypeId, columnPaths, fieldFilters);
 
         // For aggregation queries, don't pass skip/take to the database — paging is not applicable
-        // or is applied in-memory for grouped aggregation results
-        var resultSet = await context.TenantRepository.GetRtEntitiesGraphByTypeAsync(session, queryCkTypeId,
-            queryOptions, roleIdDirectionPairs,
-            isAggregationQuery ? null : c.Skip,
-            isAggregationQuery ? null : c.Take);
+        // or is applied in-memory for grouped aggregation results (out of scope of AB#10354: AB#10286 / AB#8917).
+        // AB#10354: a simple query without take, or with one above the read guard's limit, reads its root entities in
+        // bounded pages; a take at or below the page size is the single read as before.
+        var resultSet = isAggregationQuery
+            ? await context.TenantRepository.GetRtEntitiesGraphByTypeAsync(session, queryCkTypeId,
+                queryOptions, roleIdDirectionPairs, null, null)
+            : await _paging.ReadAsync(c.Skip, c.Take, queryOptions,
+                (skip, take, countTotal) => countTotal
+                    ? context.TenantRepository.GetRtEntitiesGraphByTypeAsync(session, queryCkTypeId, queryOptions,
+                        roleIdDirectionPairs, skip, take)
+                    : context.TenantRepository.GetRtEntitiesGraphByTypeAsync(session, queryCkTypeId, queryOptions,
+                        roleIdDirectionPairs, skip, take, includeTotalCount: false),
+                PagedReadSignal.For(NodeType, nodeContext, context.TenantId, queryCkTypeId));
 
         await session.CommitTransactionAsync();
 

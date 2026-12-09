@@ -4,14 +4,203 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
-### Added
+### Added (deprecation of AnthropicAiQuery@1)
 
-- AB#9308 (Feature AB#8585): `AnthropicAiQuery@1` is deprecated in favour of `LlmQuery@1`, no behaviour change. Its
-  configuration carries `[NodeDeprecated]` like `ApplyChanges@1`: the pipeline schema flags the node with
+- AB#9308 (Feature AB#8585, AB#10733): `AnthropicAiQuery@1` is deprecated in favour of `LlmQuery@1`, no behaviour
+  change. Its configuration carries `[NodeDeprecated]` like `ApplyChanges@1`: the pipeline schema flags the node with
   `x-deprecated` and an `x-deprecationMessage` that names `LlmQuery@1`, and the communication SDK logs "Pipeline uses
   deprecated node AnthropicAiQuery@1" with that hint when a pipeline is registered and per execution. Existing
-  pipelines keep running unchanged; removal only with a later major. `keySource: Central` has no `LlmQuery@1`
-  counterpart yet, so such pipelines stay on `AnthropicAiQuery@1` for now. Tests: `AnthropicAiQueryDeprecationTests`.
+  pipelines keep running unchanged; removal only with a later major. Every pipeline can move, `keySource: Central`
+  included; the migration notes (inline `apiKey`, `mcpDelegateToCaller` to `identity: Caller`, temperature 0.0-2.0,
+  defaults) are in the developer guide. Tests: `AnthropicAiQueryDeprecationTests`.
+
+### Added (central key on LlmQuery@1)
+
+- AB#10733: `LlmQuery@1` takes `keySource: Central` (default `Configured`, unchanged), like `AnthropicAiQuery@1`:
+  every model call goes to the AI service's LLM gateway (`Adapter:LlmGatewayUrl` + `/llm/anthropic/v1/messages`)
+  with the pipeline service account's `ai.llm.invoke` token and no key; the gateway meters it against the tenant's
+  cap and its refusals fail the node with their code, without a retry. Before any request and any token the node
+  refuses a `provider` other than `Anthropic`, an AiConfiguration that sets `apiKey`, `baseUrl` or
+  `providerEndpoint` (named, never printed) and a missing or malformed gateway URL; these errors and a missing
+  gateway token honour `continueOnError`, and the node never falls back to a tenant key. The gateway URL rule is
+  shared with `AnthropicAiQuery@1` (`LlmGatewayAccess.TryCreate`). Tests: `LlmQueryNodeCentralKeyTests`.
+- AB#10733: docs: the `nodes-transform.md` bullet of `LlmQuery@1` says that the AiConfiguration's `apiKey` goes to
+  its `baseUrl` when one is set; the developer guide has the central key and the migration notes from
+  `AnthropicAiQuery@1`. The test of McpConfigurations winning over the legacy MCP settings now also requires that an
+  MCP request happened.
+
+### Added (McpConfiguration)
+
+- AB#10627: `LlmQuery@1` takes `mcpConfigurationNames`, one or several `System.Communication/McpConfiguration`s
+  (4.28.0). Each brings the full MCP endpoint URL (used as is, so public servers such as DeepWiki or Context7 work),
+  the identity (its service account, or its Secret `AccessToken` as bearer token, or none for a public server; both
+  set fails the run; the URL must be https, plain http only on a loopback address, with or without a credential;
+  every named configuration is checked before the first token exchange or MCP call, and a refusal names the rule,
+  never the value; caller delegation only when `AllowCallerDelegation` is true and a service account is set) and the tenant admin's tool ceiling (`AllowAllTools` or `AllowedToolNames`; false
+  with an empty list = no tools). The node's `mcpToolNames` narrows across all servers and can never widen a ceiling; a
+  tool name several servers offer is offered as `{configurationName}__{toolName}`; a tool call outside the offered set
+  is refused, logged and never reaches a server; a tool whose plain name another server's prefixed tool already has
+  is left out with a warning. A name the pipeline does not know (no such configuration or no
+  'Uses' association) fails the run before any MCP or model call, like a missing AiConfiguration (`continueOnError`
+  applies). A configuration of another type, without URL, allowing no tools (`AllowAllTools` off and an empty
+  `AllowedToolNames`) or refusing delegation gets no MCP call and one warning; with `AllowAllTools` on a stored
+  `AllowedToolNames` is ignored. A `tools/list` answer that is not MCP (HTTP error status, no JSON-RPC, a JSON-RPC
+  error) gets one warning naming the host and the status or reason, never the body or a header (also for
+  `AnthropicAiQuery@1`, whose warning carried a body excerpt); a refused MCP `initialize` is named by host and HTTP
+  status only, and no `tools/list` body is logged at debug level either. `LlmQuery@1` failure messages name the model and the
+  provider instead of Claude (`AnthropicAiQuery@1` keeps its wording). Without `mcpConfigurationNames` the legacy
+  `mcpServerUrl` / `mcpServiceAccountConfigName` / `mcpToolNames` path is unchanged; with both set a warning names the
+  ignored legacy settings.
+
+### Added (AiConfiguration endpoint)
+
+- AB#10626: `LlmQuery@1` reads the plain `baseUrl` of the AiConfiguration (System.Communication 4.28.0, the form's
+  "Endpoint URL") and sends the AiConfiguration's `apiKey` there, or no key when it has none (a local Ollama).
+  Precedence: a set and readable `providerEndpoint` > `baseUrl` + `apiKey` > `apiKey` alone (provider default); with
+  both set one warning names both attributes and the winner. The URL follows the `LlmBaseUrl` rule and fails before
+  any request, naming the rule and never the value (a key pasted into the Endpoint URL stays out of the log).
+  `LlmBaseUrl.TryParse` has an overload that names what would leave without TLS. `OpenAiCompatible` without an endpoint names the Endpoint URL; an HTTP 404/405 at a configured endpoint
+  names the node option `provider` and the host, with a hint on the Endpoint URL's path (usually ending in /v1), without a retry. `AnthropicAiQuery@1` is unchanged and ignores
+  `baseUrl`.
+- AB#10566: `LlmQuery@1` takes a temperature from 0.0 to 2.0 (Anthropic accepts 0–1, OpenAI-compatible endpoints
+  0–2): its option `temperature` and the AiConfiguration's `temperature` up to 2.0 are no longer refused or ignored;
+  the provider refuses what it does not accept. Prompt templates and `AnthropicAiQuery@1` keep 0.0 to 1.0
+  (`LlmQueryOptions.MaxTemperature`).
+
+### Added
+
+- AB#8911 (Feature AB#8793): operators can cap the runtime reads of `GetRtEntitiesByType@1` (by type, also per tenant
+  under `targetTenants`) and `GetQueryById@1` (simple runtime queries). Configuration
+  `RuntimeReadGuard`: `Mode` `Off` | `Warn` | `Enforce`, new `DefaultTake` and `MaxResultTake` (helm
+  `runtimeReadGuard.defaultTake` / `runtimeReadGuard.maxResultTake`, rendered as `OCTO_RUNTIMEREADGUARD__DEFAULTTAKE` /
+  `__MAXRESULTTAKE` only when set; a value that is not a whole number of at least 1 fails the render). Shipped defaults
+  are unchanged (`Warn`, no caps): every result stays complete. With `DefaultTake` a read without take uses it; with
+  `MaxResultTake` a higher take is cut in `Warn`; both log warning 41003 once per execution and node and count
+  `octo.engine.runtime_read.unbounded` with `mode=capped`. In `Enforce` a read without take (and without
+  `DefaultTake`) or above `MaxResultTake` (else `MaxTake`) fails the node with `RUNTIME_READ_UNBOUNDED` (node type,
+  path, CK type, take, limit) before anything is read, counted with `mode=enforce`. The cap is decided before paging,
+  so pages never sum beyond it. Not capped: `GetRtEntitiesByWellKnownName@1` (bounded by the names it resolves; a cut
+  result would turn existing names into insert operations), interface reads, aggregation queries,
+  `GetAssociationTargets@1` (no take option) and internal reads of other nodes. `MaxResultTake` is a new name on purpose: `MaxTake` stays the guard's
+  bound and page size, which the chart renders on every cluster. Rollout: Warn everywhere, caps per environment after
+  the affected pipelines (information event 41101 names the node reads above `MaxTake`) got an explicit take, Enforce last; each a separate values change. Needs
+  octo-construction-kit-engine-mongodb with `RuntimeReadCapPolicy`. Tests: `RtReadPagingCapTests`,
+  `tests/chart/test-chart.sh`.
+
+### Fixed
+
+- AB#10031 Fix: the LLM golden-request unit tests pass on Windows, and the default `JsonFormatSample` of
+  `AnthropicAiQuery@1` has `\n` line ends on every build host. A raw string literal takes the line ends of the source
+  file, and a Windows checkout with `core.autocrlf` makes them `\r\n`. In the tests, the multi-line `JsonFormatSample` and
+  `JsonSchema` of `AnthropicAiQueryGoldenScenario` therefore grew the request bodies by 6 and 16 bytes. They are now
+  normalised to `\n`, as a pipeline configuration read from YAML always is. In the product, the node's default sample
+  (used when a pipeline sets none) is normalised the same way, so a build from a Windows checkout sends the same prompt
+  bytes as the Linux build. The CI packages are unchanged. Test: `AnthropicAiQueryConfigurationTests`. `.gitattributes`
+  pins the recorded golden files to LF. The byte-exact comparison is unchanged.
+
+- AB#10636 Fix (security): no adapter log line names a subject (`sub`) any more: the leased execution of a verified
+  caller names its client id, the channel caller binder and the e-mail, EntraID and phone directories name the trust and
+  role count only, the subject lookup no longer names an unresolved id, the service-account identity line drops the
+  subject, the cross-tenant proof request's text names the client instead of the subject, and the pipeline node
+  messages of `ResolveNotificationChannel@1` and `WriteVerifiedCaller@1` no longer name the user's id. The notification
+  nodes name a recipient by e-mail, user name or `preference <rtId>`, never the subject id (also the "recipient no
+  longer exists" error, which now reads "The user of recipient '<preference rtId>' …"); `PrepareNotification@1` and
+  the takeover warning and event of `CommitNotificationState@1` share one label (`PrepareNotificationNode.RecipientLabel`),
+  so one recipient has one name. The preferred-channel resolver names only the binding id (a user's runtime id is its
+  subject), and a failed event write no longer logs the event text. Tests: `NoSubjectLogLineTests`,
+  `NoSubjectNodeMessageTests` (every `ResolveNotificationChannel@1` message, `WriteVerifiedCaller@1`, the
+  `CommitNotificationState@1` takeover), `ServiceAccountTokenServiceTests` (identity line),
+  `LeasedPipelineWorkItemFailureKindTests`, `NotificationEngineNodesIntegrationTests`.
+- **AB#10592** (security) — pipeline sessions carry the client id of the acting token: a verified bearer
+  caller's (`VerifiedPrincipal.ClientId`, set by `FromHttpRequest`), the service account's
+  (`ServiceAccountIdentity.ClientId`) and the cross-tenant proofs'. The engine's write-guard log lines name the client,
+  never the `sub`; the resolver's debug line and the `FromHttpRequest` authorization lines (allowed / denied) name the
+  token kind and client instead of the subject, with sanitized role names (the tenant's event store keeps the subject).
+  `ServiceAccountIdentity.ClientId` is an init-only member, so the record's constructor stays binary compatible. Callers
+  resolved without a token (directory channels, `FromExecutePipelineCommand`) name `none`.
+
+### Security
+
+- AB#10577: the chart renders the mode of the engine's per-type writer sets as
+  `OCTO_DATAPERMISSIONS__DEFAULTWRITERS__TYPEROLESMODE` (engine `DataPermissions:DefaultWriters:TypeRolesMode`; in
+  `Enforce` the deploy-deciding System.Communication types are written only with CommunicationManagement or
+  TenantManagement, message 179). Values: `dataPermissions.typeRolesMode` (`Off`, `AuditOnly`, `Enforce`) and
+  `dataPermissions.minimumTypeRolesMode`, the lower bound the communication operator sets with `--set` from the
+  cluster's `operator.typeRolesMode`. Both empty (default) render nothing, so the engine default `AuditOnly` stays and no
+  adapter changes. Otherwise the adapter runs the higher of the two, with `AuditOnly` as the floor when no bound is set:
+  a per-adapter value can raise the mode, never lower it (without a cluster mode the operator enforces the `AuditOnly`
+  floor on the rendered release, as the chart cannot tell a workload's own bound from the operator's). Any other value,
+  a YAML boolean (quote `"Off"`) or a number
+  fails the render (`tests/chart/test-chart.sh`).
+- AB#10093: the chart renders the mode of the runtime engine's default writer rule as
+  `OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE` (engine `DataPermissions:DefaultWriters:Mode`): in `Enforce` a caller
+  without a role of the type's writer set cannot write entities of a type no enforced data policy governs (message 178);
+  `AuditOnly` (default, same as the engine default) only logs. Values: `dataPermissions.defaultWriteMode` (`Off`,
+  `AuditOnly`, `Enforce`; unset or `""` = `AuditOnly`) and `dataPermissions.minimumWriteMode`, the lower bound the
+  communication operator sets with `--set` from the cluster's mode: the adapter runs the higher of the two, so a
+  per-adapter value can raise the mode but never lower it below the cluster's. Any other value, a YAML boolean (write
+  `"Off"` in quotes), a number, another key under `dataPermissions` or a `dataPermissions` that is not a map fails the
+  render (`tests/chart/test-chart.sh`). The adapter picks the engine with the rule up through `OctoCoreLibVersion`.
+- AB#10420 (security, follow-up of AB#10404): plain http to the asset repository URI is accepted only for `<service>.<namespace>(.<label>)*.svc.cluster.local`. A bare service name (`http://asset-repo/`) and a short `*.svc` name (`http://asset-repo.octo.svc/`) are refused now: they go through the DNS search domains of the node (`ndots:5`) and can resolve to an off-cluster host, which would receive the service-account token in clear text. No cluster uses them (every value is `*.svc.cluster.local` or https). Same rule in the operator, the mesh adapter, the adapter chart and the operator chart (octo-helm-core). Residual risk the URL cannot close: every name with fewer than `ndots` (5) dots, `<service>.<namespace>.svc.cluster.local` included, is first tried with the search domains of the pod and the node, also for an existing Service, so a search domain with a wildcard record can answer before the cluster DNS; an ExternalName Service under that name points at an external host. Prefer https; a cluster domain other than `cluster.local` needs https. Chart and adapter runtime refuse such a value (also as a per-adapter ValueOverride); tests: `AssetRepositoryUriPolicyTests`, `PipelineDeployMethodClientTests`, `tests/chart/test-chart.sh`.
+- AB#10404: the asset repository URI `DeployPipeline@1` sends the service account's token to must be https unless the host is cluster-internal (`*.svc`, `*.svc.cluster.local`, bare service name); the host has only letters, digits, `.` and `-` with an optional numeric port, no user info, query, fragment or blank. The chart refuses other values at render time (also a per-adapter ValueOverride of `assetRepositoryServiceUri`); the adapter refuses a value set outside the chart: one ERROR line at startup without the value, and the node fails without acquiring or sending the token and without falling back to REST. Same rule as the operator chart (octo-helm-core #56) and the communication operator.
+
+### Changed
+
+- AB#10354 (Feature AB#8793): `GetRtEntitiesByType@1` (by type, also per tenant under `targetTenants`),
+  `GetRtEntitiesByWellKnownName@1`, `GetQueryById@1` (simple runtime queries) and `GetAssociationTargets@1` read
+  in bounded pages when `take` is missing or above `RuntimeReadGuard:MaxTake` (helm `runtimeReadGuard.maxTake`,
+  default 1000): every read they send has a take of at most that page size, so the read guard of AB#9824 no longer
+  reports them (event 41001) and Enforce (AB#8903) needs no pipeline change. Results are unchanged: the same entities,
+  the same `TotalCount`; an explicit `skip`/`take` keeps its meaning, and a take at or below the page size is one read
+  as before. `GetAssociationTargets@1` reads skip/take per origin in rounds; origins whose targets are complete are
+  not read again; `graphDirection: Any` reads inbound and outbound each in its own rounds and merges them per origin
+  as the engine does (inbound first, every target once, totals summed). A paged read with a caller sort gets `rtId` as its last sort key (a total order across pages); an
+  unsorted paged read is ordered by `_id` (the set is unchanged; the order of an unsorted read without take may differ
+  from the former natural order); for `GetAssociationTargets@1` without `sortOrders` an origin whose targets fit into
+  one page keeps the association order, an origin with more targets is read again from the start in `rtId` order. A read that needed more than one page logs one information event 41101
+  `MeshAdapter.PagedRuntimeRead` with node, tenant, CK type, total and pages, so large totals stay visible; a cap on the
+  total stays with AB#8911. Interface reads (`ckInterfaceId`, take required) and aggregation queries are unchanged.
+
+### Fixed
+
+- AB#10354 (unrelated portability fix): the prompt text `AnthropicAiQuery`/`LlmQuery` send to the model (prompt
+  builder, context, JSON schema repair prompt, MCP tool result text) breaks lines with `\n` on every host; it used
+  `Environment.NewLine`, so an adapter on Windows sent `\r\n`. Linux hosts send the same bytes as before (golden
+  request files unchanged); the golden request tests now also pass on Windows.
+
+### Added
+
+- AB#9941: a run the SDK node `Fail@1` ends on purpose is an expected outcome here too: the adapter logs the
+  orchestrator's one warning line with node path and message and nothing at error level. The trigger context,
+  `HttpRequestService`, both HTTP triggers, the leased run and every trigger that logs a failed run go through the SDK's
+  `PipelineRunFailureLogging`. The execution is still reported `Failed` with the message, an HTTP route still answers
+  500 with it in `errorMessage`, and a leased run still releases with it and the failure kind `Failed`.
+  A leased run also keeps the `OutputData` set before the failure, as a dedicated adapter does. `FromSignal@1` and
+  `FromMicrosoftGraph@1` count such a batch as processed (no error status line, no 30 s error back-off), and
+  `FromTeamsBot@1` reports `last activity failed on purpose: <message>` instead of an error line.
+- `DeployPipeline@1` deploys through the CK method `System.Communication/Pipeline.Deploy-1` when the adapter knows its
+  asset repository (`Adapter:AssetRepositoryServicesUri`, chart value `assetRepositoryServiceUri`, AB#9563); without it
+  the REST call stays exactly as before (per adapter, no global flag; one INFO line at startup names the path). A
+  refused call (`METHOD_FORBIDDEN`) or a declared error fails the node with the method's code and message. Chart:
+  `OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI` is rendered only when set; a value that is not an absolute http(s) URL
+  fails the render (`tests/chart/test-chart.sh`). Needs octo-communication-sdk with `AdapterOptions.AssetRepositoryServicesUri`.
+
+- AB#10289 (Feature AB#8682): `GenerateAndStoreReport@1` has the optional property `outputFormat` (`Pdf` default,
+  `PdfA`, `Xlsx`, `Docx`, case-insensitive; null or left out is `Pdf`). Pdf sends no parameter, as before. Any other
+  format is sent as `outputFormat` and the report service must confirm exactly that format; a missing, null or
+  different confirmation, any failed request (status, exception, timeout) and a failure while processing the answer
+  fail the execution with an error naming the format and the cause, and nothing is stored at `targetPath`. For Pdf
+  the earlier behaviour is unchanged (HTTP errors are logged and stop the branch). A report parameter named
+  `outputFormat` is refused (see Breaking).
+
+- AB#10274: tests pin that every non-system pipeline session (verified caller, service account, caller-less fall-back to
+  the service account) carries no principal kind and no write channel, from the identity resolver through to the session
+  the node opens. System.Communication 4.22.0 relies on it: its workload and Helm repository types refuse a non-system
+  session without `Interactive` or `Client` (message 144). System sessions (`identity: System`, `ApplyChanges@1`, a pipeline
+  without a service account) are not restricted by `writeAccess`; the controller's deploy-time elevation gate covers them.
+  Setting a principal kind for pipeline sessions has to be decided together with those types
+  (`PipelineIdentityMatrixTests.APipelineSession_CarriesNoPrincipalKind`,
+  `MeshEtlContextIdentitySelectionTests.NonSystemIdentities_PassTheResolversContextOnUnchanged`).
 - AB#10172 (Feature AB#8674): the mesh adapter offers `PostgreSqlWrite@1` of `Meshmakers.Octo.Sdk.PostgreSqlNodes`
   (communication SDK): upsert or delete rows of an external PostgreSQL table by key columns, one batch in one
   transaction. An error rolls the batch back and fails the execution with the SQLSTATE. The password reaches no log,
@@ -33,6 +222,10 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Breaking
 
+- `GenerateAndStoreReport@1` refuses a report parameter named `outputFormat` (any case) with a configuration error,
+  for every output format (AB#10289). The report service now reads `outputFormat` as the output format, so such a
+  parameter would select a format the node does not verify. Migration: set the node property `outputFormat`, or rename
+  the report parameter in the report definition and the pipeline.
 - `IServiceAccountTokenService.AcquireServiceAccountIdentityAsync(credentials, cancellationToken)` now requires the
   pipeline's tenant: `AcquireServiceAccountIdentityAsync(credentials, pipelineTenantId, cancellationToken)` (AB#9776,
   security: the roles of a foreign tenant must never be applied to the pipeline's repository; an empty value or
@@ -126,6 +319,10 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Fixed
 
+- `GetAssociationTargets@1` no longer fails with "Origin RtIds are not set" when `originRtIdPath` resolves to no
+  runtime id, e.g. `$.items[*].rtId` over an empty `items` list (AB#8974). It now writes an empty array to
+  `targetPath`, runs no query and continues the pipeline. A node with neither `originRtId` nor `originRtIdPath` set
+  still fails with that error, and the other required settings are still checked first.
 - Cross-tenant follow-ups (AB#9854). The dry-run intent of an `ApplyChanges@2` sync with a failed target was lost
   (recorded as `null`): `failedTargets` carried the failure's exception, which System.Text.Json cannot serialise. It
   now carries per failed target only `tenantId` and `errorCode`; the plans of the other targets stay. A consolidated

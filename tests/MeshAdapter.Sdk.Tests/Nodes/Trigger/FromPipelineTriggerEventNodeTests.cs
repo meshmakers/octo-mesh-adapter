@@ -1,4 +1,5 @@
 using FakeItEasy;
+using MeshAdapter.Sdk.Tests.Helpers;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.ConstructionKit.Contracts;
@@ -174,6 +175,23 @@ public class FromPipelineTriggerEventNodeTests
         A.CallTo(_nodeContext)
             .Where(call => call.Method.Name == nameof(INodeContext.Error))
             .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task ExecutionFailedOnPurpose_LogsNoErrorOnTheTriggerNode()
+    {
+        var failedOnPurpose = await FailedOnPurposeRuns.CreateExceptionAsync();
+        A.CallTo(() => _triggerContext.ExecuteAsync(A<ExecutePipelineOptions>._, A<object?>._))
+            .ThrowsAsync(failedOnPurpose);
+        var node = new FromPipelineTriggerEventNode(_eventHubControl);
+        await node.StartAsync(_triggerContext);
+
+        await _handler!(new PipelineTriggerSchedule("test-tenant", Guid.NewGuid(), DateTime.UtcNow),
+            RoutedEventDeliveryContext.None);
+
+        A.CallTo(_nodeContext)
+            .Where(call => call.Method.Name == nameof(INodeContext.Error) || call.Method.Name == nameof(INodeContext.Warning))
+            .MustNotHaveHappened();
     }
 
     [Fact]

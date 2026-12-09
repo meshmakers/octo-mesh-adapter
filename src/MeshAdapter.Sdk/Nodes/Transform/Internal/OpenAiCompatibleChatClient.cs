@@ -382,13 +382,13 @@ internal sealed class OpenAiCompatibleChatClient(
             rawResponse?.Headers.TryGetValue("Content-Type", out contentType);
             return new HttpRequestException(LlmIntermediaryError.BuildMessage("the provider",
                 LlmIntermediaryError.HostOf(endpoint.AbsoluteUri), status, rawResponse?.ReasonPhrase,
-                requestBodyBytes, contentType, body));
+                requestBodyBytes, contentType, body), null, status);
         }
 
         var message = BuildApiErrorMessage(status, body);
         return temperatureSent && TryReadSamplingRejection(status, body, out var providerError)
             ? new LlmSamplingRejectedException(message, providerError)
-            : new HttpRequestException(message);
+            : new HttpRequestException(message, null, status);
     }
 
     /// <summary>

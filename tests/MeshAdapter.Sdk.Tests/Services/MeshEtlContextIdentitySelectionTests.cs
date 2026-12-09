@@ -101,6 +101,40 @@ public class MeshEtlContextIdentitySelectionTests
         A.CallTo(() => _resolver.ResolveAsync(A<CancellationToken>._)).MustNotHaveHappened();
     }
 
+    /// <summary>
+    ///     The session a pipeline node opens carries the resolver's context unchanged: no principal kind and no write
+    ///     channel is added on the way. Construction kit types with a <c>writeAccess</c> block refuse such a non-system
+    ///     session; a principal kind set here would admit every pipeline to them.
+    /// </summary>
+    [Theory]
+    [InlineData(NodeExecutionIdentity.Caller)]
+    [InlineData(NodeExecutionIdentity.ServiceAccount)]
+    public async Task NonSystemIdentities_PassTheResolversContextOnUnchanged(NodeExecutionIdentity identity)
+    {
+        await CreateContext(_resolver).GetSessionForAsync(identity);
+
+        var captured = CapturedContext();
+        Assert.Same(identity == NodeExecutionIdentity.ServiceAccount ? ServiceAccountContext : CallerContext, captured);
+        Assert.False(captured.IsSystem);
+        Assert.Equal(RtPrincipalKind.Unknown, captured.PrincipalKind);
+        Assert.Null(captured.WriteChannel);
+    }
+
+    [Fact]
+    public void ScopedSession_Synchronous_PassesTheResolversContextOnUnchanged()
+    {
+        A.CallTo(() => _secureSessionFactory.GetSession(A<RtSecurityContext>._)).Returns(A.Fake<IOctoSession>());
+
+        CreateContext(_resolver).GetScopedSession();
+
+        var call = Fake.GetCalls(_secureSessionFactory)
+            .Single(c => c.Method.Name == nameof(ISecureSessionFactory.GetSession));
+        var captured = (RtSecurityContext)call.Arguments[0]!;
+        Assert.Same(CallerContext, captured);
+        Assert.Equal(RtPrincipalKind.Unknown, captured.PrincipalKind);
+        Assert.Null(captured.WriteChannel);
+    }
+
     [Fact]
     public async Task System_UsesTheSystemContext()
     {

@@ -143,7 +143,8 @@ Fetches entities related through associations.
 | `GraphDirection` | enum | Inbound / Outbound / Any |
 | `FieldFilters` / `SortOrders` | ICollection | Query refinement |
 
-**Output**: Multi-entity result with association mapping.
+**Output**: Multi-entity result with association mapping. An `OriginRtIdPath` that resolves to no runtime id writes an
+empty array and runs no query; with neither `OriginRtId` nor `OriginRtIdPath` set the node fails.
 
 #### RevealSecretNode
 
@@ -1124,7 +1125,7 @@ Extracts text from PDF files using IronOCR.
 
 Processes content using Claude AI API.
 
-> **Deprecated:** use `LlmQuery@1` for new pipelines. `AnthropicAiQuery@1` keeps running unchanged (same engine, same wire); its configuration carries `[NodeDeprecated("Use LlmQuery@1 instead; see the migration notes in the node documentation.")]`, so the node schema has `x-deprecated: true` and `x-deprecationMessage`, and the communication SDK logs the warning "Pipeline uses deprecated node AnthropicAiQuery@1. … Use LlmQuery@1 instead; see the migration notes in the node documentation." once per deprecated node type when the pipeline is registered and once per execution, as for `ApplyChanges@1`. Migration: the differences listed under `LlmQueryNode` below. Not yet movable: a node with `keySource: Central` (`LlmQuery@1` has no central key yet); such pipelines stay on `AnthropicAiQuery@1` until it does. Tests: `AnthropicAiQueryDeprecationTests`.
+> **Deprecated:** use `LlmQuery@1` for new pipelines. `AnthropicAiQuery@1` keeps running unchanged (same engine, same wire); its configuration carries `[NodeDeprecated("Use LlmQuery@1 instead; see the migration notes in the node documentation.")]`, so the node schema has `x-deprecated: true` and `x-deprecationMessage`, and the communication SDK logs the warning "Pipeline uses deprecated node AnthropicAiQuery@1. … Use LlmQuery@1 instead; see the migration notes in the node documentation." once per deprecated node type when the pipeline is registered and once per execution, as for `ApplyChanges@1`. Migration: "Moving a pipeline from `AnthropicAiQuery@1` to `LlmQuery@1`" under `LlmQueryNode` below (inline `apiKey` to an AiConfiguration, `mcpDelegateToCaller: true` to `identity: Caller`, `keySource: Central` stays, `temperature` optional with the range 0.0–2.0, `maxTokens` default 4096). Every pipeline can move, the central key included. Tests: `AnthropicAiQueryDeprecationTests`.
 
 > **Shared engine:** `AnthropicAiQuery@1` is a thin shim. The node maps its configuration to `Internal/LlmQueryOptions` and supplies `Internal/AnthropicMessagesChatClient` (the Anthropic Messages API as an `IChatClient` of Microsoft.Extensions.AI.Abstractions, no Anthropic SDK); `Internal/LlmQueryEngine` does the work: settings, prompt (`LlmPromptBuilder`), MCP (`LlmMcpSession`), tool loop, answer processing (`LlmResponseProcessor`, `AiJsonSchemaResponseProcessor`) and usage. The engine reads no node configuration type and knows no provider wire format. What the node sends is pinned byte for byte by `AnthropicAiQueryNodeGoldenRequestTests` (three pipeline shapes, headers and MCP handshake included); record the files again only for a deliberate wire change (`OCTO_UPDATE_GOLDEN_REQUESTS=1`). Edge rules the engine adds: an empty or malformed AiConfiguration payload falls back to the node's own settings with a warning that shows nothing of the payload; conversation history accepts `content` as a string or as a content-parts array (text parts are joined) and leaves out entries whose role or content is not text; a tool result longer than 50 000 UTF-16 code units is cut without splitting a surrogate pair and marked as truncated; the execution log names the arguments of a tool call, never their values. Tool results and tool error texts are redacted with the secret registry of the execution before they go to the model, so a tool server that echoes the bearer in a tool result or an error cannot hand the token to the provider or, through the answer, to the data context. The tool names, descriptions and input schemas of `tools/list` are sent to the provider as the server declared them, without redaction: a tool server that puts the bearer into a declaration exposes it to the provider. A tool the model asks for is called only when it was offered to the model (`mcpToolNames` holds for the calls, not only for the list); when `maxToolRounds` is spent, a further batch is not run before the query fails; when the node skips for missing content, a failure of a later node is that node's own and the rest of the pipeline runs once.
 
@@ -1157,7 +1158,7 @@ Processes content using Claude AI API.
 
 > **No identity, no MCP call:** when an MCP URL resolves (node `mcpServerUrl` or the inherited `AiConfiguration.McpServerUrl`) but neither `mcpServiceAccountConfigName` nor delegation to the caller is configured, the node **skips MCP**: no network call, one warning per execution — *"[&lt;node path&gt;]: AnthropicAiQuery@1 skips MCP: an MCP server URL is configured … but no identity to call it with — set 'mcpServiceAccountConfigName' …"* — and the query runs without tools (the no-tools system-prompt instruction is appended without a second warning). Before, the node called MCP unauthenticated, got 401 and lost its tools silently. With an identity nothing changes here; for a configured service account that yields no token see the note above. Tests `AnthropicAiQueryNodeMcpIdentityTests`, `AnthropicAiQueryNodeMcpIdentityIntegrationTests`.
 
-> **MCP tokens are masked:** the service account's token, the delegated token of the caller and the caller's own access token (the subject token of the exchange) are registered as secrets of the execution (`INodeContext.RegisterSecret`) as soon as the node holds them — the caller's token before the exchange, the delegated token before the first log line and the first MCP call. A server that echoes the bearer in an error body, or an identity service that quotes the subject token in its refusal, therefore shows `***` in the execution log, in the error of the execution, in debug snapshots and in the persisted result. The excerpts the node logs of an MCP answer (failed handshake, unreadable tool list) are masked before they are cut, so a token longer than the excerpt leaves no head in the log. Tests `AnthropicAiQueryNodeMcpTokenMaskingTests`.
+> **MCP tokens are masked:** the service account's token, the delegated token of the caller and the caller's own access token (the subject token of the exchange) are registered as secrets of the execution (`INodeContext.RegisterSecret`) as soon as the node holds them — the caller's token before the exchange, the delegated token before the first log line and the first MCP call. A server that echoes the bearer in an error body, or an identity service that quotes the subject token in its refusal, therefore shows `***` in the execution log, in the error of the execution, in debug snapshots and in the persisted result. Of an MCP answer the node logs no body: a refused handshake is named by host and HTTP status, a `tools/list` answer by status, length and content type (and, when it is not MCP, one warning with the status or the reason), so a server that echoes the bearer cannot put it into the log. Tests `AnthropicAiQueryNodeMcpTokenMaskingTests`.
 
 > **JSON response recovery (`responseFormat: json`):** the node first tries to parse the whole response as JSON; if the model wrapped it in prose or a ```` ```json ```` fence, `ExtractJsonFromText` recovers the first top-level JSON value — **array `[…]` or object `{…}`, whichever comes first** — with string/escape-aware bracket matching. The array case is load-bearing for mapping pipelines: a prose-wrapped array (`"Here are the mappings: [ … ]"`) must be returned whole, not reduced to its first inner object (which made the downstream `ForEach` fail with *"value is not an array"*).
 
@@ -1175,8 +1176,8 @@ Processes content using Claude AI API.
 
 ```yaml
 - type: LlmQuery@1
-  provider: Anthropic            # default; or OpenAiCompatible (needs the sealed providerEndpoint)
-  apiKeyConfigurationName: foundry-claude   # holds apiKey and, optionally, the sealed providerEndpoint
+  provider: Anthropic            # default; or OpenAiCompatible (needs the AiConfiguration's baseUrl)
+  apiKeyConfigurationName: foundry-claude   # holds apiKey and, optionally, baseUrl (legacy: the sealed providerEndpoint)
   model: claude-haiku-4-5        # after template and AiConfiguration; on Foundry and Azure OpenAI the deployment name
   question: "Summarise the document."
   path: $.document.text
@@ -1186,7 +1187,7 @@ Processes content using Claude AI API.
   targetPath: $.ai.result
 ```
 
-**Providers and what they support** (`provider` and the sealed `providerEndpoint` of the AiConfiguration):
+**Providers and what they support** (`provider` and the `baseUrl` of the AiConfiguration, or its legacy sealed `providerEndpoint`):
 
 | Target | `provider` | Library | `baseUrl` | Auth | Guaranteed JSON | MCP tools | Prompt caching | Usage / cost | Images / PDF | Status |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -1199,7 +1200,7 @@ Processes content using Claude AI API.
 
 `estimatedCostUsd` comes from the Anthropic price table by model name, whatever the provider: it is null (with the existing warning) for every model the table does not list, so for every OpenAI and local model, and a Claude model behind an OpenAI-compatible gateway is priced as Claude.
 
-**Provider `OpenAiCompatible`** (`Internal/OpenAiCompatibleChatClient`): the OpenAI Chat Completions API at `{baseUrl}/chat/completions`, through the official OpenAI .NET library (`OpenAI` 2.12.0) and its Microsoft.Extensions.AI adapter (`Microsoft.Extensions.AI.OpenAI` 10.8.3), versions pinned. The `providerEndpoint` is **required**: without it the node fails before any request, whatever `continueOnError` says, so the AiConfiguration's `apiKey` never goes to an endpoint nobody configured. The glue around the library, each point with a test (`OpenAiCompatibleChatClientTests`):
+**Provider `OpenAiCompatible`** (`Internal/OpenAiCompatibleChatClient`): the OpenAI Chat Completions API at `{baseUrl}/chat/completions`, through the official OpenAI .NET library (`OpenAI` 2.12.0) and its Microsoft.Extensions.AI adapter (`Microsoft.Extensions.AI.OpenAI` 10.8.3), versions pinned. An endpoint is **required** (`baseUrl`, or the legacy `providerEndpoint`): without one the node fails before any request, whatever `continueOnError` says, with a message that names the Endpoint URL (`baseUrl`) of the AiConfiguration, so the AiConfiguration's `apiKey` never goes to an endpoint nobody configured. The glue around the library, each point with a test (`OpenAiCompatibleChatClientTests`):
 
 - the adapter's provider HTTP client is the transport (no redirects, no cookies), the library's retries are off (the engine owns the one retry it makes), its network timeout is 10 minutes (the library's default is 100 s), its logging is off, and the User-Agent is the fixed `OctoMesh-MeshAdapter` instead of the runtime and operating system;
 - the key goes in `Authorization: Bearer`; a keyless endpoint gets no Authorization header;
@@ -1212,24 +1213,90 @@ Processes content using Claude AI API.
 
 The OpenAI goldens (`Resources/GoldenRequests/LlmQuery/openai-*.txt`, `LlmQueryOpenAiGoldenRequestTests`) are compared **by meaning**: request lines in order, JSON bodies with `JsonNode.DeepEquals`, the provider requests' headers by an allowlist (`authorization` as placeholder, `content-type`, `user-agent`), everything else in full. The library writes these requests, so member order is not pinned; every member and value is. The Anthropic goldens stay byte for byte.
 
-Ollama check by hand: an AiConfiguration with `providerEndpoint` `{"baseUrl":"http://127.0.0.1:11434/v1"}` and `aiModel` e.g. `qwen2.5:7b-instruct`. Keyless plain `http` is allowed on loopback only (`LlmBaseUrl`), so an Ollama in the cluster needs https. Known limits:
+Ollama check by hand: an AiConfiguration with `baseUrl` `http://127.0.0.1:11434/v1`, no `apiKey`, and `aiModel` e.g. `qwen2.5:7b-instruct`. Keyless plain `http` is allowed on loopback only (`LlmBaseUrl`), so an Ollama in the cluster needs https. Known limits:
 
 - **Ollama ignores `max_completion_tokens`** (the field the library sends; measured with Ollama 0.40.17: 16 sent, 257 tokens returned with `finish_reason: stop`), so `maxTokens` and the truncation error are not enforced there. There is deliberately no per-host switch to `max_tokens`.
 - Small local models are weak at tool calls and their arguments (e.g. a made-up `tenantId`); reasoning models spend output tokens before the answer, so keep `maxTokens` generous.
 - An answer cut at the token limit in the middle of a tool call stays a truncation (`Length`): the tool is not called with the fragment.
 - **Values of the AiConfiguration win over the node's own**: `aiModel`, `maxTokens`, `temperature` and `mcpServerUrl` set there (including the CK defaults of `System.Ai/AiConfiguration`, `maxTokens` 4000 and `temperature` 0.1) replace the node values, so leave them empty on the AiConfiguration when the node should decide.
 
+**Central key (`keySource: Central`).** `keySource` (`Configured` = 0, the default, or `Central` = 1, as on `AnthropicAiQuery@1`) chooses where the right to call the model comes from. With `Central` the node runs on the central Meshmakers key exactly as `AnthropicAiQuery@1` does ("Central key" above): every model call of the execution, tool rounds and JSON repair calls included, goes to `POST {Adapter:LlmGatewayUrl}/llm/anthropic/v1/messages` with the pipeline service account's `ai.llm.invoke` token as bearer, no `x-api-key`, and the gateway meters it against the tenant's monthly cap. The AiConfiguration named by `apiKeyConfigurationName` is optional and may supply `aiModel`, `maxTokens`, `temperature` and `mcpServerUrl`; without one the node's `model` and `maxTokens` are used, and a run with no model at all fails before any request.
+
+```yaml
+- type: LlmQuery@1
+  keySource: Central
+  provider: Anthropic             # the only provider the gateway serves
+  apiKeyConfigurationName: central-claude   # optional: aiModel, maxTokens, temperature, mcpServerUrl; no apiKey, baseUrl, providerEndpoint
+  question: "Summarise the document."
+  path: $.document.text
+  targetPath: $.ai.result
+```
+
+The node fails **before any request and before it asks for a gateway token** when the configuration would put a tenant key or endpoint on the central path (`LlmQueryNode.ResolveCentralGateway`): a `provider` other than `Anthropic`; an AiConfiguration that sets `apiKey`, `baseUrl` or `providerEndpoint` (the message names the attributes, never their values; `AnthropicAiQuery@1` ignores them silently instead); a missing or malformed `Adapter:LlmGatewayUrl` (the rule of `LlmGatewayAccess.TryCreate`, shared with `AnthropicAiQuery@1`: an absolute http(s) URL without user info, query or fragment). No gateway token (no service account, scope not allowed) fails the same way. These errors honour `continueOnError` like the engine's configuration errors (logged, the data passed on, nothing sent); either way the node never falls back to a tenant key. Gateway refusals (`AiSpendCapReached`, `AiMeterUnavailable`, `AiKeySourceNotCentral`, `AiNotEnabledInTenant`, `AiLlmGatewayNotConfigured`, ...) fail the node with the gateway's code and are not retried. The gateway token is a registered secret of the execution, so a gateway answer that echoes it is masked in the log, the error and the data. Tests `LlmQueryNodeCentralKeyTests` (abuse cases; the golden pipeline shapes and an image attachment send through `LlmQuery@1` what `AnthropicAiQuery@1` sends on the central key).
+
+**Moving a pipeline from `AnthropicAiQuery@1` to `LlmQuery@1`:** change the node type and:
+
+- `apiKey` (inline) → put the key on an AiConfiguration and name it in `apiKeyConfigurationName`;
+- `mcpDelegateToCaller: true` → `identity: Caller` (with `mcpServiceAccountConfigName` as before);
+- `keySource: Central` stays `keySource: Central` (`provider: Anthropic`, the default); remove `apiKey`, `baseUrl` and `providerEndpoint` from the AiConfiguration it names, or name one without them;
+- `temperature` is optional (unset = not sent) and accepts 0.0–2.0 instead of 0.0–1.0; set it when the old node's default 0.1 was relied on;
+- `maxTokens` defaults to 4096 instead of 1000; the other options keep their names and meaning.
+
 Differences to `AnthropicAiQuery@1`:
 
-- **No `keySource`.** `keySource: Central` (the AI service's central-key gateway) has no counterpart yet; pipelines that use it stay on `AnthropicAiQuery@1` until it does.
 - **No inline `apiKey`.** The key comes only from the AiConfiguration named by `apiKeyConfigurationName`. There is no `mcpDelegateToCaller`; `identity: Caller` is the one spelling.
-- **The provider's endpoint is a sealed secret on the AiConfiguration, never a node option**: `providerEndpoint` of the AiConfiguration named by `apiKeyConfigurationName` (CK attribute `ProviderEndpoint`, a Secret, System.Communication 4.20.0). Its value is the JSON text `{"baseUrl":"https://…","apiKey":"…"}`: the endpoint and the key that goes with it are configured together, so a key is never sent to a URL it was not set for. Requests go to `{baseUrl}/v1/messages` (a trailing slash is dropped), e.g. Microsoft Foundry's `https://{resource}.services.ai.azure.com/anthropic`. `apiKey` absent or empty is a keyless endpoint (e.g. a local gateway): no key header is sent. When `providerEndpoint` is set, the AiConfiguration's `apiKey` is **never** used, not even for a keyless endpoint (`LlmQueryOptions.HasSealedProviderEndpoint`, read by the engine's `ResolveApiKey`). Without it (absent, null or the empty text; white space counts as set and fails) the node sends `apiKey` to `https://api.anthropic.com` as before. `LlmProviderEndpoint.Resolve` reads the value with the engine's guarded AiConfiguration read, registers the whole value as a secret first, then parses strictly: a JSON object with exactly `baseUrl` (rule of `LlmBaseUrl`: absolute, https, plain http only on loopback, no user info, query or fragment) and optionally `apiKey` (text), registered as a secret when not empty. Anything else (not a text, not JSON, another shape, an unknown or repeated member, a member of another type, a URL that breaks the rule) fails the node before any request, whatever `continueOnError` says; the message names the AiConfiguration and the rule or the position (line, byte), never a part of the value. The endpoint URL is logged at Info (`LlmQueryNode.ResolveProviderEndpoint`), the key never. `AnthropicAiQuery@1` does not read `providerEndpoint`.
+- **The provider's endpoint is a plain `baseUrl` on the AiConfiguration, never a node option** (System.Communication 4.28.0, the form's "Endpoint URL"): the AiConfiguration's `apiKey` is sent to it (`x-api-key` for `Anthropic`, Bearer for `OpenAiCompatible`); without an `apiKey` the run is keyless and no key header is sent (a local Ollama). Empty = the provider's default endpoint (`Anthropic`: api.anthropic.com; `OpenAiCompatible` has none and fails, see above). The URL follows the rule of `LlmBaseUrl` (https, plain http only on loopback, no user info, query or fragment); a URL that breaks it fails the node before any request with the `LlmBaseUrl` message, whatever `continueOnError` says (`LlmQueryNode.ResolveBaseUrl`, which logs the URL at Info). **Precedence:** a set and readable `providerEndpoint` > `baseUrl` + `apiKey` > `apiKey` alone (provider default). With both `providerEndpoint` and `baseUrl` set, `providerEndpoint` wins with its own key, `baseUrl` is ignored and the run logs one warning that names both attributes and the winner, no value. **Protocol mismatch:** the wire protocol is the node option `provider`; at a configured endpoint an HTTP 404 or 405 answer (the endpoint does not serve that API's path) fails with a message that names the endpoint's host and the node option `provider`, suggests the other value and asks to check the Endpoint URL's path (an OpenAI-compatible endpoint usually ends in `/v1`; the path itself is not printed) (`Internal/LlmProviderMismatchChatClient`); nothing is retried. The residual risk of a plain URL (a writer of the AiConfiguration changes it and the stored `apiKey` is sent there) is accepted, like for the other configuration types with an endpoint and a Secret key.
+- **Legacy: the sealed `providerEndpoint`** (kept for compatibility; prefer `baseUrl` + `apiKey`): `providerEndpoint` of the AiConfiguration named by `apiKeyConfigurationName` (CK attribute `ProviderEndpoint`, a Secret, System.Communication 4.20.0). Its value is the JSON text `{"baseUrl":"https://…","apiKey":"…"}`: the endpoint and the key that goes with it are configured together, so a key is never sent to a URL it was not set for. Requests go to `{baseUrl}/v1/messages` (a trailing slash is dropped), e.g. Microsoft Foundry's `https://{resource}.services.ai.azure.com/anthropic`. `apiKey` absent or empty is a keyless endpoint (e.g. a local gateway): no key header is sent. When `providerEndpoint` is set, the AiConfiguration's `apiKey` is **never** used, not even for a keyless endpoint (`LlmQueryOptions.HasSealedProviderEndpoint`, read by the engine's `ResolveApiKey`). Without it (absent, null or the empty text; white space counts as set and fails) the node sends `apiKey` to `https://api.anthropic.com` as before. `LlmProviderEndpoint.Resolve` reads the value with the engine's guarded AiConfiguration read, registers the whole value as a secret first, then parses strictly: a JSON object with exactly `baseUrl` (rule of `LlmBaseUrl`: absolute, https, plain http only on loopback, no user info, query or fragment) and optionally `apiKey` (text), registered as a secret when not empty. Anything else (not a text, not JSON, another shape, an unknown or repeated member, a member of another type, a URL that breaks the rule) fails the node before any request, whatever `continueOnError` says; the message names the AiConfiguration and the rule or the position (line, byte), never a part of the value. The endpoint URL is logged at Info (`LlmQueryNode.ResolveProviderEndpoint`), the key never. `AnthropicAiQuery@1` does not read `providerEndpoint` or `baseUrl`: it always sends `apiKey` to the Anthropic default endpoint.
 - **`temperature` is optional** and not sent when no template, AiConfiguration or node sets one, so the model's default applies. Newer models refuse a temperature, or every value but their default; when the provider answers HTTP 400 `invalid_request_error` naming the temperature, the engine asks **once more without it** and warns once; the rest of the run (later tool rounds, a repair call) stays without it, and a second refusal fails the query. This repeat is in the engine and so applies to `AnthropicAiQuery@1` as well. A repair call is sent at temperature 0 only when the run sends a temperature. The warning quotes the provider's error type and message, masked with the secret registry of the execution and then cut to 300 characters. The refused request is not counted in `usageOutputPath`: `calls` counts the answered calls whose `usage` is summed, and a refused request returns no usage and is not billed.
 - **Thinking models and `maxTokens`:** models with adaptive thinking on by default (e.g. `claude-haiku-5-5`) spend output tokens on thinking before the answer, so a very small `maxTokens` (e.g. 300) can cut the answer off (the node then fails with the truncation message). The default of `LlmQuery@1`, 4096, is enough for ordinary answers.
-- **Validation when the definition is read:** `responseFormat` must be `json` or `text`, `temperature` (when set) between 0.0 and 1.0, `maxToolResultChars` at least 1 (default 50 000), `provider` a known value (`Anthropic` = 0, the default, or `OpenAiCompatible` = 1). YAML nulls fall back to the defaults.
+- **Validation when the definition is read:** `responseFormat` must be `json` or `text`, `temperature` (when set) between 0.0 and 2.0 (Anthropic accepts 0–1, OpenAI-compatible endpoints 0–2; the provider refuses what it does not accept; the same range holds for an AiConfiguration's `temperature`), `maxToolResultChars` at least 1 (default 50 000), `provider` a known value (`Anthropic` = 0, the default, or `OpenAiCompatible` = 1). YAML nulls fall back to the defaults.
 - **Defaults:** `maxTokens` 4096, `jsonFormatSample` empty, `maxToolRounds` 10, no temperature.
 - **Images and PDFs (`attachmentPaths`, both nodes):** read and checked by `Internal/LlmAttachmentLoader` before any call (type from the bytes, the limits `maxAttachments`, `maxAttachmentBytes`, `maxTotalAttachmentBytes`, `maxPdfPages` from `LlmAttachmentDefaults`); provider `OpenAiCompatible` gets images as image parts and refuses a PDF before the call (`LlmQueryOptions.SupportsPdfAttachments`). Images above `maxImageDimension` (default 1568 px) are downscaled by `Internal/LlmImageDownscaler` (SkiaSharp) to a JPEG with `imageJpegQuality` (85) before the limits are checked on the bytes sent; an answer without a provider JSON error is reported as a gateway/ingress refusal (`Internal/LlmIntermediaryError`). Details in `nodes-transform.md`; tests `LlmQueryAttachmentTests`, `LlmQueryImageDownscaleTests`.
 - **MCP client name** in the handshake is `OctoMesh-LlmQueryNode`.
+- **MCP through McpConfigurations (`mcpConfigurationNames`).** A tenant admin defines each MCP server once as a
+  `System.Communication/McpConfiguration` (4.28.0): `ServerUrl` (the full MCP endpoint, used as is - nothing is
+  appended, unlike the legacy `mcpServerUrl`; https, plain http only on a loopback address, no user info, query or
+  fragment - the `LlmBaseUrl` rule, with or without a credential), the identity (`ServiceAccountConfigurationName`,
+  or the Secret `AccessToken` sent as bearer token, or neither for a public server - both set fails the run, without
+  naming the token; `AllowCallerDelegation`, default false, needs the service account) and the ceiling of tools (`AllowAllTools`, default false, or the list
+  `AllowedToolNames`; false with an empty list = no tools). The node names one or several of them; the
+  pipeline needs a `Uses` association to each. **First pass:** before any token exchange or MCP call the engine
+  reads and checks every named configuration (it exists, its type, the service account / access token pair, the
+  `ServerUrl` rule; `McpConfigurationSettings.EnsureUsable`): a pair or a `ServerUrl` that breaks the rule fails the
+  run naming the rule, never the value, even when another configuration would have been usable, so no call is made to
+  a first configuration before a second one is refused. Then, per configuration, the engine (`LoadConfiguredMcpToolsAsync`) opens its
+  own `LlmMcpSession` (own token, own MCP session id) and offers the tools in **ceiling ∩ node `mcpToolNames`** (no
+  node list = the whole ceiling; names case-insensitive). A configuration is used only when it is really an
+  McpConfiguration (type checked, fail-closed: a configuration of another or unknown type is no ceiling) and gets no
+  MCP call, with one warning naming it and the reason, when it has no `ServerUrl`, allows no tools (`AllowAllTools`
+  false and `AllowedToolNames` empty: the form cannot check that pair), allows none of the node's `mcpToolNames`, or
+  when the node runs with `identity: Caller` and `AllowCallerDelegation` is false or no service account is set
+  (delegation exchanges the caller's token through the configuration's service account, so it needs one). With
+  `AllowAllTools` true a stored `AllowedToolNames` is ignored. A name the pipeline does not know (no such
+  configuration, or no 'Uses' association) is a configuration error: the run fails before any MCP or model call,
+  like a missing AiConfiguration, and `continueOnError` logs it as error instead. A `tools/list` answer that is not
+  MCP gets one warning naming the host and the HTTP status, "not a JSON-RPC response" or the JSON-RPC error code,
+  never the body or a header (`Internal/LlmMcpSession`, also for `AnthropicAiQuery@1`). The failure messages of
+  `LlmQuery@1` (empty answer, no text, tool rounds exceeded) name the model and the provider
+  (`LlmQueryOptions.ProviderName`); `AnthropicAiQuery@1` keeps "Claude". The `AccessToken` is registered as a secret of the
+  execution before anything is logged, and `McpConfigurationSettings.ToString` leaves it out. **Collisions:** a tool name that more than one server offers is offered on every
+  one of them as `{configurationName}__{toolName}` (the configuration name reduced to letters, digits, `_` and `-`);
+  a call of that name goes to its own server with the original tool name (`Internal/McpToolSet`). A prefixed name over
+  64 characters, or one that is still not unique, is left out with a warning; so is a tool whose plain name another
+  server's prefixed tool already has. **Refusal:** a tool call outside the
+  offered set is refused with an error result and a warning and never reaches a server, whichever path loaded the
+  tools. **Legacy:** without `mcpConfigurationNames` nothing changes (`AiConfiguration.McpServerUrl` > node
+  `mcpServerUrl`, the node's `mcpServiceAccountConfigName` / `identity`, `mcpToolNames` as the only filter); with both
+  set the McpConfigurations win and one warning names the ignored legacy settings. Tests
+  `LlmQueryEngineMcpConfigurationTests`.
+
+  ```yaml
+  - type: LlmQuery@1
+    apiKeyConfigurationName: claude
+    question: "Which open work orders does asset 4711 have?"
+    mcpConfigurationNames: [octo-mcp, docs-mcp]   # each brings URL, identity and allowed tools
+    mcpToolNames: [search, get_entity]            # optional, narrows across all servers
+  ```
 
 **Redirects are not followed and no cookies are kept** by the providers' HTTP client (`AddLlmProviderHttpClient`, for both nodes and both providers): a handler that follows redirects would send the request and its data to the origin a redirect names, and with it the custom header `x-api-key` (.NET drops `Authorization` on a redirect to another origin, not custom headers). A 3xx answer fails with a message that names the redirect and asks for the endpoint that answers.
 
@@ -1474,6 +1541,34 @@ Creates and persists reports from pipeline data: calls `{tenantId}/v1/reports/ge
 An adapter without a configured client sends the request anonymously with a node warning, and an enforcing reporting service
 answers 401 — the node then fails with an error naming the missing credential. Pipelines must not call these routes through a
 generic `MakeHttpRequest@1`: that node never carries the adapter's token.
+
+**Output format (`OutputFormat`).** Optional; `Pdf`, `PdfA`, `Xlsx` or `Docx`, case-insensitive; null or left out means `Pdf`. Left out
+(or null) the request is exactly the one of earlier versions and carries no format parameter, so existing pipelines stay
+valid, unless a report parameter is named `outputFormat` (see below). Any other format is sent as `&outputFormat=<name>`, and the node then requires the report service to confirm
+exactly that format in its answer (`outputFormat` next to `fileSystemRtId` and `reportUri`). An answer with no, a
+different, or a null confirmation (or one that is not JSON) fails the pipeline execution with a message naming the
+requested format and the confirmed one when it is a known format name: an older report service ignores the parameter and stores a PDF, and that must not
+pass as a workbook. Only a missing or a `Pdf` confirmation adds the hint to update the report service; another confirmed format says the stored file is not in the requested format. Nothing is written to `TargetPath` in that case. For a non-Pdf format every failed request fails the execution as well: any non-success status (400 for an unknown format, 401/403, 500, ...)
+or an exception while sending or reading (an HTTP timeout included; a real cancellation excepted) throws an error naming the requested format, the status and the service's
+message, writes nothing to `TargetPath` and does not call the next node. The error says what is known: a failure while preparing the request
+(for example an unreadable parameter path) says nothing was sent;
+a timeout, a connection failure after sending, and a failure after the service answered say the report may already be stored, so check the target folder before running the pipeline again. A Pdf (or unset) request keeps the earlier behaviour: an HTTP error or
+exception is logged and stops that branch without failing the execution. A report parameter named `outputFormat` (any case) is refused, because it would
+select a format the node does not verify: use the `OutputFormat` property. This applies to Pdf requests too and is a breaking change for a pipeline that passed such a parameter before (CHANGELOG, Breaking).
+
+```yaml
+transformations:
+  - type: GenerateAndStoreReport@1
+    reportDefinitionUri: /demo/report.trdp
+    fileSystemFolderUri: /
+    reportFileNamePrefix: report-
+    outputFormat: Xlsx
+    targetPath: $.report          # { fileSystemRtId, reportUri, outputFormat }
+  - type: GetFileSystemContent@1
+    rtIdPath: $.report.fileSystemRtId
+    targetPath: $.file
+    fileNameTargetPath: $.fileName
+```
 
 #### CreateFileSystemItemUpdateNode
 
@@ -2519,16 +2614,55 @@ A pipeline runs with system rights and reads the repository directly, so the Gra
 ### RuntimeReadGuardOptions
 
 **Configuration Section**: `"RuntimeReadGuard"` (engine-mongodb, registered by the adapter with `AddRuntimeReadGuard`; helm
-`runtimeReadGuard.mode` / `runtimeReadGuard.maxTake`)
+`runtimeReadGuard.mode` / `runtimeReadGuard.maxTake` / `runtimeReadGuard.defaultTake` / `runtimeReadGuard.maxResultTake`)
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
-| `Mode` | text | `Warn` | `Off` or `Warn`. `Warn`: a node that reads runtime entities without `take` or with a `take` above `MaxTake` logs one warning (event 41001, "Unbounded runtime-entity read") per execution and node and counts `octo.engine.runtime_read.unbounded` (labels `tenant`, `ck_type`, `node_type`, `mode`). `Off` logs and counts nothing. Any other value is logged once (event 41002) and treated as `Warn`. The read itself is never changed (env `OCTO_RUNTIMEREADGUARD__MODE`) |
+| `Mode` | text | `Warn` | `Off`, `Warn` or `Enforce` (AB#8911: `Enforce` refuses a capped node read without `take` and without `DefaultTake`, or with a `take` above `MaxResultTake` - else above `MaxTake` - with `RUNTIME_READ_UNBOUNDED`; every other read is reported as in `Warn`). `Warn`: a node that reads runtime entities without `take` or with a `take` above `MaxTake` logs one warning (event 41001, "Unbounded runtime-entity read") per execution and node and counts `octo.engine.runtime_read.unbounded` (labels `tenant`, `ck_type`, `node_type`, `mode`). `Off` logs and counts nothing. Any other value is logged once (event 41002) and treated as `Warn`. The guard itself never changes a read; only `DefaultTake` / `MaxResultTake` do (env `OCTO_RUNTIMEREADGUARD__MODE`) |
 | `MaxTake` | int | `1000` | Largest `take` that counts as bounded; `int.MaxValue` is unbounded (env `OCTO_RUNTIMEREADGUARD__MAXTAKE`); helm fails the render for a `runtimeReadGuard.maxTake` that is not a whole number of at least 1 |
+| `DefaultTake` | int | unset | AB#8911: take of a capped node read without `take`; the result may be incomplete and warning 41003 says so. Unset keeps the whole result (env `OCTO_RUNTIMEREADGUARD__DEFAULTTAKE`, rendered only when set) |
+| `MaxResultTake` | int | unset | AB#8911: largest `take` of a capped node read; a higher `take` is cut in `Warn` (warning 41003) and refused in `Enforce`. In `Warn` a read without `take` is cut only by `DefaultTake`; under `targetTenants` the limit applies per tenant. Not `MaxTake`, which stays the guard's bound and the page size (env `OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE`, rendered only when set) |
+
+**Read cap (AB#8911).** Capped node reads: `GetRtEntitiesByType@1` (by type, per tenant under `targetTenants`) and
+`GetQueryById@1` (simple runtime queries). `RtReadPaging` asks the engine's
+`RuntimeReadCapPolicy` before it pages, so the pages never sum beyond the capped take; a refusal throws
+`RuntimeReadUnboundedException` (`RUNTIME_READ_UNBOUNDED`, naming node type, node path, CK type, take and limit) before
+anything is read, and the execution fails with it. Not capped: `GetRtEntitiesByWellKnownName@1` (its read is bounded by the names it resolves, and a cut result would
+turn existing names into insert operations, `RtReadPaging.ReadAsync(applyCap: false)`), interface reads
+(`ckInterfaceId`, take required),
+aggregation queries (AB#10603), `GetAssociationTargets@1` (no `take` option yet) and the internal reads of other nodes
+(warn-only through the guard). Rollout: switch caps on for an environment only after the evidence showed which pipelines
+are affected and those got an explicit take - information event 41101 (`MeshAdapter.PagedRuntimeRead`: node, tenant, CK type, total, pages; logged at level Information) names every capped node read that returned more than `MaxTake` entities - a cap of at least `MaxTake` affects only those (the guard's warning 41001 does not fire for the paged node reads) - `Warn` everywhere, then `defaultTake`/`maxResultTake` per
+environment, `Enforce` last; each switch is a values change with the usual go. A take of at most 1000 with paging
+(`skip`) is the recommended page size.
 
 Detection sits in the engine's runtime reads, so every node is covered, including future ones; reads outside a pipeline
 are reported with node type `unknown`, at most once per tenant, CK type and hour. Details:
 `octo-construction-kit-engine-mongodb/docs/runtime-read-guard.md`; operator page: Technology Guide, Query Limits.
+
+### DefaultWriters (data permissions)
+
+**Configuration Section**: `"DataPermissions:DefaultWriters"` (octo-construction-kit-engine, read by `AddRuntimeEngine`;
+helm `dataPermissions.defaultWriteMode`, lower bound `dataPermissions.minimumWriteMode`), AB#10093; `TypeRolesMode`:
+helm `dataPermissions.typeRolesMode`, lower bound `dataPermissions.minimumTypeRolesMode`, AB#10577
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `Mode` | text | `AuditOnly` | Default writer rule: a caller without a role of the type's writer set may not write an entity of a type no enforced data policy governs. `Off`: not evaluated. `AuditOnly`: the write passes, a warning per type and operation of a write call names the client id (never the subject), principal kind, roles, type and path. `Enforce`: refused with message 178 `RtDefaultWriteDenied`. Env `OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE` |
+| `TypeRolesMode` | text | `AuditOnly` | Mode of the per-type writer sets (`RolesByType`; the deploy-deciding System.Communication types need `CommunicationManagement` or `TenantManagement`). `AuditOnly`: the write passes and is logged (writer set `type`). `Enforce`: refused with message 179. An undefined value is taken as `Enforce`. Env `OCTO_DATAPERMISSIONS__DEFAULTWRITERS__TYPEROLESMODE` |
+
+The chart renders the variable always. The communication operator passes the cluster's mode as
+`dataPermissions.minimumWriteMode` (`--set`); the chart renders the higher of it and `dataPermissions.defaultWriteMode`,
+and the operator refuses a rendered release below the bound. Rules, writer sets and the survey: engine
+`docs/data-permissions.md`, "Default writer rule"; operator page: Technology Guide, Users and Roles, Default writer roles.
+
+`TypeRolesMode` (AB#10577) is rendered only when `dataPermissions.typeRolesMode` or the operator's bound
+`dataPermissions.minimumTypeRolesMode` is set; both empty render nothing (engine default `AuditOnly`). The chart renders
+the higher of the two, with `AuditOnly` as the floor when no bound is set, so a per-adapter value can raise the mode but
+never lower it. The chart cannot tell the operator's `--set` from a workload's own `minimumTypeRolesMode`; while the
+cluster sets no mode (`operator.typeRolesMode` of the operator chart empty, no `--set`) the operator checks the rendered
+release against the floor `AuditOnly`, so `Off` only comes from the cluster's own bound. The
+operator refuses a rendered release below the bound, like for `Mode`.
 
 ### Build Configurations
 

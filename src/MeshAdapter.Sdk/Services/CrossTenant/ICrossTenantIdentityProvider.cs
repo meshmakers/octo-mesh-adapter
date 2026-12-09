@@ -57,7 +57,7 @@ public sealed class CrossTenantProofRequest
 
     /// <inheritdoc />
     public override string ToString() =>
-        $"{SubjectKind} proof {SourceTenantId} -> {TargetTenantId} (subject {SourceIdentity.SubjectId ?? "(none)"})";
+        $"{SubjectKind} proof {SourceTenantId} -> {TargetTenantId} (client {RtLoggableCaller.ClientName(SourceIdentity.ClientId)})";
 }
 
 /// <summary>

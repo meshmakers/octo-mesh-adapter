@@ -15,7 +15,8 @@ internal static class LlmPromptBuilder
 {
     // Indented rendering for non-string DataPaths values in the AI prompt context (mirrors the
     // former JsonNode.ToJsonString(WriteIndented:true)). Prompt text only — not a wire format.
-    internal static readonly JsonSerializerOptions IndentedPromptOptions = new() { WriteIndented = true };
+    // Line breaks are "\n" on every host; the default NewLine is Environment.NewLine ("\r\n" on Windows).
+    internal static readonly JsonSerializerOptions IndentedPromptOptions = new() { WriteIndented = true, NewLine = "\n" };
 
     /// <summary>
     ///     The question of this run (AB#8498): the inline <c>question</c> wins, otherwise the
@@ -152,43 +153,43 @@ internal static class LlmPromptBuilder
         var split = Math.Clamp(cacheableContextLength ?? context.Length, 0, context.Length);
 
         var sourceBuilder = new StringBuilder();
-        sourceBuilder.AppendLine("Please analyze the following content and answer the question provided.");
-        sourceBuilder.AppendLine();
-        sourceBuilder.AppendLine("CONTENT:");
-        sourceBuilder.AppendLine("---");
+        sourceBuilder.AppendLf("Please analyze the following content and answer the question provided.");
+        sourceBuilder.AppendLf();
+        sourceBuilder.AppendLf("CONTENT:");
+        sourceBuilder.AppendLf("---");
         sourceBuilder.Append(context, 0, split);
 
         var promptBuilder = new StringBuilder();
-        promptBuilder.AppendLine(context[split..]);
-        promptBuilder.AppendLine("---");
-        promptBuilder.AppendLine();
-        promptBuilder.AppendLine("QUESTION:");
-        promptBuilder.AppendLine(question);
-        promptBuilder.AppendLine();
+        promptBuilder.AppendLf(context[split..]);
+        promptBuilder.AppendLf("---");
+        promptBuilder.AppendLf();
+        promptBuilder.AppendLf("QUESTION:");
+        promptBuilder.AppendLf(question);
+        promptBuilder.AppendLf();
 
         if (jsonSchema != null)
         {
             // AB#8498: the schema is the contract; the (invoice-shaped) default sample would only
             // contradict it.
-            promptBuilder.AppendLine("Please provide your response as JSON that satisfies this JSON Schema:");
-            promptBuilder.AppendLine(jsonSchema);
+            promptBuilder.AppendLf("Please provide your response as JSON that satisfies this JSON Schema:");
+            promptBuilder.AppendLf(jsonSchema);
         }
         else if (responseFormat.Equals("json", StringComparison.OrdinalIgnoreCase))
         {
-            promptBuilder.AppendLine("Please provide your response in valid JSON format. For example:");
+            promptBuilder.AppendLf("Please provide your response in valid JSON format. For example:");
             if (string.IsNullOrWhiteSpace(jsonExample))
             {
-                promptBuilder.AppendLine("{");
-                promptBuilder.AppendLine("  \"transactionDate\": \"2024-01-15\",");
-                promptBuilder.AppendLine("  \"companyAddress\": \"123 Main St, City, Country\",");
-                promptBuilder.AppendLine("  \"grossTotal\": 1200.00,");
-                promptBuilder.AppendLine("  \"netTotal\": 1000.00,");
-                promptBuilder.AppendLine("  \"taxAmount\": 200.00");
-                promptBuilder.AppendLine("}");
+                promptBuilder.AppendLf("{");
+                promptBuilder.AppendLf("  \"transactionDate\": \"2024-01-15\",");
+                promptBuilder.AppendLf("  \"companyAddress\": \"123 Main St, City, Country\",");
+                promptBuilder.AppendLf("  \"grossTotal\": 1200.00,");
+                promptBuilder.AppendLf("  \"netTotal\": 1000.00,");
+                promptBuilder.AppendLf("  \"taxAmount\": 200.00");
+                promptBuilder.AppendLf("}");
             }
             else
             {
-                promptBuilder.AppendLine(jsonExample);
+                promptBuilder.AppendLf(jsonExample);
             }
         }
 
@@ -257,7 +258,7 @@ internal static class LlmPromptBuilder
 
             if (sb.Length > 0)
             {
-                sb.AppendLine();
+                sb.AppendLf();
             }
 
             sb.Append(text);

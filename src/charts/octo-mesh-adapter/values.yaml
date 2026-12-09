@@ -75,6 +75,21 @@ communicationControllerServiceUri: ""
 # The URI of the reporting service - when possible use the internal service name of kubernetes
 reportingServiceUri: ""
 
+# Base URI of the asset repository services (AB#9563), e.g.
+# "http://octo-mesh-asset-rep-services.octo.svc.cluster.local/" (octo-mesh service <release>-asset-rep-services,
+# port 80). The communication operator projects
+# the cluster's value (OperatorOptions.AssetRepositoryServiceUri). When set, DeployPipeline@1 deploys
+# through the CK method System.Communication/Pipeline.Deploy-1 (GraphQL of the asset repository);
+# when empty, no variable is rendered and the node keeps the REST call of the communication controller.
+# Plain http only to <service>.<namespace>.svc.cluster.local (no bare service name, no short *.svc
+# name); any other host needs https, the render fails otherwise (also for a per-adapter ValueOverride).
+# Residual risk the URL cannot close: every name with fewer than ndots (5) dots,
+# <service>.<namespace>.svc.cluster.local included, is first tried with the search domains of the pod and the
+# node, also for an existing Service, so a search domain with a wildcard record can answer before the cluster
+# DNS; an ExternalName Service under that name points at an external host. Prefer https; a cluster domain
+# other than cluster.local needs https.
+assetRepositoryServiceUri: ""
+
 # Base URL of the AI service's central-key LLM gateway (AB#8691), e.g.
 # "https://octo-ai-services.octo.svc.cluster.local:5019". AnthropicAiQuery@1 with
 # keySource: Central sends every model call there with the pipeline service
@@ -121,12 +136,53 @@ serviceTokenEnforcement: "Enforce"
 # logs one warning per pipeline execution and node ("Unbounded runtime-entity read",
 # event RuntimeReadGuard.UnboundedRead) and counts octo.engine.runtime_read.unbounded
 # (labels tenant, ck_type, node_type, mode). Off logs and counts nothing. The guard
-# never caps, refuses or changes a read.
+# itself never caps, refuses or changes a read; the optional caps below (AB#8911) do.
 runtimeReadGuard:
-  # Off | Warn
+  # Off | Warn | Enforce (AB#8911: Enforce refuses a node read without take - unless defaultTake is set - or with a
+  # take above maxResultTake, else above maxTake, with the coded error RUNTIME_READ_UNBOUNDED).
   mode: "Warn"
-  # The largest take that counts as bounded (same default as the asset repository's guard).
+  # The largest take that counts as bounded (same default as the asset repository's guard) and the page size of the
+  # paged node reads (AB#10354). Not a cap: results stay complete.
   maxTake: 1000
+  # AB#8911 — read cap of GetRtEntitiesByType@1 and GetQueryById@1 (simple queries); GetRtEntitiesByWellKnownName@1
+  # is never capped (its read is bounded by the names it resolves). Both unset by default: nothing is capped. Switch
+  # them on per environment only after the evidence showed which pipelines are affected - the information event
+  # 41101 (MeshAdapter.PagedRuntimeRead) names every node read that returned more than maxTake entities - and those
+  # got an explicit take (rollout order: Warn, then caps, Enforce last).
+  # defaultTake: the take of a node read without take (the result may be incomplete; a warning says so).
+  # defaultTake: 1000
+  # maxResultTake: the largest take a node read may have; a higher take is cut in Warn and refused in Enforce (in
+  # Warn a read without take is cut only by defaultTake; under targetTenants the limit applies per tenant).
+  # maxResultTake: 1000
+
+# AB#10093: mode of the runtime engine's default writer rule in this adapter (octo-construction-kit-engine
+# docs/data-permissions.md, DataPermissions:DefaultWriters:Mode): a caller without a role of the type's writer set
+# (TenantManagement, Development, DataModelManagement, CommunicationManagement; DashboardManagement for System.UI,
+# BotManagement for System.Bot, ReportingManagement for System.Reporting) may not write an entity of a type no enforced
+# data policy governs; writes through a writeAccess channel stay role-free. Rendered as
+# OCTO_DATAPERMISSIONS__DEFAULTWRITERS__MODE.
+#   AuditOnly - default (empty renders it, same as the engine default): nothing is refused, would-be refusals are logged.
+#   Enforce   - such writes are refused (message 178 RtDefaultWriteDenied).
+#   Off       - no check and no log; emergency exit only. Quote it ("Off"): unquoted it is a YAML boolean and fails.
+# The communication operator projects the cluster's mode (operator.defaultWriteMode of its chart) and passes it as the
+# lower bound minimumWriteMode with --set: a per-adapter ValueOverride (Path dataPermissions.defaultWriteMode) may raise
+# the mode (Off < AuditOnly < Enforce), never lower it below the cluster's. Any other value or key fails the render.
+dataPermissions:
+  defaultWriteMode: ""
+  # Set by the communication operator only (the cluster's mode, AuditOnly when the cluster sets none); empty = no bound.
+  minimumWriteMode: ""
+  # AB#10577: mode of the engine's per-type writer sets (DataPermissions:DefaultWriters:TypeRolesMode; the deploy-deciding
+  # System.Communication types need CommunicationManagement or TenantManagement, message 179). Rendered as
+  # OCTO_DATAPERMISSIONS__DEFAULTWRITERS__TYPEROLESMODE only when this or minimumTypeRolesMode is set; both empty render
+  # nothing (engine default AuditOnly). The operator projects the cluster's mode (operator.typeRolesMode of its chart).
+  # The adapter runs the higher of this and the bound; without a bound the floor is AuditOnly, so a per-adapter
+  # ValueOverride (Path dataPermissions.typeRolesMode) may raise the mode, never lower it; a workload that sets the
+  # bound itself while the cluster sets none renders it here, and the operator refuses a rendered release below
+  # AuditOnly. Quote "Off".
+  typeRolesMode: ""
+  # Set by the communication operator only (the cluster's typeRolesMode, with --set); empty = no bound (floor AuditOnly,
+  # enforced by the operator's check of the rendered release).
+  minimumTypeRolesMode: ""
 
 # Client id of the adapter's own confidential OAuth client (AB#5072). Written
 # by the communication controller as a `ValueOverride` at deploy time from the

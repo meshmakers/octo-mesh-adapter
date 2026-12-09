@@ -1,4 +1,5 @@
-﻿using Meshmakers.Octo.ConstructionKit.Contracts;
+﻿using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
+using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 
 namespace Meshmakers.Octo.MeshAdapter.Nodes.Transform;
@@ -26,6 +27,19 @@ public record GenerateAndStoreReportNodeConfiguration : TargetPathNodeConfigurat
     /// </summary>
     [PropertyGroup("Output", 0)]
     public string? ReportFileNamePrefix { get; set; }
+
+    /// <summary>
+    /// The output format of the generated report: <c>Pdf</c>, <c>PdfA</c>, <c>Xlsx</c> or <c>Docx</c> (case-insensitive).
+    /// Left out or null it is <c>Pdf</c> and the request carries no format parameter, exactly as before this property existed.
+    /// For any other format the report service must confirm exactly that format in its answer; otherwise the node fails
+    /// the pipeline execution (an older report service ignores the request and stores a PDF).
+    /// <para>
+    /// Nullable on purpose: the pipeline definition deserializer (YamlDotNet) lets a key that is present and null
+    /// overwrite a property initializer; null reads as "unset" and means <c>Pdf</c>.
+    /// </para>
+    /// </summary>
+    [PropertyGroup("Output", 1)]
+    public ReportOutputFormatDto? OutputFormat { get; set; }
 
     /// <summary>
     /// The (optional) runtime id of an entity that is set related to the report comes with <see cref="RelatedRtId"/> or <see cref="RelatedRtIdPath"/>.

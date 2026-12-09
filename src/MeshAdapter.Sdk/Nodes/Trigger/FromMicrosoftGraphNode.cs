@@ -160,11 +160,11 @@ internal class FromMicrosoftGraphNode(ILogger<FromMicrosoftGraphNode> logger, IH
                     }
                     else
                     {
-                        await context.ExecuteAsync(new ExecutePipelineOptions(DateTime.UtcNow)
+                        await context.ExecuteBatchAsync(new ExecutePipelineOptions(DateTime.UtcNow)
                         {
                             VerifiedPrincipal = binding.Principal,
                             CallerTrust = binding.Trust
-                        }, batch);
+                        }, batch, logger);
                         logger.LogInformation("Processed {Count} new Teams channel messages with attachments",
                             newMessages.Count);
                     }
@@ -179,7 +179,7 @@ internal class FromMicrosoftGraphNode(ILogger<FromMicrosoftGraphNode> logger, IH
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Error while polling Microsoft Graph for Teams messages");
+                logger.LogPipelineRunFailure(ex, "Error while polling Microsoft Graph for Teams messages");
                 // Guard the backoff delay: a cancel during StopAsync makes Task.Delay throw
                 // TaskCanceledException that would escape this catch uncaught and fault the polling
                 // task, breaking trigger unregistration (AB#4761). Treat cancel as a clean exit.

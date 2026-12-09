@@ -405,6 +405,42 @@ public class ServiceAccountTokenServiceTests
     }
 
     [Fact]
+    public async Task AcquireServiceAccountIdentityAsync_CarriesTheIssuedTokensClientId_ForTheLogLines()
+    {
+        // The write-guard log lines name the account by the issued token's client_id, never the subject.
+        var handler = new IdentityEndpointHandler(IdentityEndpointHandler.TokenResponse(
+            TestJwt.Create(subject: "sub-42", clientId: ClientId, roles: [], expiresInSeconds: 3600),
+            expiresIn: 3600));
+
+        var identity = await CreateService(handler).AcquireServiceAccountIdentityAsync(Credentials,
+            TenantId, TestContext.Current.CancellationToken);
+
+        Assert.Equal(ClientId, identity!.ClientId);
+        Assert.Equal("sub-42", identity.SubjectId);
+    }
+
+    [Fact]
+    public async Task AcquireServiceAccountIdentityAsync_IdentityLine_NamesTheClient_NeverTheSubject()
+    {
+        // AB#10636: the "resolved service account identity" line names the client and the role count; a token's
+        // 'sub' (a user's runtime id when the account impersonates one) never reaches the log.
+        const string subject = "6600000000000000000000ff";
+        var handler = new IdentityEndpointHandler(IdentityEndpointHandler.TokenResponse(
+            TestJwt.Create(subject: subject, clientId: ClientId, roles: ["Accounting"], expiresInSeconds: 3600),
+            expiresIn: 3600));
+        var logger = new CallerBinding.NoSubjectLogLineTests.CapturingLogger<ServiceAccountTokenService>();
+
+        var identity = await CreateService(handler, logger: logger).AcquireServiceAccountIdentityAsync(Credentials,
+            TenantId, TestContext.Current.CancellationToken);
+
+        Assert.Equal(subject, identity!.SubjectId);
+        Assert.Contains(logger.Lines, l => l.Contains("Resolved service account identity", StringComparison.Ordinal)
+                                           && l.Contains(ClientId, StringComparison.Ordinal));
+        Assert.All(logger.Lines, l => Assert.DoesNotContain(subject, l, StringComparison.Ordinal));
+        Assert.All(logger.Values, v => Assert.DoesNotContain(subject, v, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task AcquireServiceAccountIdentityAsync_ASingleRoleIsNotAnArray()
     {
         // A JWT emits one role as a bare string and several as an array. Reading only the array shape
@@ -1467,10 +1503,19 @@ public class ServiceAccountTokenServiceTests
         public const string KeyId = "test-signing-key";
 
         /// <summary>The stub identity service's signing key.</summary>
-        public static readonly RSA SigningKey = RSA.Create(2048);
+        public static readonly RSA SigningKey = CreateKey();
 
         /// <summary>A key the stub does NOT publish - a token signed with it is a forgery.</summary>
-        public static readonly RSA ForeignKey = RSA.Create(2048);
+        public static readonly RSA ForeignKey = CreateKey();
+
+        // RSA.Create generates its key lazily on first use; classes that first use it in parallel would each generate
+        // a different key, so the key is forced here, in the type initializer.
+        private static RSA CreateKey()
+        {
+            var key = RSA.Create(2048);
+            key.ExportParameters(false);
+            return key;
+        }
 
         public static string Jwks()
         {

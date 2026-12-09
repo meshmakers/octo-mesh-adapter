@@ -71,7 +71,7 @@ internal class CommitNotificationStateNode(
         }
         else
         {
-            var recipient = await RecipientLabelAsync(prepared.SubjectId);
+            var recipient = await RecipientLabelAsync(prepared.SubjectId, preferenceRtId);
             var message =
                 $"Notification for recipient {recipient} was sent with {prepared.NewCount} new row(s), but another run took over; that run keeps the delivery state and may send these rows again";
             nodeContext.Warning("{0}", message);
@@ -82,21 +82,26 @@ internal class CommitNotificationStateNode(
         await next(dataContext, nodeContext);
     }
 
-    private async Task<string?> RecipientLabelAsync(string? subjectId)
+    /// <summary>
+    /// Names the recipient in the warning and the event with the label <c>PrepareNotification@1</c> uses
+    /// (<see cref="PrepareNotificationNode.RecipientLabel(SubjectChannelRecord?, string)" />): e-mail, then user
+    /// name, then the notification preference rtId — never the user's subject id (it would reach a log line).
+    /// </summary>
+    private async Task<string> RecipientLabelAsync(string? subjectId, OctoObjectId preferenceRtId)
     {
-        if (string.IsNullOrWhiteSpace(subjectId))
+        SubjectChannelRecord? user = null;
+        if (!string.IsNullOrWhiteSpace(subjectId))
         {
-            return subjectId;
+            try
+            {
+                user = await subjectChannelLookup.FindBySubjectIdAsync(etlContext.TenantId, subjectId);
+            }
+            catch (Exception)
+            {
+                // The label falls back to the preference; a failed lookup must not hide the warning.
+            }
         }
 
-        try
-        {
-            var user = await subjectChannelLookup.FindBySubjectIdAsync(etlContext.TenantId, subjectId);
-            return !string.IsNullOrWhiteSpace(user?.Email) ? user.Email : subjectId;
-        }
-        catch (Exception)
-        {
-            return subjectId;
-        }
+        return PrepareNotificationNode.RecipientLabel(user, preferenceRtId.ToString());
     }
 }

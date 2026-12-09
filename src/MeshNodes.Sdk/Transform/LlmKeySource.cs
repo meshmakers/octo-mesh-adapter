@@ -1,7 +1,8 @@
 namespace Meshmakers.Octo.MeshAdapter.Nodes.Transform;
 
 /// <summary>
-/// Where <see cref="AnthropicAiQueryNodeConfiguration"/> gets the right to call the model from (AB#8691).
+/// Where <see cref="AnthropicAiQueryNodeConfiguration"/> and <see cref="LlmQueryNodeConfiguration"/> get the right
+/// to call the model from.
 /// </summary>
 public enum LlmKeySource
 {

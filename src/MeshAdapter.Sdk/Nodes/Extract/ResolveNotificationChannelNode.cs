@@ -52,7 +52,7 @@ internal class ResolveNotificationChannelNode(
         if (record == null)
         {
             nodeContext.Warning(
-                $"ResolveNotificationChannel: subjectId '{subjectId}' did not resolve to a user — falling back to e-mail");
+                "ResolveNotificationChannel: the subject id did not resolve to a user — falling back to e-mail");
             WriteResult(dataContext, c, NotFound(subjectId));
             await next(dataContext, nodeContext);
             return;
@@ -61,7 +61,7 @@ internal class ResolveNotificationChannelNode(
         var result = BuildResult(record, nodeContext);
         WriteResult(dataContext, c, result);
         nodeContext.Info(
-            $"ResolveNotificationChannel: subjectId '{subjectId}' resolved — effective channel " +
+            "ResolveNotificationChannel: the subject id resolved — effective channel " +
             $"'{result["effectiveChannel"]!.GetValue<string>()}'");
 
         await next(dataContext, nodeContext);
@@ -161,7 +161,7 @@ internal class ResolveNotificationChannelNode(
             if (referenced == null)
             {
                 nodeContext.Warning(
-                    $"ResolveNotificationChannel: subject '{record.SubjectId}' prefers binding '{bindingId}' " +
+                    $"ResolveNotificationChannel: the user prefers binding '{bindingId}' " +
                     "which is no valid verified identifier (removed or expired) — falling back to e-mail");
                 return (EmailChannel, null, null);
             }
@@ -170,7 +170,7 @@ internal class ResolveNotificationChannelNode(
             if (channel == null)
             {
                 nodeContext.Warning(
-                    $"ResolveNotificationChannel: subject '{record.SubjectId}' prefers binding '{bindingId}' " +
+                    $"ResolveNotificationChannel: the user prefers binding '{bindingId}' " +
                     $"of kind {referenced.Kind}, which no outbound channel maps to — falling back to e-mail");
                 return (EmailChannel, null, null);
             }
@@ -194,8 +194,8 @@ internal class ResolveNotificationChannelNode(
                 default:
                     // An unknown preference value is never guessed at — deterministic e-mail fallback.
                     nodeContext.Warning(
-                        $"ResolveNotificationChannel: unknown preferred channel '{preference}' for subject " +
-                        $"'{record.SubjectId}' — falling back to e-mail");
+                        $"ResolveNotificationChannel: unknown preferred channel '{preference}' of the " +
+                        $"recipient — falling back to e-mail");
                     return (EmailChannel, null, preference);
             }
 
@@ -203,8 +203,8 @@ internal class ResolveNotificationChannelNode(
             if (candidates.Count == 0)
             {
                 nodeContext.Warning(
-                    $"ResolveNotificationChannel: preferred channel '{preference}' of subject " +
-                    $"'{record.SubjectId}' has no valid {requiredKind} binding — falling back to e-mail");
+                    $"ResolveNotificationChannel: preferred channel '{preference}' of the " +
+                    $"recipient has no valid {requiredKind} binding — falling back to e-mail");
                 return (EmailChannel, null, preference);
             }
 
@@ -215,7 +215,7 @@ internal class ResolveNotificationChannelNode(
                 // verified one wins deterministically. The warning names the choice so the routing
                 // stays auditable.
                 nodeContext.Warning(
-                    $"ResolveNotificationChannel: subject '{record.SubjectId}' has {candidates.Count} valid " +
+                    $"ResolveNotificationChannel: the user has {candidates.Count} valid " +
                     $"{requiredKind} bindings for preferred channel '{preference}' — deterministically using the " +
                     $"most recently verified one ('{chosen.Value}', {candidates.Count - 1} alternative(s) ignored)");
             }

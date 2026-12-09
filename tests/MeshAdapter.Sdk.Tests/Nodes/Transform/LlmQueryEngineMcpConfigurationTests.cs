@@ -376,6 +376,8 @@ public class LlmQueryEngineMcpConfigurationTests
             McpServiceAccountConfigName = "legacy-account"
         });
 
+        // Without a request the host check below would hold for a run that never reached any MCP server.
+        Assert.Contains(_mcp.Requests, r => r.Method == "tools/list");
         Assert.All(_mcp.Requests, r => Assert.Equal("alpha.example.test", r.Host));
         Assert.Contains(_log, line => line.StartsWith("warning: TestQuery@1 uses mcpConfigurationNames") &&
                                       line.Contains("ignored"));

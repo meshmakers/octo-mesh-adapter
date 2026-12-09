@@ -3,9 +3,11 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.MeshAdapter.Common;
+using Meshmakers.Octo.Sdk.MeshAdapter.Configuration;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Options;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 
@@ -25,7 +27,8 @@ internal class LlmQueryNode(
     NodeDelegate next,
     IMeshEtlContext etlContext,
     IHttpClientFactory httpClientFactory,
-    IServiceAccountTokenService serviceAccountTokenService)
+    IServiceAccountTokenService serviceAccountTokenService,
+    IOptions<MeshAdapterConfiguration>? meshAdapterConfiguration = null)
     : IPipelineNode
 {
     /// <summary>The node as pipeline authors write it; part of the node's warnings.</summary>
@@ -37,6 +40,12 @@ internal class LlmQueryNode(
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
         var config = nodeContext.GetNodeConfiguration<LlmQueryNodeConfiguration>();
+        if (config.KeySource == LlmKeySource.Central)
+        {
+            await RunCentralAsync(config, dataContext, nodeContext);
+            return;
+        }
+
         // Before any request: an endpoint that is not valid fails the node, whatever continueOnError says.
         // Precedence: the sealed providerEndpoint (legacy) > baseUrl + apiKey > apiKey alone (provider default).
         var sealedEndpoint = ResolveProviderEndpoint(config, etlContext, nodeContext);
@@ -46,6 +55,102 @@ internal class LlmQueryNode(
         var engine = new LlmQueryEngine(etlContext, httpClientFactory, serviceAccountTokenService,
             CreateChatClientFactory(config, httpClientFactory, baseUrl));
         await engine.RunAsync(ToOptions(config, sealedEndpoint, configuredBaseUrl), dataContext, nodeContext, next);
+    }
+
+    /// <summary>
+    ///     <c>keySource: Central</c>: the central Meshmakers key through the AI service's LLM gateway. The only
+    ///     credential of the run is the pipeline service account's gateway token, sent as bearer to the gateway; no
+    ///     key of the AiConfiguration is read for sending and the Configured path is never taken. A configuration that
+    ///     cannot run this way (<see cref="ResolveCentralGateway" />) or a missing token fails before any request and
+    ///     honours <c>continueOnError</c> like the engine's configuration errors: logged and the data passed on, or
+    ///     the node fails.
+    /// </summary>
+    private async Task RunCentralAsync(LlmQueryNodeConfiguration config, IDataContext dataContext,
+        INodeContext nodeContext)
+    {
+        LlmGatewayAccess gateway;
+        string token;
+        try
+        {
+            gateway = ResolveCentralGateway(config, meshAdapterConfiguration?.Value, etlContext, nodeContext);
+            token = await etlContext.GetLlmGatewayTokenAsync() ?? string.Empty;
+            if (token.Length == 0)
+            {
+                throw new InvalidOperationException(
+                    $"[{nodeContext.NodePath}]: {NodeDisplayName} with keySource Central needs a token of the " +
+                    "pipeline's service account for the AI service's LLM gateway (scope ai.llm.invoke), and none " +
+                    "could be acquired. The pipeline needs a service account that is allowed the scope; see the " +
+                    "adapter log for the cause. No request was sent.");
+            }
+        }
+        catch (InvalidOperationException ex) when (config.ContinueOnError)
+        {
+            nodeContext.Error($"Error during AI query: {ex.Message}");
+            await next(dataContext, nodeContext);
+            return;
+        }
+
+        nodeContext.RegisterSecret(token);
+        nodeContext.Info($"Using the central Meshmakers key through the AI service's LLM gateway ({gateway.BaseUrl})");
+        var engine = new LlmQueryEngine(etlContext, httpClientFactory, serviceAccountTokenService,
+            credential => new AnthropicMessagesChatClient(httpClientFactory, credential, gateway: gateway));
+        await engine.RunAsync(ToOptions(config) with { CentralGatewayToken = token }, dataContext, nodeContext,
+            next);
+    }
+
+    /// <summary>
+    ///     The gateway of a node with <c>keySource: Central</c>, after the checks that keep a tenant key off the
+    ///     central path: the provider must be <see cref="LlmProvider.Anthropic" /> (the gateway speaks the Messages
+    ///     API only); the AiConfiguration named by <c>apiKeyConfigurationName</c> must not set <c>apiKey</c>,
+    ///     <c>baseUrl</c> or <c>providerEndpoint</c> (a key or endpoint that would be silently ignored); and the
+    ///     adapter's <c>LlmGatewayUrl</c> must be usable. The messages name the attributes, never their values.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The configuration cannot run on the central key; nothing has been sent.</exception>
+    internal static LlmGatewayAccess ResolveCentralGateway(LlmQueryNodeConfiguration config,
+        MeshAdapterConfiguration? adapterConfiguration, IMeshEtlContext etlContext, INodeContext nodeContext)
+    {
+        if (config.Provider != LlmProvider.Anthropic)
+        {
+            throw new InvalidOperationException(
+                $"[{nodeContext.NodePath}]: {NodeDisplayName} with keySource Central works only with provider " +
+                $"{LlmProvider.Anthropic}, not {config.Provider}: the AI service's LLM gateway serves the Anthropic " +
+                "Messages API only. No request was sent.");
+        }
+
+        var conflicts = CentralConflictProperties
+            .Where(property => IsSet(LlmQueryEngine.ReadAiConfigurationProperty(config.ApiKeyConfigurationName,
+                property, etlContext, nodeContext)))
+            .ToList();
+        if (conflicts.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"[{nodeContext.NodePath}]: {NodeDisplayName} with keySource Central cannot use AiConfiguration " +
+                $"'{config.ApiKeyConfigurationName}': it sets {string.Join(", ", conflicts)}. The central key is " +
+                "held by the AI service and no key or endpoint may be configured for the node. Clear " +
+                $"{string.Join(", ", conflicts)} there, or name an AiConfiguration without them. No request was sent.");
+        }
+
+        return LlmGatewayAccess.TryCreate(adapterConfiguration?.LlmGatewayUrl,
+                   etlContext.PipelineRtEntityId.RtId.ToString(), etlContext.PipelineExecutionId) ??
+               throw new InvalidOperationException(
+                   $"[{nodeContext.NodePath}]: {NodeDisplayName} with keySource Central needs the AI service's LLM " +
+                   "gateway, but this adapter has no valid 'Adapter:LlmGatewayUrl' (OCTO_ADAPTER__LLMGATEWAYURL). " +
+                   "No request was sent.");
+    }
+
+    /// <summary>The AiConfiguration attributes a node with <c>keySource: Central</c> refuses.</summary>
+    internal static readonly string[] CentralConflictProperties =
+        ["apiKey", BaseUrlProperty, LlmProviderEndpoint.Property];
+
+    private static bool IsSet(System.Text.Json.Nodes.JsonNode? value)
+    {
+        return value switch
+        {
+            null => false,
+            System.Text.Json.Nodes.JsonValue text when text.TryGetValue<string>(out var s) =>
+                !string.IsNullOrWhiteSpace(s),
+            _ => true
+        };
     }
 
     /// <summary>

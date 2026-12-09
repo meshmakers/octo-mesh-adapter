@@ -62,6 +62,18 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     [PropertyGroup("Connection", 1)]
     public string? ApiKeyConfigurationName { get; set; }
 
+    /// <summary>
+    /// Where the right to call the model comes from. <see cref="LlmKeySource.Configured"/> (default): the key and
+    /// endpoint of the AiConfiguration named by <see cref="ApiKeyConfigurationName"/>.
+    /// <see cref="LlmKeySource.Central"/>: the central Meshmakers key through the AI service's LLM gateway
+    /// (adapter setting <c>Adapter:LlmGatewayUrl</c>), which meters every call against the tenant's monthly cap.
+    /// The node then sends no key: only <see cref="LlmProvider.Anthropic"/> is allowed, and a named
+    /// AiConfiguration may supply model, maxTokens, temperature and mcpServerUrl but must not set apiKey, baseUrl
+    /// or providerEndpoint; a conflict fails the node before any request.
+    /// </summary>
+    [PropertyGroup("Connection", 2)]
+    public LlmKeySource KeySource { get; set; } = LlmKeySource.Configured;
+
     // ---- AI Configuration group ----
 
     /// <summary>

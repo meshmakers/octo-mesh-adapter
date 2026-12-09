@@ -1218,6 +1218,28 @@ Ollama check by hand: an AiConfiguration with `baseUrl` `http://127.0.0.1:11434/
 - An answer cut at the token limit in the middle of a tool call stays a truncation (`Length`): the tool is not called with the fragment.
 - **Values of the AiConfiguration win over the node's own**: `aiModel`, `maxTokens`, `temperature` and `mcpServerUrl` set there (including the CK defaults of `System.Ai/AiConfiguration`, `maxTokens` 4000 and `temperature` 0.1) replace the node values, so leave them empty on the AiConfiguration when the node should decide.
 
+**Central key (`keySource: Central`).** `keySource` (`Configured` = 0, the default, or `Central` = 1, as on `AnthropicAiQuery@1`) chooses where the right to call the model comes from. With `Central` the node runs on the central Meshmakers key exactly as `AnthropicAiQuery@1` does ("Central key" above): every model call of the execution, tool rounds and JSON repair calls included, goes to `POST {Adapter:LlmGatewayUrl}/llm/anthropic/v1/messages` with the pipeline service account's `ai.llm.invoke` token as bearer, no `x-api-key`, and the gateway meters it against the tenant's monthly cap. The AiConfiguration named by `apiKeyConfigurationName` is optional and may supply `aiModel`, `maxTokens`, `temperature` and `mcpServerUrl`; without one the node's `model` and `maxTokens` are used, and a run with no model at all fails before any request.
+
+```yaml
+- type: LlmQuery@1
+  keySource: Central
+  provider: Anthropic             # the only provider the gateway serves
+  apiKeyConfigurationName: central-claude   # optional: aiModel, maxTokens, temperature, mcpServerUrl; no apiKey, baseUrl, providerEndpoint
+  question: "Summarise the document."
+  path: $.document.text
+  targetPath: $.ai.result
+```
+
+The node fails **before any request and before it asks for a gateway token** when the configuration would put a tenant key or endpoint on the central path (`LlmQueryNode.ResolveCentralGateway`): a `provider` other than `Anthropic`; an AiConfiguration that sets `apiKey`, `baseUrl` or `providerEndpoint` (the message names the attributes, never their values; `AnthropicAiQuery@1` ignores them silently instead); a missing or malformed `Adapter:LlmGatewayUrl` (the rule of `LlmGatewayAccess.TryCreate`, shared with `AnthropicAiQuery@1`: an absolute http(s) URL without user info, query or fragment). No gateway token (no service account, scope not allowed) fails the same way. These errors honour `continueOnError` like the engine's configuration errors (logged, the data passed on, nothing sent); either way the node never falls back to a tenant key. Gateway refusals (`AiSpendCapReached`, `AiMeterUnavailable`, `AiKeySourceNotCentral`, `AiNotEnabledInTenant`, `AiLlmGatewayNotConfigured`, ...) fail the node with the gateway's code and are not retried. The gateway token is a registered secret of the execution, so a gateway answer that echoes it is masked in the log, the error and the data. Tests `LlmQueryNodeCentralKeyTests` (abuse cases; the golden pipeline shapes and an image attachment send through `LlmQuery@1` what `AnthropicAiQuery@1` sends on the central key).
+
+**Moving a pipeline from `AnthropicAiQuery@1` to `LlmQuery@1`:** change the node type and:
+
+- `apiKey` (inline) → put the key on an AiConfiguration and name it in `apiKeyConfigurationName`;
+- `mcpDelegateToCaller: true` → `identity: Caller` (with `mcpServiceAccountConfigName` as before);
+- `keySource: Central` stays `keySource: Central` (`provider: Anthropic`, the default); remove `apiKey`, `baseUrl` and `providerEndpoint` from the AiConfiguration it names, or name one without them;
+- `temperature` is optional (unset = not sent) and accepts 0.0–2.0 instead of 0.0–1.0; set it when the old node's default 0.1 was relied on;
+- `maxTokens` defaults to 4096 instead of 1000; the other options keep their names and meaning.
+
 Differences to `AnthropicAiQuery@1`:
 
 - **No inline `apiKey`.** The key comes only from the AiConfiguration named by `apiKeyConfigurationName`. There is no `mcpDelegateToCaller`; `identity: Caller` is the one spelling.

@@ -43,6 +43,9 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
     /// <summary>The pipeline service account's token for the central-key LLM gateway (AB#8691).</summary>
     internal const string GatewayToken = "test-token-gateway-0005";
 
+    /// <summary>The gateway token the token service hands out after <see cref="GatewayToken" /> expired.</summary>
+    internal const string RenewedGatewayToken = "test-token-gateway-renewed-0006";
+
     /// <summary>The AI service the central-key runs reach the gateway at.</summary>
     internal const string GatewayBaseUrl = "https://ai.example.test";
 
@@ -412,6 +415,51 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
     }
 
     /// <summary>
+    ///     Runs <c>LlmQuery@1</c> with <c>keySource: Central</c> and the settings of the given
+    ///     <c>AnthropicAiQuery@1</c> configuration: the provider is the gateway at <see cref="GatewayBaseUrl" />, the
+    ///     pipeline's gateway token is <see cref="GatewayToken" />, as in <see cref="RunCentralAsync" />.
+    /// </summary>
+    /// <param name="config">The settings of the <c>AnthropicAiQuery@1</c> pipeline.</param>
+    /// <param name="gatewayTokens">
+    ///     The tokens the token service hands out one after the other, the last one from then on; none:
+    ///     <see cref="GatewayToken" /> on every call.
+    /// </param>
+    public Task RunLlmQueryCentralAsync(AnthropicAiQueryNodeConfiguration config, params string[] gatewayTokens)
+    {
+        ProviderHost = new Uri(GatewayBaseUrl).Host;
+        var options = Microsoft.Extensions.Options.Options.Create(
+            new Meshmakers.Octo.Sdk.MeshAdapter.Configuration.MeshAdapterConfiguration
+            {
+                LlmGatewayUrl = GatewayBaseUrl
+            });
+        return RunNodeAsync(ToLlmQuery(config) with { KeySource = LlmKeySource.Central }, "LlmQueryNode",
+            (etlContext, factory, tokenService) =>
+            {
+                var tokens = gatewayTokens.Length == 0 ? [GatewayToken] : gatewayTokens;
+                var handedOut = 0;
+                A.CallTo(() => etlContext.GetLlmGatewayTokenAsync())
+                    .ReturnsLazily(() =>
+                        ValueTask.FromResult<string?>(tokens[Math.Min(handedOut++, tokens.Length - 1)]));
+                return new LlmQueryNode(A.Fake<NodeDelegate>(), etlContext, factory, tokenService, options);
+            });
+    }
+
+    /// <summary>
+    ///     The AiConfiguration of a tenant on the central key: the scenario's AiConfiguration without its
+    ///     <c>apiKey</c>, so it supplies model, limits and MCP server only. The tenant key stays in the configuration
+    ///     hand-over under another name, as the AiConfiguration of another node, so a run that picked it up anyway
+    ///     would show it in the transcript.
+    /// </summary>
+    internal void UseCentralKeyAiConfiguration()
+    {
+        var (json, type) = Configuration[AiConfigName];
+        var payload = JsonNode.Parse(json)!.AsObject();
+        payload.Remove("apiKey");
+        Configuration[AiConfigName] = (payload.ToJsonString(), type);
+        Configuration["AiConfigurationOfAnotherNode"] = ($$"""{"apiKey":"{{ApiKey}}"}""", null);
+    }
+
+    /// <summary>
     ///     The <c>LlmQuery@1</c> configuration of a pipeline that moves from <c>AnthropicAiQuery@1</c>: every
     ///     value as it was, the delegation flag as <c>identity: Caller</c>.
     /// </summary>
@@ -625,6 +673,7 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
             "Bearer " + DelegatedToken => "Bearer <the delegated token of the caller>",
             "Bearer " + CallerToken => "Bearer <THE CALLER'S OWN TOKEN - must never be sent>",
             "Bearer " + GatewayToken => "Bearer <the gateway token of the pipeline service account>",
+            "Bearer " + RenewedGatewayToken => "Bearer <the renewed gateway token of the pipeline service account>",
             _ => "<AN UNEXPECTED CREDENTIAL>"
         };
     }

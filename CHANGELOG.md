@@ -4,6 +4,25 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Added (central key on LlmQuery@1)
+
+- AB#10733: `LlmQuery@1` takes `keySource: Central` (default `Configured`, unchanged), like `AnthropicAiQuery@1`:
+  every model call goes to the AI service's LLM gateway (`Adapter:LlmGatewayUrl` + `/llm/anthropic/v1/messages`)
+  with the pipeline service account's `ai.llm.invoke` token and no key; the gateway meters it against the tenant's
+  cap and its refusals fail the node with their code, without a retry. Before any request and any token the node
+  refuses a `provider` other than `Anthropic`, an AiConfiguration that sets `apiKey`, `baseUrl` or
+  `providerEndpoint` (named, never printed) and a missing or malformed gateway URL; these errors and a missing
+  gateway token honour `continueOnError`, and the node never falls back to a tenant key. The gateway URL rule is
+  shared with `AnthropicAiQuery@1` (`LlmGatewayAccess.TryCreate`). Tests: `LlmQueryNodeCentralKeyTests`.
+- AB#10733: on `keySource: Central`, `LlmQuery@1` fetches the gateway token right before every model call (the token
+  service keeps it cached while valid), so a tool loop that outlasts one token sends a valid bearer; an undefined
+  `keySource` value is refused when the definition is read, and a whitespace-only `providerEndpoint` stays a conflict
+  on the Central path, as its own reader treats it as set.
+- AB#10733: docs: the `nodes-transform.md` bullet of `LlmQuery@1` says that the AiConfiguration's `apiKey` goes to
+  its `baseUrl` when one is set; the developer guide has the central key and the migration notes from
+  `AnthropicAiQuery@1`. The test of McpConfigurations winning over the legacy MCP settings now also requires that an
+  MCP request happened.
+
 ### Added (McpConfiguration)
 
 - AB#10627: `LlmQuery@1` takes `mcpConfigurationNames`, one or several `System.Communication/McpConfiguration`s

@@ -175,6 +175,18 @@ public class LlmQueryConfigurationTests(PipelineSchemaFixture schema)
     }
 
     [Fact]
+    public void AnUndefinedKeySource_IsRefused_AndTheDefinedValuesAreKept()
+    {
+        Assert.Contains("keySource",
+            Assert.Throws<ArgumentException>(() => new LlmQueryNodeConfiguration { KeySource = (LlmKeySource)2 })
+                .Message, StringComparison.Ordinal);
+        Assert.Equal(LlmKeySource.Configured, new LlmQueryNodeConfiguration().KeySource);
+        Assert.Equal(LlmKeySource.Central, new LlmQueryNodeConfiguration { KeySource = LlmKeySource.Central }.KeySource);
+        Assert.Equal(LlmKeySource.Configured,
+            new LlmQueryNodeConfiguration { KeySource = LlmKeySource.Configured }.KeySource);
+    }
+
+    [Fact]
     public async Task AFullPipeline_IsReadWithEveryValueAsWritten()
     {
         var root = await Serializer().DeserializeAsync("""

@@ -48,7 +48,8 @@ internal sealed class AnthropicMessagesChatClient(
     IHttpClientFactory httpClientFactory,
     string apiKey,
     Uri? baseUrl = null,
-    LlmGatewayAccess? gateway = null) : IChatClient
+    LlmGatewayAccess? gateway = null,
+    Func<CancellationToken, ValueTask<string>>? gatewayBearer = null) : IChatClient
 {
     /// <summary>Name of the HTTP client the adapter registers for the Messages API.</summary>
     internal const string HttpClientName = "Anthropic";
@@ -119,7 +120,10 @@ internal sealed class AnthropicMessagesChatClient(
         {
             // AB#8691: the central key stays in the gateway. The node authenticates with the pipeline service
             // account's token and sends no x-api-key; the caller reference is attribution only.
-            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
+            // With gatewayBearer the token is fetched for each request, so a tool loop that outlasts one token still
+            // sends a valid one; without it the token passed in is used.
+            var bearer = gatewayBearer != null ? await gatewayBearer(cancellationToken) : apiKey;
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer);
             if (gateway.CallerRef != null)
             {
                 request.Headers.Add(LlmGatewayAccess.CallerRefHeader, gateway.CallerRef);

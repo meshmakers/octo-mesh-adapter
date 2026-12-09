@@ -197,6 +197,18 @@ public class LlmQueryNodeCentralKeyTests
     }
 
     [Fact]
+    public async Task Central_WithAWhitespaceOnlyProviderEndpoint_IsRefusedBeforeAnyRequest()
+    {
+        // The endpoint's own reader treats whitespace as a set but malformed endpoint, so Central refuses it too.
+        _aiConfiguration = new JsonObject { ["providerEndpoint"] = "   ", ["aiModel"] = "claude-test" }.ToJsonString();
+
+        var message = await AssertRefusedBeforeAnyRequest(Central());
+
+        Assert.Contains("it sets providerEndpoint", message);
+        A.CallTo(() => _etlContext.GetLlmGatewayTokenAsync()).MustNotHaveHappened();
+    }
+
+    [Fact]
     public async Task Central_WithAProviderOtherThanAnthropic_IsRefusedBeforeAnyRequest()
     {
         var message = await AssertRefusedBeforeAnyRequest(Central() with { Provider = LlmProvider.OpenAiCompatible });
@@ -442,7 +454,40 @@ public class LlmQueryNodeCentralKeyTests
             AnthropicAiQueryGoldenScenario.ChatWithMcpTools);
 
         Assert.Equal(2, after.ProviderBodies.Count); // the tool_use round and the final answer
-        Assert.Contains("Bearer <the delegated token of the caller>", after.Transcript);
+        AssertEveryMcpRequestCarriesTheDelegatedToken(after);
+    }
+
+    [Fact]
+    public async Task Central_ToolLoopOutlastingTheToken_SendsTheRenewedTokenOnTheNextModelCall()
+    {
+        var (scenario, config) = AnthropicAiQueryGoldenScenario.ChatWithMcpTools();
+        scenario.UseCentralKeyAiConfiguration();
+
+        // The check before the run and the first model call get the first token; it has expired by the second call.
+        await scenario.RunLlmQueryCentralAsync(config, AnthropicAiQueryGoldenScenario.GatewayToken,
+            AnthropicAiQueryGoldenScenario.GatewayToken, AnthropicAiQueryGoldenScenario.RenewedGatewayToken);
+
+        var requests = GatewayRequests(scenario);
+        Assert.Equal(2, requests.Count);
+        Assert.Contains("authorization: Bearer <the gateway token of the pipeline service account>", requests[0]);
+        Assert.Contains("authorization: Bearer <the renewed gateway token of the pipeline service account>",
+            requests[1]);
+        Assert.DoesNotContain("<AN UNEXPECTED CREDENTIAL>", scenario.Transcript);
+        AssertEveryMcpRequestCarriesTheDelegatedToken(scenario);
+    }
+
+    private static void AssertEveryMcpRequestCarriesTheDelegatedToken(AnthropicAiQueryGoldenScenario scenario)
+    {
+        var mcpRequests = Regex.Split(scenario.Transcript, "(?==== request )")
+            .Where(r => r.StartsWith("=== request ", StringComparison.Ordinal) &&
+                        !r.Contains(" " + AnthropicAiQueryGoldenScenario.GatewayBaseUrl + "/", StringComparison.Ordinal))
+            .ToList();
+        Assert.NotEmpty(mcpRequests);
+        Assert.All(mcpRequests, r =>
+        {
+            Assert.Contains("https://mcp.example.test", r.Split('\n')[0]);
+            Assert.Contains("authorization: Bearer <the delegated token of the caller>", r);
+        });
     }
 
     [Fact]

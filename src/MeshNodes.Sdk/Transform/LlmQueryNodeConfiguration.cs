@@ -25,6 +25,7 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     public const int DefaultMaxToolResultChars = 50_000;
 
     private LlmProvider _provider = LlmProvider.Anthropic;
+    private LlmKeySource _keySource = LlmKeySource.Configured;
     private double? _temperature;
     private string _responseFormat = "json";
     private int _maxToolResultChars = DefaultMaxToolResultChars;
@@ -69,10 +70,25 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     /// (adapter setting <c>Adapter:LlmGatewayUrl</c>), which meters every call against the tenant's monthly cap.
     /// The node then sends no key: only <see cref="LlmProvider.Anthropic"/> is allowed, and a named
     /// AiConfiguration may supply model, maxTokens, temperature and mcpServerUrl but must not set apiKey, baseUrl
-    /// or providerEndpoint; a conflict fails the node before any request.
+    /// or providerEndpoint; a conflict fails the node before any model request. An undefined value is refused, so it
+    /// can never fall back to the Configured path.
     /// </summary>
     [PropertyGroup("Connection", 2)]
-    public LlmKeySource KeySource { get; set; } = LlmKeySource.Configured;
+    public LlmKeySource KeySource
+    {
+        get => _keySource;
+        set
+        {
+            if (!Enum.IsDefined(value))
+            {
+                throw new ArgumentException(
+                    $"Unknown keySource value '{(int)value}'. Use one of: {string.Join(", ", Enum.GetNames<LlmKeySource>())}.",
+                    nameof(value));
+            }
+
+            _keySource = value;
+        }
+    }
 
     // ---- AI Configuration group ----
 

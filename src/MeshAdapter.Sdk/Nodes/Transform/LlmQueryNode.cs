@@ -61,7 +61,7 @@ internal class LlmQueryNode(
     ///     <c>keySource: Central</c>: the central Meshmakers key through the AI service's LLM gateway. The only
     ///     credential of the run is the pipeline service account's gateway token, sent as bearer to the gateway; no
     ///     key of the AiConfiguration is read for sending and the Configured path is never taken. A configuration that
-    ///     cannot run this way (<see cref="ResolveCentralGateway" />) or a missing token fails before any request and
+    ///     cannot run this way (<see cref="ResolveCentralGateway" />) or a missing token fails before any model request and
     ///     honours <c>continueOnError</c> like the engine's configuration errors: logged and the data passed on, or
     ///     the node fails.
     /// </summary>
@@ -93,9 +93,31 @@ internal class LlmQueryNode(
         nodeContext.RegisterSecret(token);
         nodeContext.Info($"Using the central Meshmakers key through the AI service's LLM gateway ({gateway.BaseUrl})");
         var engine = new LlmQueryEngine(etlContext, httpClientFactory, serviceAccountTokenService,
-            credential => new AnthropicMessagesChatClient(httpClientFactory, credential, gateway: gateway));
+            credential => new AnthropicMessagesChatClient(httpClientFactory, credential, gateway: gateway,
+                gatewayBearer: _ => CurrentGatewayTokenAsync(nodeContext)));
         await engine.RunAsync(ToOptions(config) with { CentralGatewayToken = token }, dataContext, nodeContext,
             next);
+    }
+
+    /// <summary>
+    ///     The gateway token for one model call, fetched right before it is sent: the token service hands out a cached
+    ///     token while it is valid and a new one after, so a run whose tool rounds outlast a token never sends an
+    ///     expired one. Every token is registered as a secret before it is used.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">No token could be acquired; this model call is not sent.</exception>
+    private async ValueTask<string> CurrentGatewayTokenAsync(INodeContext nodeContext)
+    {
+        var current = await etlContext.GetLlmGatewayTokenAsync();
+        if (string.IsNullOrEmpty(current))
+        {
+            throw new InvalidOperationException(
+                $"[{nodeContext.NodePath}]: {NodeDisplayName} with keySource Central could not acquire a new token of " +
+                "the pipeline's service account for the AI service's LLM gateway (scope ai.llm.invoke) during the " +
+                "run; see the adapter log for the cause. The model call was not sent.");
+        }
+
+        nodeContext.RegisterSecret(current);
+        return current;
     }
 
     /// <summary>
@@ -118,8 +140,8 @@ internal class LlmQueryNode(
         }
 
         var conflicts = CentralConflictProperties
-            .Where(property => IsSet(LlmQueryEngine.ReadAiConfigurationProperty(config.ApiKeyConfigurationName,
-                property, etlContext, nodeContext)))
+            .Where(property => IsSet(property, LlmQueryEngine.ReadAiConfigurationProperty(
+                config.ApiKeyConfigurationName, property, etlContext, nodeContext)))
             .ToList();
         if (conflicts.Count > 0)
         {
@@ -142,13 +164,18 @@ internal class LlmQueryNode(
     internal static readonly string[] CentralConflictProperties =
         ["apiKey", BaseUrlProperty, LlmProviderEndpoint.Property];
 
-    private static bool IsSet(System.Text.Json.Nodes.JsonNode? value)
+    /// <summary>
+    ///     Whether an AiConfiguration attribute counts as set for the Central conflict check. The sealed
+    ///     providerEndpoint keeps the unset rule of its own reader (absent, null or empty text): whitespace there is a
+    ///     set, malformed endpoint and so a conflict. For apiKey and baseUrl whitespace counts as unset.
+    /// </summary>
+    private static bool IsSet(string property, System.Text.Json.Nodes.JsonNode? value)
     {
         return value switch
         {
             null => false,
             System.Text.Json.Nodes.JsonValue text when text.TryGetValue<string>(out var s) =>
-                !string.IsNullOrWhiteSpace(s),
+                property == LlmProviderEndpoint.Property ? s.Length > 0 : !string.IsNullOrWhiteSpace(s),
             _ => true
         };
     }

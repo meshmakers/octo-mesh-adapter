@@ -157,7 +157,7 @@
 {{- $key := index . 0 }}
 {{- $value := index . 1 }}
 {{- $message := printf "runtimeReadGuard.%s must be a whole number from 1 to 2147483647, got '%v'" $key $value }}
-{{- if or (kindIs "bool" $value) (kindIs "map" $value) (kindIs "slice" $value) (and (kindIs "string" $value) (not (regexMatch "^[0-9]+$" $value))) }}
+{{- if or (kindIs "bool" $value) (kindIs "map" $value) (kindIs "slice" $value) (and (kindIs "string" $value) (not (regexMatch "^[1-9][0-9]*$" $value))) }}
 {{- fail $message }}
 {{- end }}
 {{- if and (or (kindIs "float64" $value) (kindIs "float32" $value)) (ne (float64 $value) (floor $value)) }}

@@ -46,7 +46,8 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 - AB#10713 (Feature AB#8793): the runtime read cap is consistent and fails closed in `Enforce`. The chart refuses a
   fractional `runtimeReadGuard.maxTake` / `defaultTake` / `maxResultTake` (`250.5` rendered as 250 before) and a value
-  above 2147483647 (the engine's binding of the whole section failed). With `Enforce`, `MaxTake` 1000, `DefaultTake`
+  above 2147483647 (the engine's binding of the whole section failed) or a string with a leading zero (`"08"` was read
+  as octal and rendered 0, which the engine treats as unset). With `Enforce`, `MaxTake` 1000, `DefaultTake`
   2000 and no `MaxResultTake` an omitted take reads at most 1000, as an explicit take may (needs
   octo-construction-kit-engine-mongodb with AB#10713). `RtReadPaging` refuses node reads without take or above the page
   size when `Enforce` is configured but the host did not register `RuntimeReadCapPolicy` (error event 41102, once).

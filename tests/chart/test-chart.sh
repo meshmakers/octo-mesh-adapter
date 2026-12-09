@@ -165,15 +165,27 @@ for key in defaultTake maxResultTake; do
 done
 # AB#10713 - every read guard number must be what the engine can bind (Int32): a fractional value (int64 would cut
 # 250.5 to 250) or a value above 2147483647 (the engine's binding of the whole section would fail) fails the render;
-# 2147483647 itself renders. --set gives float64 for 250.5 and int64 for the large values; a values file float64.
+# 2147483647 itself renders. --set passes 250.5, 1e+06 and leading zeros as strings (the regex refuses them) and the
+# large values as int64; --set-json and a values file pass a fraction as float64 (the floor check refuses it). A string
+# with a leading zero ("08", "0100") must fail too: int64 would read it as octal (08 -> 0, 0100 -> 64).
 for key in maxTake defaultTake maxResultTake; do
-  for bad in 250.5 0.5 2147483648 3000000000 1e+06; do
+  for bad in 250.5 0.5 2147483648 3000000000 1e+06 08 0100 007 00; do
     if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "runtimeReadGuard.$key=$bad" >/dev/null 2>&1; then
       fail "read guard $key=$bad: the render must fail"
     else
       pass
     fi
   done
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-json "runtimeReadGuard.$key=250.5" >/dev/null 2>&1; then
+    fail "read guard $key=250.5 (--set-json, float64): the render must fail"
+  else
+    pass
+  fi
+  if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "runtimeReadGuard.$key=08" >/dev/null 2>&1; then
+    fail "read guard $key=\"08\" (string): the render must fail"
+  else
+    pass
+  fi
   out="$(render dedicated -f "$here/dedicated-values.yaml" --set "runtimeReadGuard.$key=2147483647")"
   env_name="OCTO_RUNTIMEREADGUARD__$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')"
   expect_env "dedicated (read guard $key=2147483647)" "$out" "$env_name" 2147483647

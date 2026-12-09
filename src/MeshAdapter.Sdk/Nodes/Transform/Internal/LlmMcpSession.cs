@@ -10,7 +10,9 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 
 /// <summary>
 ///     The MCP side of an LLM query: the token the calls authenticate with, the session handshake, the
-///     tool list and the tool calls, as JSON-RPC over HTTP against <c>{mcpServerUrl}/{tenantId}/mcp</c>.
+///     tool list and the tool calls, as JSON-RPC over HTTP against one MCP endpoint URL: the full URL of an
+///     McpConfiguration as is, or <see cref="LegacyEndpointUrl" /> (<c>{mcpServerUrl}/{tenantId}/mcp</c>) for the
+///     node's or AiConfiguration's legacy <c>mcpServerUrl</c>.
 ///     Moved unchanged out of <c>AnthropicAiQueryNode</c>; the requests are the ones that node has always
 ///     sent. One session belongs to one node instance.
 /// </summary>
@@ -199,8 +201,30 @@ internal sealed class LlmMcpSession(
     }
 
     /// <summary>
-    /// Adds the <c>Authorization: Bearer</c> header to an MCP request when a service-account or
-    /// delegated token has been acquired. No-op otherwise (unauthenticated local/dev calls).
+    ///     Uses the fixed bearer token of an McpConfiguration (its <c>AccessToken</c>, e.g. the API key of a hosted
+    ///     MCP server) for the calls of this session. The token is registered as a secret before anything else, so
+    ///     it is masked in every diagnostic output of the execution.
+    /// </summary>
+    internal void UseAccessToken(string accessToken, INodeContext nodeContext)
+    {
+        nodeContext.RegisterSecret(accessToken);
+        _mcpAccessToken = accessToken;
+    }
+
+    /// <summary>
+    ///     The endpoint of the legacy MCP URL setting (node <c>mcpServerUrl</c> or AiConfiguration
+    ///     <c>McpServerUrl</c>): the base URL with the tenant id and <c>/mcp</c> appended, as it has always been.
+    ///     An McpConfiguration's <c>ServerUrl</c> is the full endpoint and is used as is.
+    /// </summary>
+    internal static string LegacyEndpointUrl(string mcpServerUrl, string tenantId)
+    {
+        return $"{mcpServerUrl}/{tenantId}/mcp";
+    }
+
+    /// <summary>
+    /// Adds the <c>Authorization: Bearer</c> header to an MCP request when a token is set (service account,
+    /// delegated, or an McpConfiguration's AccessToken). No-op otherwise (public servers, unauthenticated
+    /// local/dev calls).
     /// </summary>
     internal void AddAuthHeader(HttpRequestMessage request)
     {
@@ -211,12 +235,12 @@ internal sealed class LlmMcpSession(
         }
     }
 
-    internal async Task<List<AITool>?> LoadToolsAsync(string mcpServerUrl, string tenantId, string clientName,
+    internal async Task<List<AITool>?> LoadToolsAsync(string endpointUrl, string clientName,
         INodeContext nodeContext)
     {
         try
         {
-            var url = $"{mcpServerUrl}/{tenantId}/mcp";
+            var url = endpointUrl;
 
             // Step 1: Initialize MCP session
             _mcpSessionId = await InitializeSessionAsync(url, clientName, nodeContext);
@@ -246,24 +270,47 @@ internal sealed class LlmMcpSession(
             using var response = await client.SendAsync(request);
             var responseText = await response.Content.ReadAsStringAsync();
 
+            // Status, length and content type only, also at debug level: the body of a wrong endpoint can echo the
+            // request, its credentials included.
             nodeContext.Debug($"MCP tools/list response status: {response.StatusCode}, length: {responseText.Length}, content-type: {response.Content.Headers.ContentType}");
-            if (responseText.Length < 500)
+
+            // An answer that is not MCP gets one warning with the reason: the status or the shape, never the body
+            // or a header.
+            var host = HostOf(url);
+            if (!response.IsSuccessStatusCode)
             {
-                nodeContext.Debug($"MCP tools/list response body: {responseText}");
+                nodeContext.Warning($"MCP tools/list at {host} answered HTTP {(int)response.StatusCode}; no tools " +
+                                    "loaded. Check the server URL and the credentials of the configuration.");
+                return null;
             }
 
             // Parse SSE response — look for JSON-RPC result in the event stream
             var jsonRpcResponse = ExtractJsonRpcFromSse(responseText);
-            if (jsonRpcResponse == null)
+            JsonElement doc;
+            try
             {
-                nodeContext.Warning($"Could not parse MCP tools/list response. Raw: {LogExcerpt(responseText, 200, nodeContext)}");
+                doc = jsonRpcResponse == null ? default : JsonSerializer.Deserialize<JsonElement>(jsonRpcResponse);
+            }
+            catch (JsonException)
+            {
+                doc = default;
+            }
+
+            if (doc.ValueKind != JsonValueKind.Object)
+            {
+                nodeContext.Warning($"MCP tools/list at {host} answered HTTP {(int)response.StatusCode}, but not a " +
+                                    "JSON-RPC response; no tools loaded. Check that the server URL is the MCP endpoint.");
                 return null;
             }
 
-            var doc = JsonSerializer.Deserialize<JsonElement>(jsonRpcResponse);
             if (!doc.TryGetProperty("result", out var result) ||
-                !result.TryGetProperty("tools", out var tools))
+                !result.TryGetProperty("tools", out var tools) || tools.ValueKind != JsonValueKind.Array)
             {
+                var reason = doc.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object &&
+                             error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number
+                    ? $"a JSON-RPC error (code {code.GetRawText()})"
+                    : "a JSON-RPC response without a tool list";
+                nodeContext.Warning($"MCP tools/list at {host} answered {reason}; no tools loaded.");
                 return null;
             }
 
@@ -331,15 +378,18 @@ internal sealed class LlmMcpSession(
 
         nodeContext.Debug($"MCP initialize: status={response.StatusCode}, sessionId={sessionId ?? "(none)"}");
 
+        // A refused handshake is named by host and status only, never by its body: the body of a wrong endpoint
+        // can echo the request, its credentials included.
         if (!response.IsSuccessStatusCode)
         {
-            nodeContext.Warning($"MCP initialize failed: {LogExcerpt(responseText, 300, nodeContext)}");
+            nodeContext.Warning($"MCP initialize failed: {HostOf(url)} answered HTTP {(int)response.StatusCode}. " +
+                                "Check the server URL and the credentials of the configuration.");
         }
 
         return sessionId;
     }
 
-    internal async Task<string> CallToolAsync(string? mcpServerUrl, string tenantId, string toolName,
+    internal async Task<string> CallToolAsync(string endpointUrl, string toolName,
         IDictionary<string, object?>? arguments)
     {
         using var client = httpClientFactory.CreateClient("OctoMcp");
@@ -356,7 +406,7 @@ internal sealed class LlmMcpSession(
             }
         };
 
-        var url = $"{mcpServerUrl}/{tenantId}/mcp";
+        var url = endpointUrl;
         var request = new HttpRequestMessage(HttpMethod.Post, url)
         {
             Content = new StringContent(JsonSerializer.Serialize(rpcRequest, JsonOptions), Encoding.UTF8,
@@ -411,15 +461,10 @@ internal sealed class LlmMcpSession(
         return responseText;
     }
 
-    /// <summary>
-    ///     The start of an MCP answer for a log line. The secrets of the execution are masked in the whole
-    ///     text before it is cut: the registry masks a secret only as a whole, so a token the cut runs
-    ///     through would keep its head in the log.
-    /// </summary>
-    private static string LogExcerpt(string text, int maxLength, INodeContext nodeContext)
+    /// <summary>The host of an MCP endpoint for a log line; no path, query or user info.</summary>
+    private static string HostOf(string url)
     {
-        var redacted = nodeContext.SecretRegistry?.Redact(text) ?? text;
-        return redacted[..Math.Min(maxLength, redacted.Length)];
+        return Uri.TryCreate(url, UriKind.Absolute, out var endpoint) ? endpoint.Host : "the MCP server";
     }
 
     private static string? ExtractJsonRpcFromSse(string responseText)

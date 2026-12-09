@@ -88,6 +88,12 @@ internal sealed record LlmQueryOptions
     /// <summary>Temperature set on the node; <c>null</c> sends none unless a template or AiConfiguration sets one.</summary>
     public double? Temperature { get; init; }
 
+    /// <summary>
+    ///     Highest AiConfiguration temperature the run takes (default 1.0, the Anthropic range). <c>LlmQuery@1</c> sets
+    ///     2.0, the OpenAI-compatible range; the provider refuses what it does not accept.
+    /// </summary>
+    public double MaxTemperature { get; init; } = 1.0;
+
     /// <summary><c>json</c> or <c>text</c>.</summary>
     public string ResponseFormat { get; init; } = "json";
 
@@ -109,8 +115,21 @@ internal sealed record LlmQueryOptions
     /// </summary>
     public bool TemperatureIsOptional { get; init; }
 
+    /// <summary>
+    ///     The node's provider option as text (<c>LlmQuery@1</c>); its failure messages then name the model and the
+    ///     provider. <c>null</c> keeps the Claude wording of <c>AnthropicAiQuery@1</c>.
+    /// </summary>
+    public string? ProviderName { get; init; }
+
     /// <summary>Whether a failed query is logged and the pipeline continues.</summary>
     public bool ContinueOnError { get; init; }
+
+    /// <summary>
+    ///     The McpConfigurations whose servers the node uses. When set, server, identity and allowed tools come from
+    ///     them and <see cref="McpServerUrl" />, the AiConfiguration's URL and <see cref="McpServiceAccountConfigName" />
+    ///     are not used.
+    /// </summary>
+    public string[]? McpConfigurationNames { get; init; }
 
     /// <summary>MCP server URL set on the node; the AiConfiguration's URL wins over it.</summary>
     public string? McpServerUrl { get; init; }
@@ -162,6 +181,13 @@ internal sealed record LlmQueryOptions
 
     /// <summary>The key of the sealed endpoint; <c>null</c> for a keyless one (no key header is sent).</summary>
     public string? SealedProviderApiKey { get; init; }
+
+    /// <summary>
+    ///     Whether the node resolved the plain <c>baseUrl</c> of the AiConfiguration (and no sealed endpoint). The
+    ///     AiConfiguration's <c>apiKey</c> goes to that URL; without one the run is keyless (no key header is sent),
+    ///     e.g. for a local Ollama.
+    /// </summary>
+    public bool HasConfiguredBaseUrl { get; init; }
 
     /// <summary>
     ///     The pipeline service account's token for the central-key LLM gateway (AB#8691), set when the node runs

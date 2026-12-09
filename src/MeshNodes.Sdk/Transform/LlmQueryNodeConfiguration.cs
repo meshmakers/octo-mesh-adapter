@@ -99,9 +99,10 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     public int MaxTokens { get; set; } = 4096;
 
     /// <summary>
-    /// Sampling temperature (0.0-1.0). Null (default) = not sent, the model's own default applies. A
+    /// Sampling temperature (0.0-2.0: Anthropic accepts 0-1, OpenAI-compatible endpoints 0-2; the provider
+    /// refuses what it does not accept). Null (default) = not sent, the model's own default applies. A
     /// prompt template or the AiConfiguration wins. A model that rejects the temperature is asked once
-    /// more without it, with a warning. A value outside 0.0-1.0 is refused.
+    /// more without it, with a warning. A value outside 0.0-2.0 is refused.
     /// </summary>
     [PropertyGroup("AI Configuration", 5)]
     public double? Temperature
@@ -109,9 +110,9 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
         get => _temperature;
         set
         {
-            if (value is not null and not (>= 0.0 and <= 1.0))
+            if (value is not null and not (>= 0.0 and <= 2.0))
             {
-                throw new ArgumentException($"temperature must be between 0.0 and 1.0, not {value}.", nameof(value));
+                throw new ArgumentException($"temperature must be between 0.0 and 2.0, not {value}.", nameof(value));
             }
 
             _temperature = value;
@@ -304,8 +305,8 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     public NodeExecutionIdentity Identity { get; set; } = NodeExecutionIdentity.ServiceAccount;
 
     /// <summary>
-    /// Optional tool allowlist. Null/empty = all tools of the MCP server are offered. Restricting tools
-    /// cuts prompt tokens and keeps the model on task.
+    /// Optional tool allowlist. Null/empty = all tools of the MCP server are offered (with mcpConfigurationNames: all
+    /// tools the McpConfigurations allow). Restricting tools cuts prompt tokens and keeps the model on task.
     /// </summary>
     [PropertyGroup("MCP", 3)]
     public string[]? McpToolNames { get; set; }
@@ -336,4 +337,14 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
             _maxToolResultChars = value ?? DefaultMaxToolResultChars;
         }
     }
+
+    /// <summary>
+    /// Well-known names of McpConfigurations (System.Communication) whose MCP servers the node uses, several at once.
+    /// Each brings its server URL, its identity and the tools it allows (the ceiling); mcpToolNames narrows across all
+    /// of them and can never widen a ceiling. A tool name that more than one server offers is offered as
+    /// {configurationName}__{toolName}. When set, mcpServerUrl, the AiConfiguration's mcpServerUrl and
+    /// mcpServiceAccountConfigName are ignored (with a warning). The pipeline needs a Uses association to each.
+    /// </summary>
+    [PropertyGroup("MCP", 6)]
+    public string[]? McpConfigurationNames { get; set; }
 }

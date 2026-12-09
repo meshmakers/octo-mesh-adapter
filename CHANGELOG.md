@@ -4,6 +4,44 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Added (McpConfiguration)
+
+- AB#10627: `LlmQuery@1` takes `mcpConfigurationNames`, one or several `System.Communication/McpConfiguration`s
+  (4.28.0). Each brings the full MCP endpoint URL (used as is, so public servers such as DeepWiki or Context7 work),
+  the identity (its service account, or its Secret `AccessToken` as bearer token, or none for a public server; both
+  set fails the run; the URL must be https, plain http only on a loopback address, with or without a credential;
+  every named configuration is checked before the first token exchange or MCP call, and a refusal names the rule,
+  never the value; caller delegation only when `AllowCallerDelegation` is true and a service account is set) and the tenant admin's tool ceiling (`AllowAllTools` or `AllowedToolNames`; false
+  with an empty list = no tools). The node's `mcpToolNames` narrows across all servers and can never widen a ceiling; a
+  tool name several servers offer is offered as `{configurationName}__{toolName}`; a tool call outside the offered set
+  is refused, logged and never reaches a server; a tool whose plain name another server's prefixed tool already has
+  is left out with a warning. A name the pipeline does not know (no such configuration or no
+  'Uses' association) fails the run before any MCP or model call, like a missing AiConfiguration (`continueOnError`
+  applies). A configuration of another type, without URL, allowing no tools (`AllowAllTools` off and an empty
+  `AllowedToolNames`) or refusing delegation gets no MCP call and one warning; with `AllowAllTools` on a stored
+  `AllowedToolNames` is ignored. A `tools/list` answer that is not MCP (HTTP error status, no JSON-RPC, a JSON-RPC
+  error) gets one warning naming the host and the status or reason, never the body or a header (also for
+  `AnthropicAiQuery@1`, whose warning carried a body excerpt); a refused MCP `initialize` is named by host and HTTP
+  status only, and no `tools/list` body is logged at debug level either. `LlmQuery@1` failure messages name the model and the
+  provider instead of Claude (`AnthropicAiQuery@1` keeps its wording). Without `mcpConfigurationNames` the legacy
+  `mcpServerUrl` / `mcpServiceAccountConfigName` / `mcpToolNames` path is unchanged; with both set a warning names the
+  ignored legacy settings.
+
+### Added (AiConfiguration endpoint)
+
+- AB#10626: `LlmQuery@1` reads the plain `baseUrl` of the AiConfiguration (System.Communication 4.28.0, the form's
+  "Endpoint URL") and sends the AiConfiguration's `apiKey` there, or no key when it has none (a local Ollama).
+  Precedence: a set and readable `providerEndpoint` > `baseUrl` + `apiKey` > `apiKey` alone (provider default); with
+  both set one warning names both attributes and the winner. The URL follows the `LlmBaseUrl` rule and fails before
+  any request, naming the rule and never the value (a key pasted into the Endpoint URL stays out of the log).
+  `LlmBaseUrl.TryParse` has an overload that names what would leave without TLS. `OpenAiCompatible` without an endpoint names the Endpoint URL; an HTTP 404/405 at a configured endpoint
+  names the node option `provider` and the host, with a hint on the Endpoint URL's path (usually ending in /v1), without a retry. `AnthropicAiQuery@1` is unchanged and ignores
+  `baseUrl`.
+- AB#10566: `LlmQuery@1` takes a temperature from 0.0 to 2.0 (Anthropic accepts 0–1, OpenAI-compatible endpoints
+  0–2): its option `temperature` and the AiConfiguration's `temperature` up to 2.0 are no longer refused or ignored;
+  the provider refuses what it does not accept. Prompt templates and `AnthropicAiQuery@1` keep 0.0 to 1.0
+  (`LlmQueryOptions.MaxTemperature`).
+
 ### Added
 
 - AB#8911 (Feature AB#8793): operators can cap the runtime reads of `GetRtEntitiesByType@1` (by type, also per tenant

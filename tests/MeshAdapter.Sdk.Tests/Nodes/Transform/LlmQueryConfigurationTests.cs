@@ -144,10 +144,12 @@ public class LlmQueryConfigurationTests(PipelineSchemaFixture schema)
     [InlineData(0.0, true)]
     [InlineData(0.7, true)]
     [InlineData(1.0, true)]
+    [InlineData(1.5, true)]
+    [InlineData(2.0, true)]
     [InlineData(-0.1, false)]
-    [InlineData(1.5, false)]
+    [InlineData(2.1, false)]
     [InlineData(double.NaN, false)]
-    public void Temperature_IsBetweenZeroAndOne(double value, bool accepted)
+    public void Temperature_IsBetweenZeroAndTwo(double value, bool accepted)
     {
         var config = new LlmQueryNodeConfiguration();
 
@@ -216,6 +218,22 @@ public class LlmQueryConfigurationTests(PipelineSchemaFixture schema)
     }
 
     [Fact]
+    public async Task McpConfigurationNames_AreReadAsAList()
+    {
+        var root = await Serializer().DeserializeAsync("""
+            transformations:
+              - type: LlmQuery@1
+                apiKeyConfigurationName: claude
+                mcpConfigurationNames: [octo-mcp, docs-mcp]
+                mcpToolNames: [search]
+            """);
+
+        var config = Assert.IsType<LlmQueryNodeConfiguration>(Assert.Single(root.Transformations!));
+        Assert.Equal(["octo-mcp", "docs-mcp"], config.McpConfigurationNames!);
+        Assert.Equal(["search"], config.McpToolNames!);
+    }
+
+    [Fact]
     public async Task ExplicitNulls_AreTheDefaults()
     {
         var root = await Serializer().DeserializeAsync("""
@@ -256,7 +274,7 @@ public class LlmQueryConfigurationTests(PipelineSchemaFixture schema)
     [Theory]
     [InlineData("responseFormat: jsno", "responseFormat")]
     [InlineData("maxToolResultChars: 0", "maxToolResultChars")]
-    [InlineData("temperature: 1.5", "temperature")]
+    [InlineData("temperature: 2.5", "temperature")]
     [InlineData("provider: OpenAi", "OpenAi")]
     public async Task ARefusedValue_FailsWhenThePipelineIsRead_NamingIt(string line, string named)
     {
@@ -276,7 +294,6 @@ public class LlmQueryConfigurationTests(PipelineSchemaFixture schema)
     [InlineData("baseUrl: https://my-resource.services.ai.azure.com/anthropic")]
     [InlineData("mcpDelegateToCaller: true")]
     [InlineData("topP: 0.9")]
-    [InlineData("mcpConfigurationNames: [a]")]
     public async Task OptionsTheNodeDoesNotHave_AreRefused(string line)
     {
         var yaml = $"""

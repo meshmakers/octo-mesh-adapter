@@ -1269,6 +1269,7 @@ Differences to `AnthropicAiQuery@1`:
   ```yaml
   - type: LlmQuery@1
     apiKeyConfigurationName: claude
+    question: "Which open work orders does asset 4711 have?"
     mcpConfigurationNames: [octo-mcp, docs-mcp]   # each brings URL, identity and allowed tools
     mcpToolNames: [search, get_entity]            # optional, narrows across all servers
   ```

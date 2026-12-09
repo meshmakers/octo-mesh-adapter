@@ -5,6 +5,7 @@ using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Runtime.Engine.MongoDb.RuntimeQueries;
 using Meshmakers.Octo.Runtime.Engine.Repositories.Query;
+using MeshAdapter.Sdk.Tests.Helpers;
 using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -14,6 +15,8 @@ namespace MeshAdapter.Sdk.Tests.Common;
 ///     AB#8911: the read cap in the node read path - the pages never sum beyond the capped take (abuse case A5), the
 ///     default applies to a read without take, a take above MaxResultTake is cut in Warn, Enforce refuses with
 ///     <c>RUNTIME_READ_UNBOUNDED</c> before anything is read, and without options the result is the full one.
+///     AB#10713: an omitted take gets the same bound as an explicit one, a missing policy in Enforce refuses, and an
+///     unbindable section no longer fails every read through the page size.
 /// </summary>
 public sealed class RtReadPagingCapTests : IDisposable
 {
@@ -176,6 +179,140 @@ public sealed class RtReadPagingCapTests : IDisposable
 
         Assert.Equal(all.Select(e => e.RtId), result.Items.Select(e => e.RtId));
         Assert.All(calls, c => Assert.True(c.Take <= 4));
+    }
+
+    // ---- AB#10713 ----------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Enforce_DefaultTakeAboveMaxTake_WithoutMaxResultTake_AnOmittedTakeReadsAtMostMaxTake()
+    {
+        // The mesh adapter's side of finding 1: MaxTake 5, DefaultTake 8, no MaxResultTake. An omitted take reads at
+        // most 5 (as an explicit take may), an explicit take of 8 is refused.
+        _options.Mode = "Enforce";
+        _options.MaxTake = 5;
+        _options.DefaultTake = 8;
+        var all = Entities(12);
+        var calls = new List<(int? Skip, int? Take)>();
+
+        var result = await Paging(2).ReadAsync(null, null, RtEntityQueryOptions.Create(), Engine(all, calls), Signal);
+
+        Assert.Equal(all.Take(5).Select(e => e.RtId), result.Items.Select(e => e.RtId));
+        Assert.Equal(5, calls.Sum(c => c.Take));
+        var refused = await Assert.ThrowsAsync<RuntimeReadUnboundedException>(() =>
+            Paging(2).ReadAsync(null, 8, RtEntityQueryOptions.Create(), Engine(all, []), Signal));
+        Assert.Equal(5, refused.Limit);
+    }
+
+    // Warnings and errors only: the paged-read information event 41101 is not part of these checks.
+    private static List<RecordedLogEntry> Problems(RecordingLoggerProvider logs) =>
+        logs.Entries.Where(e => e.Level >= Microsoft.Extensions.Logging.LogLevel.Warning).ToList();
+
+    private RtReadPaging PagingWithoutPolicy(int pageSize, RecordingLoggerProvider logs,
+        Func<RuntimeReadGuardOptions>? options = null, Dictionary<string, string?>? raw = null) =>
+        new(() => pageSize, logs.CreateLogger("RtReadPaging"), null, options ?? (() => _options),
+            raw is null ? null : key => raw.GetValueOrDefault(key));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(6)]
+    [InlineData(int.MaxValue)]
+    [InlineData(-1)]
+    public async Task MissingPolicy_Enforce_RefusesReadsWithoutTakeOrAboveThePageSize(int? take)
+    {
+        _options.Mode = "Enforce";
+        using var logs = new RecordingLoggerProvider();
+        var calls = new List<(int? Skip, int? Take)>();
+
+        var error = await Assert.ThrowsAsync<RuntimeReadUnboundedException>(() =>
+            PagingWithoutPolicy(5, logs).ReadAsync(null, take, RtEntityQueryOptions.Create(),
+                Engine(Entities(12), calls), Signal));
+
+        Assert.Empty(calls);
+        Assert.Equal(5, error.Limit);
+        var logged = Assert.Single(Problems(logs));
+        Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Error, logged.Level);
+        Assert.Contains("did not register the read cap", logged.Message);
+    }
+
+    [Fact]
+    public async Task MissingPolicy_Enforce_RunsATakeWithinThePageSize_AndLogsTheErrorOnce()
+    {
+        _options.Mode = "enforce";
+        using var logs = new RecordingLoggerProvider();
+        var paging = PagingWithoutPolicy(5, logs);
+
+        for (var i = 0; i < 3; i++)
+        {
+            var result = await paging.ReadAsync(null, 5, RtEntityQueryOptions.Create(), Engine(Entities(12), []),
+                Signal);
+            Assert.Equal(5, result.Items.Count());
+        }
+
+        Assert.Single(Problems(logs));
+    }
+
+    [Fact]
+    public async Task MissingPolicy_UnbindableSection_RawModeEnforce_Refuses()
+    {
+        using var logs = new RecordingLoggerProvider();
+        var paging = PagingWithoutPolicy(5, logs, () => throw new InvalidOperationException("DefaultTake '250.5'"),
+            new Dictionary<string, string?> { ["Mode"] = "Enforce" });
+
+        await Assert.ThrowsAsync<RuntimeReadUnboundedException>(() =>
+            paging.ReadAsync(null, null, RtEntityQueryOptions.Create(), Engine(Entities(12), []), Signal));
+    }
+
+    [Fact]
+    public async Task MissingPolicy_WarnWithCaps_WarnsOnce_AndTheReadIsUnchanged()
+    {
+        _options.DefaultTake = 3;
+        using var logs = new RecordingLoggerProvider();
+        var paging = PagingWithoutPolicy(5, logs);
+
+        for (var i = 0; i < 2; i++)
+        {
+            var result = await paging.ReadAsync(null, null, RtEntityQueryOptions.Create(), Engine(Entities(12), []),
+                Signal);
+            Assert.Equal(12, result.Items.Count());
+        }
+
+        var logged = Assert.Single(Problems(logs));
+        Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Warning, logged.Level);
+    }
+
+    [Fact]
+    public async Task MissingPolicy_WarnWithoutCaps_OrWithoutOptions_ChangesNothing_AndLogsNothing()
+    {
+        using var logs = new RecordingLoggerProvider();
+
+        var withOptions = await PagingWithoutPolicy(5, logs).ReadAsync(null, null, RtEntityQueryOptions.Create(),
+            Engine(Entities(12), []), Signal);
+        var withoutOptions = await new RtReadPaging(() => 5, logs.CreateLogger("x")).ReadAsync(null, null,
+            RtEntityQueryOptions.Create(), Engine(Entities(12), []), Signal);
+
+        Assert.Equal(12, withOptions.Items.Count());
+        Assert.Equal(12, withoutOptions.Items.Count());
+        Assert.Empty(Problems(logs));
+    }
+
+    [Fact]
+    public async Task UnbindableSection_InWarn_NoLongerFailsTheRead_PagesWithTheDefault()
+    {
+        // The bug of AB#10713: PageSize read options.CurrentValue without a catch, so an unbindable section failed
+        // every node read, also in Warn. Now the page size is the default 1000 and the read returns everything.
+        var monitor = FakeItEasy.A.Fake<Microsoft.Extensions.Options.IOptionsMonitor<RuntimeReadGuardOptions>>();
+        FakeItEasy.A.CallTo(() => monitor.CurrentValue)
+            .Throws(_ => new InvalidOperationException("Failed to convert configuration value 'abc'"));
+        var paging = new RtReadPaging(monitor, NullLogger<RtReadPaging>.Instance,
+            RuntimeReadCapPolicy.Create(() => monitor.CurrentValue, NullLogger.Instance, _meters));
+        var all = Entities(2500);
+        var calls = new List<(int? Skip, int? Take)>();
+
+        Assert.Equal(RuntimeReadGuardOptions.DefaultMaxTake, paging.PageSize);
+        var result = await paging.ReadAsync(null, null, RtEntityQueryOptions.Create(), Engine(all, calls), Signal);
+
+        Assert.Equal(2500, result.Items.Count());
+        Assert.Equal([(0, 1000), (1000, 1000), (2000, 1000)], calls);
     }
 
     private sealed class TestMeterFactory : IMeterFactory

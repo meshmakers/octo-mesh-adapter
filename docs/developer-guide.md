@@ -2595,9 +2595,20 @@ A pipeline runs with system rights and reads the repository directly, so the Gra
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
 | `Mode` | text | `Warn` | `Off`, `Warn` or `Enforce` (AB#8911: `Enforce` refuses a capped node read without `take` and without `DefaultTake`, or with a `take` above `MaxResultTake` - else above `MaxTake` - with `RUNTIME_READ_UNBOUNDED`; every other read is reported as in `Warn`). `Warn`: a node that reads runtime entities without `take` or with a `take` above `MaxTake` logs one warning (event 41001, "Unbounded runtime-entity read") per execution and node and counts `octo.engine.runtime_read.unbounded` (labels `tenant`, `ck_type`, `node_type`, `mode`). `Off` logs and counts nothing. Any other value is logged once (event 41002) and treated as `Warn`. The guard itself never changes a read; only `DefaultTake` / `MaxResultTake` do (env `OCTO_RUNTIMEREADGUARD__MODE`) |
-| `MaxTake` | int | `1000` | Largest `take` that counts as bounded; `int.MaxValue` is unbounded (env `OCTO_RUNTIMEREADGUARD__MAXTAKE`); helm fails the render for a `runtimeReadGuard.maxTake` that is not a whole number of at least 1 |
-| `DefaultTake` | int | unset | AB#8911: take of a capped node read without `take`; the result may be incomplete and warning 41003 says so. Unset keeps the whole result (env `OCTO_RUNTIMEREADGUARD__DEFAULTTAKE`, rendered only when set) |
+| `MaxTake` | int | `1000` | Largest `take` that counts as bounded; `int.MaxValue` is unbounded (env `OCTO_RUNTIMEREADGUARD__MAXTAKE`); helm fails the render for a `runtimeReadGuard.maxTake` that is not a whole number from 1 to 2147483647 (AB#10713: also a fractional value or one above Int32) |
+| `DefaultTake` | int | unset | AB#8911: take of a capped node read without `take`; the result may be incomplete and warning 41003 says so. Unset keeps the whole result (env `OCTO_RUNTIMEREADGUARD__DEFAULTTAKE`, rendered only when set). AB#10713: never above the effective maximum (`MaxResultTake`, else in `Enforce` `MaxTake`): with `Enforce`, `MaxTake` 1000 and `DefaultTake` 2000 an omitted take reads at most 1000; a larger value is logged at startup (warning 41002) |
 | `MaxResultTake` | int | unset | AB#8911: largest `take` of a capped node read; a higher `take` is cut in `Warn` (warning 41003) and refused in `Enforce`. In `Warn` a read without `take` is cut only by `DefaultTake`; under `targetTenants` the limit applies per tenant. Not `MaxTake`, which stays the guard's bound and the page size (env `OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE`, rendered only when set) |
+
+**Configuration errors (AB#10713).** The chart refuses every `runtimeReadGuard` number that is not a whole number from
+1 to 2147483647 (a fractional `250.5`, a value above Int32, text) when it renders. Should such a value still reach the
+adapter (a hand-written environment variable, a hot reload), the section cannot be bound: in `Enforce` the node reads
+fail closed (no `DefaultTake`, no `MaxResultTake`, limit the raw `MaxTake` up to 1000, else 1000; error 41002) and the
+adapter keeps running; in `Off`/`Warn` the guard runs as `Warn` and the reads stay unchanged - paging uses the default
+page size 1000 instead of failing every node read (before AB#10713 an unbindable section failed every paged node read,
+also in `Warn`). A host that configures `Enforce` without registering the read cap (`AddRuntimeReadGuard`) refuses node
+reads without take or above the page size (`RUNTIME_READ_UNBOUNDED`, error event 41102
+`MeshAdapter.RuntimeReadCapPolicyMissing`, once); configured caps in `Warn` without the policy log 41102 once as a
+warning. Details: octo-construction-kit-engine-mongodb `docs/runtime-read-guard.md`.
 
 **Read cap (AB#8911).** Capped node reads: `GetRtEntitiesByType@1` (by type, per tenant under `targetTenants`) and
 `GetQueryById@1` (simple runtime queries). `RtReadPaging` asks the engine's

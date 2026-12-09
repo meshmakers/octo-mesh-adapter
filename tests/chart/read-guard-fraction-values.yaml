@@ -1,0 +1,5 @@
+# AB#10713 — a fractional read cap in a values file (float64 in Helm): the render must fail instead of cutting it to
+# 250. Rendered on top of dedicated-values.yaml by test-chart.sh.
+runtimeReadGuard:
+  mode: Enforce
+  defaultTake: 250.5

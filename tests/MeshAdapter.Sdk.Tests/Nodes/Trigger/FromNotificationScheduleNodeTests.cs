@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using FakeItEasy;
+using MeshAdapter.Sdk.Tests.Helpers;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
@@ -112,6 +113,37 @@ public class FromNotificationScheduleNodeTests
         await new FromNotificationScheduleNode(_eventHubControl).StartAsync(_triggerContext);
         await _consumer!(new NotificationScheduleTick("EcFinal", "670000000000000000009999", Guid.NewGuid(),
             DateTime.UtcNow));
+    }
+
+    [Fact]
+    public async Task Tick_AnOrdinaryFailure_IsLoggedAsAWarningOfTheTriggerNode()
+    {
+        A.CallTo(() => _triggerContext.ExecuteAsync(A<ExecutePipelineOptions>._, A<object?>._))
+            .ThrowsAsync(new InvalidOperationException("boom"));
+
+        await new FromNotificationScheduleNode(_eventHubControl).StartAsync(_triggerContext);
+        await _consumer!(new NotificationScheduleTick("EcFinal", "670000000000000000009999", Guid.NewGuid(),
+            DateTime.UtcNow));
+
+        A.CallTo(_triggerContext.NodeContext)
+            .Where(call => call.Method.Name == nameof(INodeContext.Warning))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task Tick_ExecutionFailedOnPurpose_LogsNothingOnTheTriggerNode()
+    {
+        var failedOnPurpose = await FailedOnPurposeRuns.CreateExceptionAsync();
+        A.CallTo(() => _triggerContext.ExecuteAsync(A<ExecutePipelineOptions>._, A<object?>._))
+            .ThrowsAsync(failedOnPurpose);
+
+        await new FromNotificationScheduleNode(_eventHubControl).StartAsync(_triggerContext);
+        await _consumer!(new NotificationScheduleTick("EcFinal", "670000000000000000009999", Guid.NewGuid(),
+            DateTime.UtcNow));
+
+        A.CallTo(_triggerContext.NodeContext)
+            .Where(call => call.Method.Name == nameof(INodeContext.Warning) || call.Method.Name == nameof(INodeContext.Error))
+            .MustNotHaveHappened();
     }
 
     [Theory]

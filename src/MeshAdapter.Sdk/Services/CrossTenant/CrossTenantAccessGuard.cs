@@ -151,7 +151,8 @@ internal sealed class CrossTenantAccessGuard : ICrossTenantAccessGuard
             // A verified caller is proven with the caller's own token. Without one there is nothing to exchange, and
             // falling back to the service account would elevate the node beyond the caller's rights.
             kind = CrossTenantSubjectKind.User;
-            sourceIdentity = RtSecurityContext.ForUser(request.Caller.SubjectId, request.Caller.Roles);
+            sourceIdentity = RtSecurityContext.ForUser(request.Caller.SubjectId, request.Caller.Roles)
+                .WithClientId(request.Caller.ClientId);
             if (string.IsNullOrWhiteSpace(request.CallerAccessToken))
             {
                 throw Refuse(CrossTenantRefusalReason.IdentityNotProvable);

@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Runtime.Contracts;
 using System.Text.Json.Nodes;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
@@ -125,8 +126,8 @@ internal sealed class LeasedPipelineWorkItem(
         if (options.VerifiedPrincipal is not null && string.IsNullOrEmpty(options.CallerAccessToken))
         {
             logger.LogInformation(
-                "Leased execution '{PipelineExecutionId}' runs as '{Subject}' without a delegation token",
-                pipelineExecutionId, options.VerifiedPrincipal.SubjectId);
+                "Leased execution '{PipelineExecutionId}' runs as the verified caller of client '{ClientId}' without a delegation token",
+                pipelineExecutionId, RtLoggableCaller.ClientName(options.VerifiedPrincipal.ClientId));
         }
 
         logger.LogInformation(
@@ -159,7 +160,7 @@ internal sealed class LeasedPipelineWorkItem(
         }
         catch (Exception e)
         {
-            logger.LogError(e,
+            logger.LogPipelineRunFailure(e,
                 "Leased pipeline {PipelineRtEntityId} of tenant '{TenantId}' failed in execution "
                 + "'{PipelineExecutionId}'",
                 registration.PipelineRtEntityId, tenantId, pipelineExecutionId);
@@ -167,7 +168,11 @@ internal sealed class LeasedPipelineWorkItem(
             // and an exception escaping here would be reported as a lease failure with no pipeline in it.
             // AB#8037: an unacknowledged write travels as a structured kind (METHOD_OUTCOME_UNKNOWN for a
             // pipeline method), never as a marker in the message.
-            return LeaseWorkOutcome.Failed(e.Message, PipelineExecutionFailureKinds.Of(e));
+            // The output set before the failure travels with it, as a dedicated adapter reports it.
+            return LeaseWorkOutcome.Failed(e.Message, PipelineExecutionFailureKinds.Of(e)) with
+            {
+                OutputData = ReadOutputData(etlContext)
+            };
         }
     }
 

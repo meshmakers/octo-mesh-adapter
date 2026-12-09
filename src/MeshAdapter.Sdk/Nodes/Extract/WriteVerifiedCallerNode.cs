@@ -41,7 +41,7 @@ public class WriteVerifiedCallerNode(NodeDelegate next, IMeshEtlContext etlConte
             }
 
             dataContext.Set(c.TargetPath, obj, c.DocumentMode, c.TargetValueKind, c.TargetValueWriteMode);
-            nodeContext.Info($"WriteVerifiedCaller: wrote verified caller '{caller.SubjectId}' to {c.TargetPath}");
+            nodeContext.Info($"WriteVerifiedCaller: wrote the verified caller to {c.TargetPath}");
         }
         else
         {

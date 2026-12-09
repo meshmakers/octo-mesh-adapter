@@ -339,8 +339,9 @@
   value: {{ .Values.serviceTokenEnforcement | default "Enforce" | quote }}
 {{/*
   AB#9824 — runtime read guard of the pipeline nodes: Warn logs and counts unbounded
-  runtime-entity reads (no take or take above maxTake), Off does nothing. Never changes
-  a read. Always rendered so the mode is readable in `kubectl describe pod`.
+  runtime-entity reads (no take or take above maxTake), Off does nothing. Without the caps
+  of AB#8911 (below) it never changes a read; Enforce (AB#8911) refuses a capped node read
+  above its limit. Always rendered so the mode is readable in `kubectl describe pod`.
 */}}
 {{- $readGuard := .Values.runtimeReadGuard | default dict }}
 {{- /* An unquoted `mode: Off` in a values file is the YAML 1.1 bool false: render it as Off (true as Warn) instead of letting `default` turn it into Warn. */}}
@@ -363,6 +364,25 @@
 {{- /* Helm reads the numbers of a values file as float64 (1000000 would render as 1e+06): render an integer. */}}
 - name: OCTO_RUNTIMEREADGUARD__MAXTAKE
   value: {{ $readGuardMaxTake | int64 | quote }}
+{{- /*
+  AB#8911 - the read cap of the node reads with a take (GetRtEntitiesByType@1, GetQueryById@1 simple queries; not
+  GetRtEntitiesByWellKnownName@1): defaultTake (take of a read without take) and maxResultTake (largest take of a
+  node read; Warn cuts, Enforce refuses with RUNTIME_READ_UNBOUNDED). Rendered only when set, so an adapter without
+  them keeps every result; anything that is not a whole number of at least 1 fails the render.
+*/}}
+{{- range $key, $env := dict "defaultTake" "OCTO_RUNTIMEREADGUARD__DEFAULTTAKE" "maxResultTake" "OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE" }}
+{{- if and (hasKey $readGuard $key) (not (kindIs "invalid" (get $readGuard $key))) }}
+{{- $cap := get $readGuard $key }}
+{{- if or (kindIs "bool" $cap) (kindIs "map" $cap) (kindIs "slice" $cap) (and (kindIs "string" $cap) (not (regexMatch "^[0-9]+$" $cap))) }}
+{{- fail (printf "runtimeReadGuard.%s must be a whole number of at least 1, got '%v'" $key $cap) }}
+{{- end }}
+{{- if lt (int64 $cap) 1 }}
+{{- fail (printf "runtimeReadGuard.%s must be a whole number of at least 1, got '%v'" $key $cap) }}
+{{- end }}
+- name: {{ $env }}
+  value: {{ $cap | int64 | quote }}
+{{- end }}
+{{- end }}
 {{- /*
   AB#10093 - mode of the runtime engine's default writer rule (octo-construction-kit-engine,
   DataPermissions:DefaultWriters:Mode): a caller without a role of the type's writer set may not write an

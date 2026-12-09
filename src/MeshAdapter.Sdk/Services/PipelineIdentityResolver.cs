@@ -153,9 +153,11 @@ internal sealed class PipelineIdentityResolver : IPipelineIdentityResolver
         if (_verifiedPrincipal != null)
         {
             _logger.LogDebug(
-                "[{TenantId}] Pipeline execution acts as the verified caller '{SubjectId}' with {RoleCount} role(s)",
-                _tenantId, _verifiedPrincipal.SubjectId, _verifiedPrincipal.Roles.Count);
-            return RtSecurityContext.ForUser(_verifiedPrincipal.SubjectId, _verifiedPrincipal.Roles);
+                "[{TenantId}] Pipeline execution acts as the verified caller of client '{ClientId}' with {RoleCount} role(s)",
+                _tenantId, RtLoggableCaller.ClientName(_verifiedPrincipal.ClientId), _verifiedPrincipal.Roles.Count);
+            // The client id names the caller in the engine's write-guard log lines (never the sub).
+            return RtSecurityContext.ForUser(_verifiedPrincipal.SubjectId, _verifiedPrincipal.Roles)
+                .WithClientId(_verifiedPrincipal.ClientId);
         }
 
         // No caller: the effective identity IS the service account (or the system context when none is
@@ -206,7 +208,7 @@ internal sealed class PipelineIdentityResolver : IPipelineIdentityResolver
                 _tenantId, credentials.ClientId);
         }
 
-        return RtSecurityContext.ForUser(identity.SubjectId, identity.Roles);
+        return RtSecurityContext.ForUser(identity.SubjectId, identity.Roles).WithClientId(identity.ClientId);
     }
 
     private ServiceAccountCredentials? TryReadServiceAccountCredentials() =>

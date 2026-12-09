@@ -173,7 +173,8 @@ public class MeshEtlContext : DefaultEtlContext, IMeshEtlContext
         // one there is nothing left but the system context.
         return ValueTask.FromResult(VerifiedPrincipal == null
             ? RtSecurityContext.System
-            : RtSecurityContext.ForUser(VerifiedPrincipal.SubjectId, VerifiedPrincipal.Roles));
+            : RtSecurityContext.ForUser(VerifiedPrincipal.SubjectId, VerifiedPrincipal.Roles)
+                .WithClientId(VerifiedPrincipal.ClientId));
     }
 
     /// <inheritdoc />

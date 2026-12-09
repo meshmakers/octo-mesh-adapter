@@ -42,6 +42,58 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   the provider refuses what it does not accept. Prompt templates and `AnthropicAiQuery@1` keep 0.0 to 1.0
   (`LlmQueryOptions.MaxTemperature`).
 
+### Added
+
+- AB#8911 (Feature AB#8793): operators can cap the runtime reads of `GetRtEntitiesByType@1` (by type, also per tenant
+  under `targetTenants`) and `GetQueryById@1` (simple runtime queries). Configuration
+  `RuntimeReadGuard`: `Mode` `Off` | `Warn` | `Enforce`, new `DefaultTake` and `MaxResultTake` (helm
+  `runtimeReadGuard.defaultTake` / `runtimeReadGuard.maxResultTake`, rendered as `OCTO_RUNTIMEREADGUARD__DEFAULTTAKE` /
+  `__MAXRESULTTAKE` only when set; a value that is not a whole number of at least 1 fails the render). Shipped defaults
+  are unchanged (`Warn`, no caps): every result stays complete. With `DefaultTake` a read without take uses it; with
+  `MaxResultTake` a higher take is cut in `Warn`; both log warning 41003 once per execution and node and count
+  `octo.engine.runtime_read.unbounded` with `mode=capped`. In `Enforce` a read without take (and without
+  `DefaultTake`) or above `MaxResultTake` (else `MaxTake`) fails the node with `RUNTIME_READ_UNBOUNDED` (node type,
+  path, CK type, take, limit) before anything is read, counted with `mode=enforce`. The cap is decided before paging,
+  so pages never sum beyond it. Not capped: `GetRtEntitiesByWellKnownName@1` (bounded by the names it resolves; a cut
+  result would turn existing names into insert operations), interface reads, aggregation queries,
+  `GetAssociationTargets@1` (no take option) and internal reads of other nodes. `MaxResultTake` is a new name on purpose: `MaxTake` stays the guard's
+  bound and page size, which the chart renders on every cluster. Rollout: Warn everywhere, caps per environment after
+  the affected pipelines (information event 41101 names the node reads above `MaxTake`) got an explicit take, Enforce last; each a separate values change. Needs
+  octo-construction-kit-engine-mongodb with `RuntimeReadCapPolicy`. Tests: `RtReadPagingCapTests`,
+  `tests/chart/test-chart.sh`.
+
+### Fixed
+
+- AB#10031 Fix: the LLM golden-request unit tests pass on Windows, and the default `JsonFormatSample` of
+  `AnthropicAiQuery@1` has `\n` line ends on every build host. A raw string literal takes the line ends of the source
+  file, and a Windows checkout with `core.autocrlf` makes them `\r\n`. In the tests, the multi-line `JsonFormatSample` and
+  `JsonSchema` of `AnthropicAiQueryGoldenScenario` therefore grew the request bodies by 6 and 16 bytes. They are now
+  normalised to `\n`, as a pipeline configuration read from YAML always is. In the product, the node's default sample
+  (used when a pipeline sets none) is normalised the same way, so a build from a Windows checkout sends the same prompt
+  bytes as the Linux build. The CI packages are unchanged. Test: `AnthropicAiQueryConfigurationTests`. `.gitattributes`
+  pins the recorded golden files to LF. The byte-exact comparison is unchanged.
+
+- AB#10636 Fix (security): no adapter log line names a subject (`sub`) any more: the leased execution of a verified
+  caller names its client id, the channel caller binder and the e-mail, EntraID and phone directories name the trust and
+  role count only, the subject lookup no longer names an unresolved id, the service-account identity line drops the
+  subject, the cross-tenant proof request's text names the client instead of the subject, and the pipeline node
+  messages of `ResolveNotificationChannel@1` and `WriteVerifiedCaller@1` no longer name the user's id. The notification
+  nodes name a recipient by e-mail, user name or `preference <rtId>`, never the subject id (also the "recipient no
+  longer exists" error, which now reads "The user of recipient '<preference rtId>' …"); `PrepareNotification@1` and
+  the takeover warning and event of `CommitNotificationState@1` share one label (`PrepareNotificationNode.RecipientLabel`),
+  so one recipient has one name. The preferred-channel resolver names only the binding id (a user's runtime id is its
+  subject), and a failed event write no longer logs the event text. Tests: `NoSubjectLogLineTests`,
+  `NoSubjectNodeMessageTests` (every `ResolveNotificationChannel@1` message, `WriteVerifiedCaller@1`, the
+  `CommitNotificationState@1` takeover), `ServiceAccountTokenServiceTests` (identity line),
+  `LeasedPipelineWorkItemFailureKindTests`, `NotificationEngineNodesIntegrationTests`.
+- **AB#10592** (security) — pipeline sessions carry the client id of the acting token: a verified bearer
+  caller's (`VerifiedPrincipal.ClientId`, set by `FromHttpRequest`), the service account's
+  (`ServiceAccountIdentity.ClientId`) and the cross-tenant proofs'. The engine's write-guard log lines name the client,
+  never the `sub`; the resolver's debug line and the `FromHttpRequest` authorization lines (allowed / denied) name the
+  token kind and client instead of the subject, with sanitized role names (the tenant's event store keeps the subject).
+  `ServiceAccountIdentity.ClientId` is an init-only member, so the record's constructor stays binary compatible. Callers
+  resolved without a token (directory channels, `FromExecutePipelineCommand`) name `none`.
+
 ### Security
 
 - AB#10577: the chart renders the mode of the engine's per-type writer sets as
@@ -93,6 +145,14 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Added
 
+- AB#9941: a run the SDK node `Fail@1` ends on purpose is an expected outcome here too: the adapter logs the
+  orchestrator's one warning line with node path and message and nothing at error level. The trigger context,
+  `HttpRequestService`, both HTTP triggers, the leased run and every trigger that logs a failed run go through the SDK's
+  `PipelineRunFailureLogging`. The execution is still reported `Failed` with the message, an HTTP route still answers
+  500 with it in `errorMessage`, and a leased run still releases with it and the failure kind `Failed`.
+  A leased run also keeps the `OutputData` set before the failure, as a dedicated adapter does. `FromSignal@1` and
+  `FromMicrosoftGraph@1` count such a batch as processed (no error status line, no 30 s error back-off), and
+  `FromTeamsBot@1` reports `last activity failed on purpose: <message>` instead of an error line.
 - `DeployPipeline@1` deploys through the CK method `System.Communication/Pipeline.Deploy-1` when the adapter knows its
   asset repository (`Adapter:AssetRepositoryServicesUri`, chart value `assetRepositoryServiceUri`, AB#9563); without it
   the REST call stays exactly as before (per adapter, no global flag; one INFO line at startup names the path). A

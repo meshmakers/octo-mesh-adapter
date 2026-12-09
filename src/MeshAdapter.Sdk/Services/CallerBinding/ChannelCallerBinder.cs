@@ -45,8 +45,8 @@ internal sealed class ChannelCallerBinder(
         {
             case CallerBindingOutcome.UseResolvedCaller:
                 logger.LogDebug(
-                    "[{TenantId}] Channel trigger runs as resolved caller '{SubjectId}' (trust {Trust}, mode {Mode})",
-                    tenantId, resolved!.Principal.SubjectId, resolved.EffectiveTrust, mode);
+                    "[{TenantId}] Channel trigger runs as the resolved caller with {RoleCount} role(s) (trust {Trust}, mode {Mode})",
+                    tenantId, resolved!.Principal.Roles.Count, resolved.EffectiveTrust, mode);
                 return ChannelBindingResult.Caller(resolved.Principal, resolved.EffectiveTrust);
 
             case CallerBindingOutcome.Reject:

@@ -161,7 +161,9 @@ public class NotificationEngineNodesIntegrationTests(NotificationEngineFixture f
         tick.Failure.Should().BeNull();
         var warning = h.Events.All.Should().ContainSingle().Subject;
         warning.Level.Should().Be(RtEventLevelsEnum.Warning);
-        warning.Message.Should().Contain("user-a").And.Contain("another run took over");
+        // Without a looked-up recipient the warning names the preference, never the subject (AB#10636).
+        warning.Message.Should().Contain($"preference {preference}").And.Contain("another run took over")
+            .And.NotContain("user-a");
     }
 
     [Fact]
@@ -581,7 +583,9 @@ public class NotificationEngineNodesIntegrationTests(NotificationEngineFixture f
         var tick = await h.TickAsync(preference);
 
         tick.Sent.Should().BeFalse();
-        tick.Failure!.Message.Should().Contain("The user 'user-gone' of a recipient").And.Contain("no longer exists. Delete the recipient.");
+        tick.Failure!.Message.Should().Contain($"The user of recipient '{preference}'").And.Contain("no longer exists. Delete the recipient.");
+        // The message reaches log lines and events: it never names the user's subject id.
+        tick.Failure!.Message.Should().NotContain("user-gone");
         var state = (await h.StateOfAsync(preference))!;
         state.LastError.Should().Contain("no longer exists");
         state.RunningSince.Should().BeNull();

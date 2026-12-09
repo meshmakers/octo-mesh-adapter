@@ -44,7 +44,7 @@ internal class FromHttpRequestNode(ILogger<FromHttpRequestNode> logger, IHttpReq
             }
             catch (Exception e)
             {
-                logger.LogError(e, "Failed to execute pipeline");
+                logger.LogPipelineRunFailure(e, "Failed to execute pipeline");
 
                 // Ensure we return an error response
                 throw;

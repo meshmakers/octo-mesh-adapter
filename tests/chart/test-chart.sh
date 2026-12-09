@@ -140,6 +140,29 @@ for bad in abc 0 -5 true; do
 done
 read_guard_null="$(render dedicated -f "$here/dedicated-values.yaml" --set runtimeReadGuard.maxTake=null)"
 expect_env "dedicated (read guard maxTake null)" "$read_guard_null" OCTO_RUNTIMEREADGUARD__MAXTAKE 1000
+# AB#8911 - the read caps are rendered only when set (default: no cap on any adapter); Enforce renders as given;
+# a cap that is not a whole number of at least 1 fails the render.
+for label in member dedicated; do
+  [[ "$label" == member ]] && out="$member_operator" || out="$dedicated"
+  expect_absent "$label (read cap default)" "$out" "OCTO_RUNTIMEREADGUARD__DEFAULTTAKE"
+  expect_absent "$label (read cap default)" "$out" "OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE"
+done
+read_cap="$(render dedicated -f "$here/dedicated-values.yaml" --set runtimeReadGuard.mode=Enforce \
+  --set runtimeReadGuard.defaultTake=250 --set runtimeReadGuard.maxResultTake=100000)"
+expect_env "dedicated (read cap)" "$read_cap" OCTO_RUNTIMEREADGUARD__MODE Enforce
+expect_env "dedicated (read cap)" "$read_cap" OCTO_RUNTIMEREADGUARD__DEFAULTTAKE 250
+expect_env "dedicated (read cap)" "$read_cap" OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE 100000
+read_cap_null="$(render dedicated -f "$here/dedicated-values.yaml" --set runtimeReadGuard.defaultTake=null)"
+expect_absent "dedicated (read cap null)" "$read_cap_null" "OCTO_RUNTIMEREADGUARD__DEFAULTTAKE"
+for key in defaultTake maxResultTake; do
+  for bad in abc 0 -5 true; do
+    if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "runtimeReadGuard.$key=$bad" >/dev/null 2>&1; then
+      fail "read cap $key=$bad: the render must fail"
+    else
+      pass
+    fi
+  done
+done
 
 # AB#10093 - default writer mode of the runtime engine: AuditOnly by default for every adapter (also a pool member),
 # the operator's projection or a ValueOverride renders as given, anything else fails the render.

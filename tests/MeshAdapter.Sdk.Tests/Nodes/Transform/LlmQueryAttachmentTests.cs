@@ -437,11 +437,20 @@ public class LlmQueryAttachmentTests
 
     private const string EchoMarker = "ECHOED-REQUEST-CONTENT-7f3a";
 
+    /// <summary>
+    ///     An HTTP 400 of the endpoint whose request schema check refuses the type of a content part; the message
+    ///     names only the JSON path and the allowed values, not the file, the PDF or a content type.
+    /// </summary>
+    private static Func<HttpResponseMessage> SchemaBadRequest() => BadRequest(
+        "'messages.0' : the following must hold [('messages.0.content.0.type' : value must be one of " +
+        $"['text', 'image_url', 'document'])] {EchoMarker}");
+
     [Theory]
     [InlineData("Invalid content type. file is not supported by this model.")]
     [InlineData("Unknown part type: file")]
     [InlineData("This model does not support PDF input.")]
-    public async Task LlmQueryWithOpenAiCompatible_AnEndpointThatRefusesThePdf_FailsSayingSo_WithoutTheBody(
+    [InlineData("The model gpt-unknown does not exist.")]
+    public async Task LlmQueryWithOpenAiCompatible_ABadRequestToARequestWithAPdf_FailsSayingSo_WithoutTheBody(
         string refusal)
     {
         var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(1));
@@ -451,36 +460,60 @@ public class LlmQueryAttachmentTests
         var error = await Assert.ThrowsAnyAsync<Exception>(() => scenario.RunLlmQueryAsync(config));
 
         Assert.Single(scenario.ProviderBodies);
-        Assert.Contains("does not accept PDF files", error.Message);
-        Assert.Contains("llm.example.test", error.Message);
-        Assert.Contains("allowPdfAttachments", error.Message);
-        Assert.DoesNotContain(EchoMarker, error.Message);
+        AssertPdfRefusal(error.Message);
         Assert.DoesNotContain(refusal, error.Message);
     }
 
     [Fact]
-    public async Task LlmQueryWithOpenAiCompatible_AnotherBadRequestWithAPdf_KeepsTheProviderAnswer()
+    public async Task LlmQueryWithOpenAiCompatible_ASchemaCheckThatRefusesTheFilePartType_FailsSayingSo()
     {
         var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(1));
         var (scenario, config) = OpenAiWithPdfs(new JsonObject { ["scan"] = pdf }, ["$.upload.scan"]);
-        scenario.ProviderFailure = BadRequest("The model gpt-unknown does not exist.");
+        scenario.ProviderFailure = SchemaBadRequest();
 
         var error = await Assert.ThrowsAnyAsync<Exception>(() => scenario.RunLlmQueryAsync(config));
 
-        Assert.DoesNotContain("does not accept PDF files", error.Message);
-        Assert.Contains("The model gpt-unknown does not exist.", error.Message);
+        Assert.Single(scenario.ProviderBodies);
+        AssertPdfRefusal(error.Message);
+        Assert.DoesNotContain("image_url", error.Message);
     }
 
     [Fact]
-    public async Task LlmQueryWithOpenAiCompatible_ABadRequestNamingAFile_WithoutAPdf_IsNoPdfRefusal()
+    public async Task LlmQueryWithOpenAiCompatible_AContextWindowBadRequestWithAPdf_KeepsItsOwnMessage()
     {
-        var (scenario, config) = OpenAiWithPdfs(new JsonObject { ["photo"] = PngBase64 }, ["$.upload.photo"]);
-        scenario.ProviderFailure = BadRequest("Invalid content type: file.");
+        var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(1));
+        var (scenario, config) = OpenAiWithPdfs(new JsonObject { ["scan"] = pdf }, ["$.upload.scan"]);
+        scenario.ProviderFailure = BadRequest(
+            "This model's maximum context length is 8192 tokens. However, your messages resulted in 9000 tokens.");
 
         var error = await Assert.ThrowsAnyAsync<Exception>(() => scenario.RunLlmQueryAsync(config));
 
-        Assert.DoesNotContain("does not accept PDF files", error.Message);
-        Assert.Contains("Invalid content type: file.", error.Message);
+        Assert.DoesNotContain("PDF", error.Message);
+        Assert.Contains("exceeds the model's context window", error.Message);
+    }
+
+    [Theory]
+    [InlineData("Invalid content type: file.")]
+    [InlineData(null)]
+    public async Task LlmQueryWithOpenAiCompatible_ABadRequestWithoutAPdf_KeepsTheProviderAnswer(string? refusal)
+    {
+        var (scenario, config) = OpenAiWithPdfs(new JsonObject { ["photo"] = PngBase64 }, ["$.upload.photo"]);
+        scenario.ProviderFailure = refusal == null ? SchemaBadRequest() : BadRequest(refusal);
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => scenario.RunLlmQueryAsync(config));
+
+        Assert.DoesNotContain("PDF", error.Message);
+        Assert.Contains("Provider API error (HTTP 400 BadRequest).", error.Message);
+        Assert.Contains(refusal ?? "value must be one of", error.Message);
+    }
+
+    private static void AssertPdfRefusal(string message)
+    {
+        Assert.Contains("refused the request with a PDF attachment (HTTP 400)", message);
+        Assert.Contains("probably does not accept PDF files", message);
+        Assert.Contains("llm.example.test", message);
+        Assert.Contains("allowPdfAttachments", message);
+        Assert.DoesNotContain(EchoMarker, message);
     }
 
     [Fact]

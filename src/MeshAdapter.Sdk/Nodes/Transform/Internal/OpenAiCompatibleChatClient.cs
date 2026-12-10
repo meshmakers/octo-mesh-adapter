@@ -43,8 +43,8 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 ///         arguments as the model wrote them.</item>
 ///         <item>A failure is thrown as <see cref="HttpRequestException" /> with a cause-first text and the raw
 ///         answer, or as <see cref="LlmSamplingRejectedException" /> when an HTTP 400 refuses a temperature that
-///         was sent. An HTTP 400 that refuses a PDF that was sent says the endpoint does not accept PDF files,
-///         without the answer's body (<see cref="IsPdfRefusal" />). A request over the network timeout is an <see cref="HttpRequestException" /> with
+///         was sent. Any other HTTP 400 to a request with a PDF says the endpoint probably does not accept PDF
+///         files, without the answer's body (<see cref="IsPdfRefusal" />). A request over the network timeout is an <see cref="HttpRequestException" /> with
 ///         <see cref="BuildTimeoutMessage" />, not the library's cancellation; a cancellation of the caller stays
 ///         one. The library's exception is not kept as inner exception.</item>
 ///         <item>The exact temperature of the engine (<see cref="LlmQueryEngine.ExactTemperatureProperty" />) is
@@ -435,33 +435,28 @@ internal sealed class OpenAiCompatibleChatClient(
     }
 
     /// <summary>
-    ///     Words of an HTTP 400 that refuses a file part: the endpoint names the file, the PDF or a content type it
-    ///     does not take (OpenAI: <c>Invalid content type</c>, vLLM: <c>Unknown part type: file</c>, Ollama and others:
-    ///     <c>unsupported content type 'file'</c>).
-    /// </summary>
-    internal static readonly string[] PdfRefusalWords =
-        ["file", "pdf", "content type", "content_type", "media type", "media_type", "mime", "part type"];
-
-    /// <summary>
-    ///     An HTTP 400 to a request with a PDF that names the file or a content type (<see cref="PdfRefusalWords" />)
-    ///     and is neither an input over the context window nor a refused temperature, which keep their own messages.
+    ///     An HTTP 400 to a request with a PDF is taken as a refusal of the PDF, unless it is an input over the
+    ///     context window or a refused temperature, which keep their own messages. Endpoints word the refusal too
+    ///     differently to match on it: some name the file or a content type, others only answer that a content
+    ///     part's <c>type</c> is not one of the values their request schema allows.
     /// </summary>
     internal static bool IsPdfRefusal(HttpStatusCode statusCode, string responseBody, bool temperatureSent)
     {
         return statusCode == HttpStatusCode.BadRequest && !IsContextLengthError(responseBody) &&
-               !(temperatureSent && TryReadSamplingRejection(statusCode, responseBody, out _)) &&
-               PdfRefusalWords.Any(word => responseBody.Contains(word, StringComparison.OrdinalIgnoreCase));
+               !(temperatureSent && TryReadSamplingRejection(statusCode, responseBody, out _));
     }
 
     /// <summary>
-    ///     The message of an endpoint that refused the PDF: cause and remedy, never the answer's body (it may
-    ///     quote the request).
+    ///     The message of an endpoint that refused a request with a PDF: cause and remedy, never the answer's body
+    ///     (it may quote the request). It says "probably" because a 400 to a request with a PDF may have another
+    ///     cause.
     /// </summary>
     internal static string BuildPdfRefusedMessage(Uri endpoint)
     {
-        return $"The endpoint at {endpoint.Host} does not accept PDF files (HTTP 400): it refused the PDF attachment " +
-               "sent as a file part. Use an endpoint and model that read PDF files, or switch allowPdfAttachments " +
-               "off and send the pages as images. The endpoint's answer is not shown. Nothing was retried.";
+        return $"The endpoint at {endpoint.Host} refused the request with a PDF attachment (HTTP 400); it probably " +
+               "does not accept PDF files. Remove the PDF, use an endpoint and model that read PDF files, or switch " +
+               "allowPdfAttachments off and send the pages as images. The endpoint's answer is not shown. " +
+               "Nothing was retried.";
     }
 
     private static bool IsContextLengthError(string responseBody)

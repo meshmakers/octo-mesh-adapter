@@ -4,6 +4,16 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Fixed (MCP and LLM error messages)
+
+- AB#10627: `McpToolCall@1` no longer quotes the MCP server's answer in its error when the answer is an HTTP error or
+  carries no JSON-RPC result (the `initialize` handshake included): the message names status, reason, content type
+  and length only, since the body of a wrong endpoint can echo the request. JSON-RPC errors and `isError` tool results
+  keep their message. `LlmQuery@1` already reported a refused handshake this way. Test:
+  `McpToolCallNodeTests.AnAnswerWithoutJsonRpc_IsNamedByStatusTypeAndLength_NeverByItsBody`.
+- AB#10627: `LlmQuery@1` no longer gives the provider-mismatch hint for a 404 whose answer names an unknown model
+  (e.g. a model-name typo against an OpenAI-compatible server); the provider's answer passes unchanged.
+
 ### Added (central key on LlmQuery@1)
 
 - AB#10733: `LlmQuery@1` takes `keySource: Central` (default `Configured`, unchanged), like `AnthropicAiQuery@1`:

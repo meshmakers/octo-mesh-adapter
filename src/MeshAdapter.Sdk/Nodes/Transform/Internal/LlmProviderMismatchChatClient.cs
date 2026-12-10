@@ -10,7 +10,8 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 ///     endpoint's API, the endpoint answers that the path is not there (HTTP 404 or 405). That failure is reported
 ///     with the node option and the endpoint's host, so the author fixes the option instead of the key, and with a
 ///     hint on the path of the Endpoint URL (an OpenAI-compatible endpoint usually ends in /v1). The path itself is
-///     not printed.
+///     not printed. A 404 whose answer says the model is not known (e.g. a typo in the model name against an
+///     OpenAI-compatible server) is no mismatch and passes unchanged, so the provider's own answer names the cause.
 ///     Nothing is retried; every other failure passes unchanged.
 /// </summary>
 internal sealed class LlmProviderMismatchChatClient(IChatClient inner, LlmProvider provider, Uri baseUrl)
@@ -25,11 +26,24 @@ internal sealed class LlmProviderMismatchChatClient(IChatClient inner, LlmProvid
             return await base.GetResponseAsync(messages, options, cancellationToken);
         }
         catch (HttpRequestException ex) when (ex.GetType() == typeof(HttpRequestException) &&
-                                              ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+                                              ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed &&
+                                              !NamesAnUnknownModel(ex.Message))
         {
             throw new HttpRequestException(BuildMessage(provider, baseUrl, ex.StatusCode.Value, ex.Message), ex,
                 ex.StatusCode);
         }
+    }
+
+    /// <summary>
+    ///     Whether a provider's answer says that the model is not known: <c>model_not_found</c> (OpenAI),
+    ///     <c>model "x" not found</c> (Ollama) or a <c>not_found_error</c> naming the model (Anthropic).
+    /// </summary>
+    internal static bool NamesAnUnknownModel(string providerMessage)
+    {
+        return providerMessage.Contains("model", StringComparison.OrdinalIgnoreCase) &&
+               (providerMessage.Contains("not found", StringComparison.OrdinalIgnoreCase) ||
+                providerMessage.Contains("not_found", StringComparison.OrdinalIgnoreCase) ||
+                providerMessage.Contains("does not exist", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

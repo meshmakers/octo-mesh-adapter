@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -24,7 +25,6 @@ internal sealed class McpToolClient(HttpClient httpClient, Uri endpoint, string 
 
     internal const string ProtocolVersion = "2025-03-26";
 
-    private const int MaxQuotedBodyLength = 300;
     private const int MaxQuotedToolErrorLength = 1000;
 
     private string? _sessionId;
@@ -110,17 +110,20 @@ internal sealed class McpToolClient(HttpClient httpClient, Uri endpoint, string 
             throw new McpToolCallException($"MCP error {code} on {what}: {errorMessage}");
         }
 
+        // An answer without a JSON-RPC message is named by status, content type and length only, never by its
+        // body: the body of a wrong endpoint or a gateway can echo the request, its credentials included.
         if (!response.IsSuccessStatusCode)
         {
             throw new McpToolCallException(
-                $"MCP server answered {what} with HTTP {(int)response.StatusCode} {response.ReasonPhrase}" +
-                (string.IsNullOrWhiteSpace(text) ? "." : $": {Excerpt(text, MaxQuotedBodyLength)}"));
+                $"MCP server answered {what} with HTTP {(int)response.StatusCode} {response.ReasonPhrase} " +
+                $"({DescribeBody(response, text)}). Check the server URL and the service account.");
         }
 
         if (message?["result"] is not JsonObject result)
         {
             throw new McpToolCallException(
-                $"MCP server sent no JSON-RPC result for {what}: {Excerpt(text, MaxQuotedBodyLength)}");
+                $"MCP server sent no JSON-RPC result for {what} ({DescribeBody(response, text)}). Check that " +
+                "the server URL is the MCP endpoint.");
         }
 
         return result;
@@ -213,6 +216,15 @@ internal sealed class McpToolClient(HttpClient httpClient, Uri endpoint, string 
         {
             return null;
         }
+    }
+
+    /// <summary>The kind of an answer for an error message: its content type and length, never its text.</summary>
+    private static string DescribeBody(HttpResponseMessage response, string text)
+    {
+        var contentType = response.Content.Headers.ContentType?.MediaType ?? "no content type";
+        return string.IsNullOrEmpty(text)
+            ? $"{contentType}, empty body"
+            : string.Create(CultureInfo.InvariantCulture, $"{contentType}, {text.Length} characters");
     }
 
     /// <summary>

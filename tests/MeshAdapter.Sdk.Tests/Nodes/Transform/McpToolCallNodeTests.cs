@@ -30,6 +30,7 @@ public class McpToolCallNodeTests : NodeTestBase
         public List<(string Method, string? Authorization, string? SessionId, JsonNode? Body)> Requests { get; } = [];
         public Func<JsonNode, HttpResponseMessage>? OnToolsCall { get; set; }
         public HttpStatusCode InitializeStatus { get; set; } = HttpStatusCode.OK;
+        public (string ContentType, string Body)? InitializeBody { get; set; }
         public Action<HttpRequestMessage>? OnRequest { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
@@ -46,7 +47,12 @@ public class McpToolCallNodeTests : NodeTestBase
                 case "initialize":
                     var init = InitializeStatus == HttpStatusCode.OK
                         ? Json(HttpStatusCode.OK, """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"fake","version":"1"}}}""")
-                        : new HttpResponseMessage(InitializeStatus);
+                        : InitializeBody is { } initAnswer
+                            ? new HttpResponseMessage(InitializeStatus)
+                            {
+                                Content = new StringContent(initAnswer.Body, Encoding.UTF8, initAnswer.ContentType)
+                            }
+                            : new HttpResponseMessage(InitializeStatus);
                     init.Headers.Add("Mcp-Session-Id", "session-1");
                     return init;
                 case "notifications/initialized":
@@ -461,6 +467,52 @@ public class McpToolCallNodeTests : NodeTestBase
         Assert.Single(h.Server.Requests);
     }
 
+    private const string BodyMarker = "BODY-MARKER-never-quoted";
+
+    [Theory]
+    [InlineData("initialize", 401, "text/html", "<html>login required " + BodyMarker + "</html>", "HTTP 401")]
+    [InlineData("tools/call", 502, "text/html", "<html>bad gateway " + BodyMarker + "</html>", "HTTP 502")]
+    [InlineData("tools/call", 200, "text/html", "<html>a portal page " + BodyMarker + "</html>", "no JSON-RPC result")]
+    public async Task AnAnswerWithoutJsonRpc_IsNamedByStatusTypeAndLength_NeverByItsBody(string step, int status,
+        string contentType, string body, string named)
+    {
+        foreach (var continueOnError in new[] { false, true })
+        {
+            var h = Prepare(Config() with { ContinueOnError = continueOnError }, arguments: PageArgs());
+            if (step == "initialize")
+            {
+                h.Server.InitializeStatus = (HttpStatusCode)status;
+                h.Server.InitializeBody = (contentType, body);
+            }
+            else
+            {
+                h.Server.OnToolsCall = _ => new HttpResponseMessage((HttpStatusCode)status)
+                {
+                    Content = new StringContent(body, Encoding.UTF8, contentType)
+                };
+            }
+
+            var error = string.Empty;
+            if (continueOnError)
+            {
+                await h.Node.ProcessObjectAsync(h.DataContext, h.NodeContext);
+            }
+            else
+            {
+                error = (await Assert.ThrowsAnyAsync<Exception>(() =>
+                    h.Node.ProcessObjectAsync(h.DataContext, h.NodeContext))).ToString();
+            }
+
+            var logged = string.Join("\n", Fake.GetCalls(h.Logger).SelectMany(call => call.Arguments)
+                .SelectMany(argument => argument is object?[] values ? values : [argument])
+                .Select(argument => argument?.ToString()));
+            var text = error + "\n" + logged;
+            Assert.Contains(named, text);
+            Assert.Contains($"{contentType}, {body.Length} characters", text);
+            Assert.DoesNotContain(BodyMarker, text);
+        }
+    }
+
     [Fact]
     public async Task TheTokenNeverAppearsInTheError_EvenWhenTheServerEchoesIt()
     {
@@ -478,7 +530,7 @@ public class McpToolCallNodeTests : NodeTestBase
     private static readonly string LongToken = "eyJ" + string.Concat(Enumerable.Repeat("LongTokenPart0123456789", 43));
 
     [Fact]
-    public async Task ALongEchoedToken_IsMaskedBeforeTheHttpErrorBodyIsCut()
+    public async Task ALongEchoedToken_InAnHttpErrorBody_NeverReachesTheError()
     {
         var h = Prepare(Config(), token: LongToken, arguments: PageArgs());
         h.Server.OnToolsCall = _ => Json(HttpStatusCode.Unauthorized, $"invalid token: {LongToken}");
@@ -486,7 +538,7 @@ public class McpToolCallNodeTests : NodeTestBase
         var ex = await Assert.ThrowsAnyAsync<Exception>(() => h.Node.ProcessObjectAsync(h.DataContext, h.NodeContext));
 
         Assert.Contains("HTTP 401", ex.Message);
-        Assert.Contains("invalid token: ***", ex.Message);
+        Assert.DoesNotContain("invalid token", ex.ToString());
         Assert.DoesNotContain(LongToken[..20], ex.ToString());
     }
 

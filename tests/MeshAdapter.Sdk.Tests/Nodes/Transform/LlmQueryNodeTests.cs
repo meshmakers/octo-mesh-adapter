@@ -598,6 +598,29 @@ public class LlmQueryNodeTests
         Assert.DoesNotContain(ApiKey, text, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(LlmProvider.OpenAiCompatible,
+        """{"error":{"message":"The model `modl-test` does not exist","type":"invalid_request_error","code":"model_not_found"}}""",
+        "model_not_found")]
+    [InlineData(LlmProvider.Anthropic,
+        """{"type":"error","error":{"type":"not_found_error","message":"model: modl-test"}}""",
+        "model: modl-test")]
+    public async Task AnUnknownModel_Is404WithoutTheProviderMismatchHint_AndKeepsTheProviderAnswer(
+        LlmProvider provider, string answer, string cause)
+    {
+        _aiConfiguration = WithBaseUrl(OpenRouterUrl);
+        _wire.Answers.Enqueue((HttpStatusCode.NotFound, answer));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(Config() with { Provider = provider }));
+
+        Assert.Single(_wire.Requests);
+        var text = ex.ToString();
+        Assert.Contains(cause, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("The node option 'provider'", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("usually ends in /v1", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(ApiKey, text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AnEmptyAnswer_NamesTheModelAndTheProvider_NotClaude()
     {

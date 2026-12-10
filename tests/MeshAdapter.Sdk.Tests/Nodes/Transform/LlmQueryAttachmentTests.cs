@@ -512,7 +512,8 @@ public class LlmQueryAttachmentTests
         Assert.Contains("refused the request with a PDF attachment (HTTP 400)", message);
         Assert.Contains("probably does not accept PDF files", message);
         Assert.Contains("llm.example.test", message);
-        Assert.Contains("allowPdfAttachments", message);
+        Assert.Contains("Remove the PDF or use an endpoint and model that read PDF files.", message);
+        Assert.Contains("The endpoint's answer is not shown.", message);
         Assert.DoesNotContain(EchoMarker, message);
     }
 

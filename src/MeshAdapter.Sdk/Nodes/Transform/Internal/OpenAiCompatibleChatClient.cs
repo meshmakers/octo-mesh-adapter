@@ -454,9 +454,8 @@ internal sealed class OpenAiCompatibleChatClient(
     internal static string BuildPdfRefusedMessage(Uri endpoint)
     {
         return $"The endpoint at {endpoint.Host} refused the request with a PDF attachment (HTTP 400); it probably " +
-               "does not accept PDF files. Remove the PDF, use an endpoint and model that read PDF files, or switch " +
-               "allowPdfAttachments off and send the pages as images. The endpoint's answer is not shown. " +
-               "Nothing was retried.";
+               "does not accept PDF files. Remove the PDF or use an endpoint and model that read PDF files. " +
+               "The endpoint's answer is not shown.";
     }
 
     private static bool IsContextLengthError(string responseBody)

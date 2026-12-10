@@ -495,4 +495,41 @@ public class FileSystemTransitionTests : SessionNodeTestBase
         // The guard runs before the scoped write session is opened; only the SYSTEM root lookup happened.
         A.CallTo(TenantRepository).Where(c => c.Method.Name == "ApplyChangesAsync").MustNotHaveHappened();
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CreateFileSystemUpdate_WithoutRtIdPath_UsesTheItemsRtIdForItemAssociationAndResult(
+        bool generateRtId)
+    {
+        GivenRoots(TypeState.Hit, TypeState.Empty);
+        var insertedRtIds = new List<OctoObjectId>();
+        var associationOrigins = new List<OctoObjectId>();
+        A.CallTo(() => TenantRepository.ApplyChangesAsync(A<IOctoSession>._,
+                A<IReadOnlyList<IEntityUpdateInfo<RtEntity>>>._, A<IReadOnlyList<AssociationUpdateInfo>>._,
+                A<OperationResult>._))
+            .Invokes((IOctoSession _, IReadOnlyList<IEntityUpdateInfo<RtEntity>> entities,
+                IReadOnlyList<AssociationUpdateInfo> associations, OperationResult _) =>
+            {
+                insertedRtIds.AddRange(entities.Select(entity => entity.RtEntity!.RtId));
+                associationOrigins.AddRange(associations.Select(association => association.Origin.RtId));
+            })
+            .Returns(Task.CompletedTask);
+        var config = new CreateFileSystemUpdateNodeConfiguration
+        {
+            Path = "$.content", TargetPath = "$.item", RootFolderWellKnownName = "Documents",
+            FileName = "a.txt", ContentType = "text/plain", ContentLength = 3, GenerateRtId = generateRtId
+        };
+        var (dataContext, nodeContext, next) = PrepareTest(config);
+        SetupGetSimpleValueByPath(dataContext, "$.content", Convert.ToBase64String(Encoding.UTF8.GetBytes("abc")));
+
+        await new CreateFileSystemItemUpdateNode(next, EtlContext,
+            ReplacedCreateTestSupport.LoadedCacheWithoutReplacedTypes()).ProcessObjectAsync(dataContext, nodeContext);
+
+        var insertedRtId = Assert.Single(insertedRtIds);
+        Assert.NotEqual(OctoObjectId.Empty, insertedRtId);
+        Assert.Equal(insertedRtId, Assert.Single(associationOrigins));
+        var itemResult = new DataContextWrites(dataContext).All.Single(write => write.Path == "$.item").Value!;
+        Assert.Equal(insertedRtId, itemResult.GetType().GetProperty("RtId")!.GetValue(itemResult));
+    }
 }

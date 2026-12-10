@@ -409,7 +409,13 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
     public Task RunLlmQueryAsync(AnthropicAiQueryNodeConfiguration config,
         LlmProvider provider = LlmProvider.Anthropic)
     {
-        return RunNodeAsync(ToLlmQuery(config) with { Provider = provider }, "LlmQueryNode",
+        return RunLlmQueryAsync(ToLlmQuery(config) with { Provider = provider });
+    }
+
+    /// <summary>Runs <c>LlmQuery@1</c> with the given configuration on the scripted wire.</summary>
+    public Task RunLlmQueryAsync(LlmQueryNodeConfiguration config)
+    {
+        return RunNodeAsync(config, "LlmQueryNode",
             (etlContext, factory, tokenService) =>
                 new LlmQueryNode(A.Fake<NodeDelegate>(), etlContext, factory, tokenService));
     }

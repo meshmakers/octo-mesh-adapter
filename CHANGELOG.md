@@ -4,6 +4,15 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Added (PDF to OpenAI-compatible endpoints)
+
+- AB#10750: `LlmQuery@1` takes `allowPdfAttachments` (default `false`). With provider `OpenAiCompatible` it sends a PDF
+  attachment as a Chat Completions `file` part (`filename` from the data path, e.g. `upload_scan.pdf`, base64 data);
+  images and PDFs keep their order and `maxPdfPages` applies. Without it a PDF still fails the node before the call,
+  and the message now names the option. An HTTP 400 to a request with a PDF that names the file, the PDF or a content
+  type fails the node with "does not accept PDF files", without the endpoint's answer. Provider `Anthropic` ignores the
+  option. Tests: `LlmQueryAttachmentTests`.
+
 ### Added (central key on LlmQuery@1)
 
 - AB#10733: `LlmQuery@1` takes `keySource: Central` (default `Configured`, unchanged), like `AnthropicAiQuery@1`:

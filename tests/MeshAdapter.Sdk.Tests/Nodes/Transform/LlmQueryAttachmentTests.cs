@@ -338,6 +338,182 @@ public class LlmQueryAttachmentTests
             () => scenario.RunLlmQueryAsync(config, LlmProvider.OpenAiCompatible));
 
         Assert.Contains("'$.upload.scan' is a PDF", message);
+        Assert.Contains("allowPdfAttachments: true", message);
+    }
+
+    /// <summary>
+    ///     <c>LlmQuery@1</c> on an OpenAI-compatible endpoint with <c>allowPdfAttachments</c>, on the attachments of
+    ///     <paramref name="upload" />.
+    /// </summary>
+    private static (AnthropicAiQueryGoldenScenario Scenario, LlmQueryNodeConfiguration Config) OpenAiWithPdfs(
+        JsonObject upload, string[] attachmentPaths, bool allowPdfAttachments = true)
+    {
+        var (scenario, config) = Receipt(upload, attachmentPaths);
+        scenario.UseOpenAiCompatibleEndpoint(AnthropicAiQueryGoldenScenario.OpenAiText(Answer, 900, 20));
+        return (scenario, AnthropicAiQueryGoldenScenario.ToLlmQuery(config) with
+        {
+            Provider = LlmProvider.OpenAiCompatible,
+            AllowPdfAttachments = allowPdfAttachments
+        });
+    }
+
+    private static JsonArray OpenAiUserContent(AnthropicAiQueryGoldenScenario scenario)
+    {
+        var body = JsonNode.Parse(Assert.Single(scenario.ProviderBodies))!;
+        return body["messages"]!.AsArray().Last()!["content"]!.AsArray();
+    }
+
+    private static void AssertFilePart(JsonNode? part, string filename, string base64)
+    {
+        Assert.Equal("file", part!["type"]!.GetValue<string>());
+        Assert.Equal(filename, part["file"]!["filename"]!.GetValue<string>());
+        Assert.Equal("data:application/pdf;base64," + base64, part["file"]!["file_data"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task LlmQueryWithOpenAiCompatible_AndAllowPdfAttachments_SendsThePdfAsFilePart()
+    {
+        var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(1));
+        var (scenario, config) = OpenAiWithPdfs(new JsonObject { ["scan"] = pdf }, ["$.upload.scan"]);
+
+        await scenario.RunLlmQueryAsync(config);
+
+        var content = OpenAiUserContent(scenario);
+        Assert.Equal(2, content.Count);
+        AssertFilePart(content[0], "upload_scan.pdf", pdf);
+        Assert.Equal("text", content[1]!["type"]!.GetValue<string>());
+        Assert.Contains("Read the receipt total.", content[1]!["text"]!.GetValue<string>());
+        Assert.Equal("12.40", JsonNode.Parse(scenario.FinalData!)!["ai"]!["total"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task LlmQueryWithOpenAiCompatible_AndAllowPdfAttachments_KeepsImagesAndPdfsInOrder()
+    {
+        var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(1));
+        var (scenario, config) = OpenAiWithPdfs(
+            new JsonObject { ["pages"] = new JsonArray(PngBase64, pdf, JpegBase64, pdf) }, ["$.upload.pages"]);
+
+        await scenario.RunLlmQueryAsync(config);
+
+        var content = OpenAiUserContent(scenario);
+        Assert.Equal(5, content.Count);
+        Assert.Equal("data:image/png;base64," + PngBase64, content[0]!["image_url"]!["url"]!.GetValue<string>());
+        AssertFilePart(content[1], "upload_pages_1.pdf", pdf);
+        Assert.Equal("data:image/jpeg;base64," + JpegBase64, content[2]!["image_url"]!["url"]!.GetValue<string>());
+        AssertFilePart(content[3], "upload_pages_3.pdf", pdf);
+        Assert.Equal("text", content[4]!["type"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task LlmQueryWithOpenAiCompatible_AndAllowPdfAttachments_KeepsThePageLimit()
+    {
+        var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(3));
+        var (scenario, config) = OpenAiWithPdfs(new JsonObject { ["scan"] = pdf }, ["$.upload.scan"]);
+
+        var message = await AssertFailsWithoutCall(scenario,
+            () => scenario.RunLlmQueryAsync(config with { MaxPdfPages = 2 }));
+
+        Assert.Contains("'$.upload.scan'", message);
+        Assert.Contains("3 pages", message);
+        Assert.Contains("maxPdfPages = 2", message);
+    }
+
+    /// <summary>An HTTP 400 of the endpoint with the given error message, as OpenAI answers it.</summary>
+    private static Func<HttpResponseMessage> BadRequest(string errorMessage) => () =>
+        new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent(
+                new JsonObject
+                {
+                    ["error"] = new JsonObject
+                    {
+                        ["message"] = errorMessage,
+                        ["type"] = "invalid_request_error",
+                        ["param"] = null,
+                        ["code"] = null
+                    }
+                }.ToJsonString(), System.Text.Encoding.UTF8, "application/json")
+        };
+
+    private const string EchoMarker = "ECHOED-REQUEST-CONTENT-7f3a";
+
+    [Theory]
+    [InlineData("Invalid content type. file is not supported by this model.")]
+    [InlineData("Unknown part type: file")]
+    [InlineData("This model does not support PDF input.")]
+    public async Task LlmQueryWithOpenAiCompatible_AnEndpointThatRefusesThePdf_FailsSayingSo_WithoutTheBody(
+        string refusal)
+    {
+        var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(1));
+        var (scenario, config) = OpenAiWithPdfs(new JsonObject { ["scan"] = pdf }, ["$.upload.scan"]);
+        scenario.ProviderFailure = BadRequest($"{refusal} {EchoMarker}");
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => scenario.RunLlmQueryAsync(config));
+
+        Assert.Single(scenario.ProviderBodies);
+        Assert.Contains("does not accept PDF files", error.Message);
+        Assert.Contains("llm.example.test", error.Message);
+        Assert.Contains("allowPdfAttachments", error.Message);
+        Assert.DoesNotContain(EchoMarker, error.Message);
+        Assert.DoesNotContain(refusal, error.Message);
+    }
+
+    [Fact]
+    public async Task LlmQueryWithOpenAiCompatible_AnotherBadRequestWithAPdf_KeepsTheProviderAnswer()
+    {
+        var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(1));
+        var (scenario, config) = OpenAiWithPdfs(new JsonObject { ["scan"] = pdf }, ["$.upload.scan"]);
+        scenario.ProviderFailure = BadRequest("The model gpt-unknown does not exist.");
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => scenario.RunLlmQueryAsync(config));
+
+        Assert.DoesNotContain("does not accept PDF files", error.Message);
+        Assert.Contains("The model gpt-unknown does not exist.", error.Message);
+    }
+
+    [Fact]
+    public async Task LlmQueryWithOpenAiCompatible_ABadRequestNamingAFile_WithoutAPdf_IsNoPdfRefusal()
+    {
+        var (scenario, config) = OpenAiWithPdfs(new JsonObject { ["photo"] = PngBase64 }, ["$.upload.photo"]);
+        scenario.ProviderFailure = BadRequest("Invalid content type: file.");
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => scenario.RunLlmQueryAsync(config));
+
+        Assert.DoesNotContain("does not accept PDF files", error.Message);
+        Assert.Contains("Invalid content type: file.", error.Message);
+    }
+
+    [Fact]
+    public async Task LlmQueryWithAnthropic_IgnoresAllowPdfAttachments()
+    {
+        var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(1));
+        var upload = new JsonObject { ["photo"] = PngBase64, ["scan"] = pdf };
+        var (withOption, config) = Receipt(upload.DeepClone().AsObject(), ["$.upload.photo", "$.upload.scan"]);
+        var (withoutOption, _) = Receipt(upload.DeepClone().AsObject(), ["$.upload.photo", "$.upload.scan"]);
+        var llmQuery = AnthropicAiQueryGoldenScenario.ToLlmQuery(config) with { Provider = LlmProvider.Anthropic };
+
+        await withOption.RunLlmQueryAsync(llmQuery with { AllowPdfAttachments = true });
+        await withoutOption.RunLlmQueryAsync(llmQuery);
+
+        Assert.Equal(Assert.Single(withoutOption.ProviderBodies), Assert.Single(withOption.ProviderBodies));
+    }
+
+    [Theory]
+    [InlineData("$.upload.scan", "upload_scan.pdf")]
+    [InlineData("$.upload.scans[1]", "upload_scans_1.pdf")]
+    [InlineData("$['invoice file'].data", "invoice_file_data.pdf")]
+    [InlineData("$", "document.pdf")]
+    public void PdfFileName_IsTheDataPath(string path, string expected)
+    {
+        Assert.Equal(expected, LlmAttachmentLoader.PdfFileName(path));
+    }
+
+    [Fact]
+    public void PdfFileName_IsAtMost64CharactersAndTheExtension()
+    {
+        var name = LlmAttachmentLoader.PdfFileName("$." + new string('a', 100));
+
+        Assert.Equal(new string('a', 64) + ".pdf", name);
     }
 
     [Theory]

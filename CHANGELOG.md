@@ -61,6 +61,23 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   the provider refuses what it does not accept. Prompt templates and `AnthropicAiQuery@1` keep 0.0 to 1.0
   (`LlmQueryOptions.MaxTemperature`).
 
+### Fixed
+
+- AB#10713 (Feature AB#8793): the runtime read cap is consistent and fails closed in `Enforce`. The chart refuses a
+  fractional `runtimeReadGuard.maxTake` / `defaultTake` / `maxResultTake` (`250.5` rendered as 250 before) and a value
+  above 2147483647 (the engine's binding of the whole section failed) or a string with a leading zero (`"08"` was read
+  as octal and rendered 0, which the engine treats as unset). With `Enforce`, `MaxTake` 1000, `DefaultTake`
+  2000 and no `MaxResultTake` an omitted take reads at most 1000, as an explicit take may (needs
+  octo-construction-kit-engine-mongodb with AB#10713). `RtReadPaging` refuses node reads without take or above the page
+  size when `Enforce` is configured but the host did not register `RuntimeReadCapPolicy` (error event 41102, once).
+  The adapter validates the section at start (`RuntimeReadGuardStartupValidation`), so 41002 is logged before the
+  first read.
+  Bug fix that also affects `Warn`: an unbindable `RuntimeReadGuard` section no longer fails every paged node read
+  through `RtReadPaging.PageSize`; the page size is then the default 1000. The public three-parameter constructor of
+  `RtReadPaging` stays (binary compatibility for compiled adapters). Shipped defaults are unchanged (`Warn`, no
+  caps). Tests: `RtReadPagingCapTests`, `RuntimeReadGuardRegistrationTests`, node tests of `GetRtEntitiesByType@1` and
+  `GetQueryById@1`, `tests/chart/test-chart.sh`.
+
 ### Added
 
 - AB#8911 (Feature AB#8793): operators can cap the runtime reads of `GetRtEntitiesByType@1` (by type, also per tenant

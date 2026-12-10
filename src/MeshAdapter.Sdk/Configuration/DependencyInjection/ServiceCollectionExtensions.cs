@@ -244,6 +244,8 @@ public static class ServiceCollectionExtensions
         // GetAssociationTargets@1 read in pages of at most RuntimeReadGuard:MaxTake when their take is missing or larger,
         // so every read they send stays below the guard's limit.
         services.AddSingleton<RtReadPaging>();
+        // The read guard section is validated when the adapter starts (41002 at startup, not at the first read).
+        services.AddHostedService<RuntimeReadGuardStartupValidation>();
 
         services.AddOctoServiceInfrastructure();
 

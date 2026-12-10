@@ -7,6 +7,7 @@ using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
+using Meshmakers.Octo.Runtime.Engine.MongoDb.RuntimeQueries;
 using Meshmakers.Octo.Runtime.Engine.Repositories.Query;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
@@ -340,5 +341,71 @@ public class GetRtEntitiesByTypeNodeTests : SessionNodeTestBase
             .ProcessObjectAsync(dataContext, nodeContext);
 
         Assert.Equal([(0, 250), (250, 250), (500, 250)], calls);
+    }
+
+    // ---- The read cap wired into the node ---------------------------------------------------------------
+
+    private async Task<IResultSet<RtEntity>?> RunWithCapAsync(RuntimeReadGuardOptions options, int? take)
+    {
+        using var cap = new ReadCapPaging(options);
+        var (dataContext, nodeContext, next) = PrepareTest<GetRtEntitiesByTypeNodeConfiguration>(
+            new GetRtEntitiesByTypeNodeConfiguration { CkTypeId = TestCkTypeId, TargetPath = "$.result", Take = take });
+        IResultSet<RtEntity>? result = null;
+        A.CallTo(() => dataContext.Set("$.result", A<IResultSet<RtEntity>?>._, A<DocumentModes>._,
+                A<ValueKinds>._, A<TargetValueWriteModes>._))
+            .Invokes((string _, IResultSet<RtEntity>? value, DocumentModes _, ValueKinds _,
+                TargetValueWriteModes _) => result = value);
+
+        await new GetRtEntitiesByTypeNode(next, EtlContext, CkCache, cap.Paging)
+            .ProcessObjectAsync(dataContext, nodeContext);
+        return result;
+    }
+
+    [Fact]
+    public async Task Cap_Enforce_DefaultTakeAboveMaxTake_AnOmittedTakeReadsAtMostMaxTake()
+    {
+        var calls = GivenTypeWithEntities(2500);
+
+        var result = await RunWithCapAsync(
+            new RuntimeReadGuardOptions { Mode = "Enforce", MaxTake = 1000, DefaultTake = 2000 }, null);
+
+        Assert.Equal(1000, result!.Items.Count());
+        Assert.Equal([((int?)null, (int?)1000)], calls);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1001)]
+    public async Task Cap_Enforce_RefusesBeforeAnyRead(int? take)
+    {
+        var calls = GivenTypeWithEntities(2500);
+
+        var error = await Assert.ThrowsAsync<RuntimeReadUnboundedException>(() =>
+            RunWithCapAsync(new RuntimeReadGuardOptions { Mode = "Enforce" }, take));
+
+        Assert.Empty(calls);
+        Assert.Equal("GetRtEntitiesByType@1", error.NodeType);
+        Assert.Equal(1000, error.Limit);
+    }
+
+    [Fact]
+    public async Task Cap_Warn_TakeAboveMaxResultTake_IsCut()
+    {
+        var calls = GivenTypeWithEntities(2500);
+
+        var result = await RunWithCapAsync(new RuntimeReadGuardOptions { MaxResultTake = 300 }, 5000);
+
+        Assert.Equal(300, result!.Items.Count());
+        Assert.Equal(300, calls.Sum(c => c.Take));
+    }
+
+    [Fact]
+    public async Task Cap_Defaults_KeepTheWholeResult()
+    {
+        GivenTypeWithEntities(2500);
+
+        var result = await RunWithCapAsync(new RuntimeReadGuardOptions(), null);
+
+        Assert.Equal(2500, result!.Items.Count());
     }
 }

@@ -145,6 +145,29 @@
 {{- end }}
 
 
+{{- /*
+  A runtime read guard number (maxTake, defaultTake, maxResultTake) as the engine binds it: a whole number
+  from 1 to 2147483647 (Int32). Anything else fails the render: a fractional value (250.5) would be cut by int64, a
+  value above Int32 would make the engine's binding of the whole section fail (in Enforce the node reads then fail
+  closed, see octo-construction-kit-engine-mongodb docs/runtime-read-guard.md). Helm reads the numbers of a values file
+  as float64 (1000000 would render as 1e+06), so the result is rendered as an integer.
+  Argument: list key value. Output: the integer.
+*/}}
+{{- define "octo-mesh.runtimeReadGuardNumber" -}}
+{{- $key := index . 0 }}
+{{- $value := index . 1 }}
+{{- $message := printf "runtimeReadGuard.%s must be a whole number from 1 to 2147483647, got '%v'" $key $value }}
+{{- if or (kindIs "bool" $value) (kindIs "map" $value) (kindIs "slice" $value) (and (kindIs "string" $value) (not (regexMatch "^[1-9][0-9]*$" $value))) }}
+{{- fail $message }}
+{{- end }}
+{{- if and (or (kindIs "float64" $value) (kindIs "float32" $value)) (ne (float64 $value) (floor $value)) }}
+{{- fail $message }}
+{{- end }}
+{{- if or (lt (float64 $value) 1.0) (gt (float64 $value) 2147483647.0) }}
+{{- fail $message }}
+{{- end }}
+{{- $value | int64 }}
+{{- end }}
 {{- define "octo-mesh.env" -}}
 - name: ASPNETCORE_URLS
   value: "http://+:80"
@@ -349,38 +372,26 @@
 {{- if kindIs "bool" $readGuardMode }}{{- $readGuardMode = ternary "Warn" "Off" $readGuardMode }}{{- end }}
 - name: OCTO_RUNTIMEREADGUARD__MODE
   value: {{ $readGuardMode | default "Warn" | toString | quote }}
-{{- /* A missing or null maxTake is the default 1000. Anything that is not a whole number of at least 1 fails the
-  render: int64 would turn 'abc' or 0 into 0, and with MaxTake 0 every read counts as unbounded. */}}
+{{- /* A missing or null maxTake is the default 1000. Anything that is not a whole number from 1 to 2147483647 fails
+  the render (octo-mesh.runtimeReadGuardNumber): int64 would turn 'abc' or 0 into 0, and with MaxTake 0 every read
+  counts as unbounded. */}}
 {{- $readGuardMaxTake := 1000 }}
 {{- if and (hasKey $readGuard "maxTake") (not (kindIs "invalid" $readGuard.maxTake)) }}
 {{- $readGuardMaxTake = $readGuard.maxTake }}
 {{- end }}
-{{- if or (kindIs "bool" $readGuardMaxTake) (kindIs "map" $readGuardMaxTake) (kindIs "slice" $readGuardMaxTake) (and (kindIs "string" $readGuardMaxTake) (not (regexMatch "^[0-9]+$" $readGuardMaxTake))) }}
-{{- fail (printf "runtimeReadGuard.maxTake must be a whole number of at least 1, got '%v'" $readGuardMaxTake) }}
-{{- end }}
-{{- if lt (int64 $readGuardMaxTake) 1 }}
-{{- fail (printf "runtimeReadGuard.maxTake must be a whole number of at least 1, got '%v'" $readGuardMaxTake) }}
-{{- end }}
-{{- /* Helm reads the numbers of a values file as float64 (1000000 would render as 1e+06): render an integer. */}}
 - name: OCTO_RUNTIMEREADGUARD__MAXTAKE
-  value: {{ $readGuardMaxTake | int64 | quote }}
+  value: {{ include "octo-mesh.runtimeReadGuardNumber" (list "maxTake" $readGuardMaxTake) | quote }}
 {{- /*
   AB#8911 - the read cap of the node reads with a take (GetRtEntitiesByType@1, GetQueryById@1 simple queries; not
   GetRtEntitiesByWellKnownName@1): defaultTake (take of a read without take) and maxResultTake (largest take of a
   node read; Warn cuts, Enforce refuses with RUNTIME_READ_UNBOUNDED). Rendered only when set, so an adapter without
-  them keeps every result; anything that is not a whole number of at least 1 fails the render.
+  them keeps every result; anything that is not a whole number from 1 to 2147483647 fails the render (also
+  a fractional value and a value above Int32).
 */}}
 {{- range $key, $env := dict "defaultTake" "OCTO_RUNTIMEREADGUARD__DEFAULTTAKE" "maxResultTake" "OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE" }}
 {{- if and (hasKey $readGuard $key) (not (kindIs "invalid" (get $readGuard $key))) }}
-{{- $cap := get $readGuard $key }}
-{{- if or (kindIs "bool" $cap) (kindIs "map" $cap) (kindIs "slice" $cap) (and (kindIs "string" $cap) (not (regexMatch "^[0-9]+$" $cap))) }}
-{{- fail (printf "runtimeReadGuard.%s must be a whole number of at least 1, got '%v'" $key $cap) }}
-{{- end }}
-{{- if lt (int64 $cap) 1 }}
-{{- fail (printf "runtimeReadGuard.%s must be a whole number of at least 1, got '%v'" $key $cap) }}
-{{- end }}
 - name: {{ $env }}
-  value: {{ $cap | int64 | quote }}
+  value: {{ include "octo-mesh.runtimeReadGuardNumber" (list $key (get $readGuard $key)) | quote }}
 {{- end }}
 {{- end }}
 {{- /*

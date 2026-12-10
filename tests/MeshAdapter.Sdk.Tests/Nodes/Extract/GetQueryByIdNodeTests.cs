@@ -15,7 +15,9 @@ using Meshmakers.Octo.Runtime.Contracts.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Runtime.Contracts.StreamData;
+using Meshmakers.Octo.Runtime.Engine.MongoDb.RuntimeQueries;
 using Meshmakers.Octo.Runtime.Engine.Repositories.Query;
+using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.MeshAdapter;
@@ -2603,5 +2605,62 @@ public class GetQueryByIdNodeTests : SessionNodeTestBase
         {
             Assert.Equal((skip, take), calls.Single());
         }
+    }
+
+    // ---- The read cap wired into the node (simple queries) ----------------------------------------------
+
+    private async Task<QueryResult?> RunSimpleQueryWithCapAsync(RuntimeReadGuardOptions options, int? take)
+    {
+        using var cap = new ReadCapPaging(options);
+        var (dataContext, nodeContext, next) = PrepareTest<GetQueryByIdNodeConfiguration>(CreateConfig(take: take));
+        SetupSimpleQuery(new RtSimpleRtQuery
+        {
+            QueryCkTypeId = "TestModel/TestType",
+            Columns = new AttributeStringValueList([])
+        });
+        QueryResult? result = null;
+        CaptureSetCall(dataContext, "$.queryResult", qr => result = qr);
+
+        await new GetQueryByIdNode(next, EtlContext, _ckCacheService, _systemContext, cap.Paging)
+            .ProcessObjectAsync(dataContext, nodeContext);
+        return result;
+    }
+
+    [Fact]
+    public async Task SimpleQuery_Cap_Enforce_DefaultTakeAboveMaxTake_AnOmittedTakeReadsAtMostMaxTake()
+    {
+        var calls = GivenGraphWithItems(2500);
+
+        var result = await RunSimpleQueryWithCapAsync(
+            new RuntimeReadGuardOptions { Mode = "Enforce", MaxTake = 1000, DefaultTake = 2000 }, null);
+
+        Assert.Equal(1000, result!.Rows.Count);
+        Assert.Equal([((int?)null, (int?)1000)], calls);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1001)]
+    public async Task SimpleQuery_Cap_Enforce_RefusesBeforeAnyRead(int? take)
+    {
+        var calls = GivenGraphWithItems(2500);
+
+        var error = await Assert.ThrowsAsync<RuntimeReadUnboundedException>(() =>
+            RunSimpleQueryWithCapAsync(new RuntimeReadGuardOptions { Mode = "Enforce" }, take));
+
+        Assert.Empty(calls);
+        Assert.Equal("GetQueryById@1", error.NodeType);
+        Assert.Equal(1000, error.Limit);
+    }
+
+    [Fact]
+    public async Task SimpleQuery_Cap_Warn_DefaultTake_CapsTheReadWithoutTake()
+    {
+        var calls = GivenGraphWithItems(2500);
+
+        var result = await RunSimpleQueryWithCapAsync(new RuntimeReadGuardOptions { DefaultTake = 250 }, null);
+
+        Assert.Equal(250, result!.Rows.Count);
+        Assert.Equal(250, calls.Sum(c => c.Take));
     }
 }

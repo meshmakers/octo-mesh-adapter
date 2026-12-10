@@ -40,8 +40,8 @@ public class CreateUpdateInfoNode(NodeDelegate next, IMeshEtlContext etlContext,
     {
         var c = nodeContext.GetNodeConfiguration<CreateUpdateInfoNodeConfiguration>();
 
-        var rtId = GetRtId(dataContext, c);
         var updateKind = GetUpdateKind(dataContext, c);
+        var rtId = GetRtId(dataContext, c, updateKind);
         var rtWellKnownName = GetRtWellKnownName(dataContext, c);
         var ckTypeId = CkTypeIdHelper.ResolveRtCkTypeId(c.CkTypeId, c.CkTypeIdPath, dataContext, nodeContext);
 
@@ -528,7 +528,8 @@ public class CreateUpdateInfoNode(NodeDelegate next, IMeshEtlContext etlContext,
         }
     }
 
-    private static OctoObjectId? GetRtId(IDataContext dataContext, CreateUpdateInfoNodeConfiguration config)
+    private static OctoObjectId? GetRtId(IDataContext dataContext, CreateUpdateInfoNodeConfiguration config,
+        UpdateKind? updateKind)
     {
         if (config.RtId != null)
         {
@@ -537,7 +538,8 @@ public class CreateUpdateInfoNode(NodeDelegate next, IMeshEtlContext etlContext,
 
         if (config.RtIdPath == null)
         {
-            return null;
+            var isInsertWithGeneratedRtId = config.GenerateRtId && updateKind == UpdateKind.Insert;
+            return isInsertWithGeneratedRtId ? OctoObjectId.GenerateNewId() : null;
         }
 
         var rtId = dataContext.Get<OctoObjectId?>(config.RtIdPath);

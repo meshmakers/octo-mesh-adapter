@@ -138,6 +138,12 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   `NoSubjectNodeMessageTests` (every `ResolveNotificationChannel@1` message, `WriteVerifiedCaller@1`, the
   `CommitNotificationState@1` takeover), `ServiceAccountTokenServiceTests` (identity line),
   `LeasedPipelineWorkItemFailureKindTests`, `NotificationEngineNodesIntegrationTests`.
+- **AB#10686** — `CreateUpdateInfo@1` honours `generateRtId: true` without `rtIdPath`: an `INSERT` gets its runtime
+  id in the node, so `RtEntity.RtId` of the update info is the id the entity is stored with and a later
+  `CreateAssociationUpdate@1` links the new entity (before, it read `000000000000000000000000` or no id, and every run
+  after the first failed on the role's multiplicity). With `rtIdPath` nothing changes; `UPDATE` and `DELETE` without an
+  id still fail with "RtId is not set". `CreateFileSystemUpdate@1` was not affected (its new item always has an
+  id); the description of its `generateRtId`, which has no effect there, now says so.
 - **AB#10592** (security) — pipeline sessions carry the client id of the acting token: a verified bearer
   caller's (`VerifiedPrincipal.ClientId`, set by `FromHttpRequest`), the service account's
   (`ServiceAccountIdentity.ClientId`) and the cross-tenant proofs'. The engine's write-guard log lines name the client,

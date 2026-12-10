@@ -31,7 +31,9 @@ public record CreateFileSystemUpdateNodeConfiguration : SourceTargetPathNodeConf
     public OctoObjectId? RtId { get; set; }
 
     /// <summary>
-    /// When true, the RtId will be generated if it is not existing when RtIdPath is set
+    /// Kept for compatibility, it changes nothing: the node always writes a new file system item, which gets a new
+    /// RtId when it is created; that id, or the one RtId or RtIdPath gives, is used for the item, its folder
+    /// association and the result at TargetPath.
     /// </summary>
     [PropertyGroup("Entity", 2)]
     public bool GenerateRtId { get; set; } = false;

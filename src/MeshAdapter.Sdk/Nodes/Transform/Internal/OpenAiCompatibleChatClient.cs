@@ -379,6 +379,13 @@ internal sealed class OpenAiCompatibleChatClient(
         var body = rawResponse?.Content?.ToString() ?? string.Empty;
         var status = (HttpStatusCode)ex.Status;
 
+        // An HTTP 400 to a request with a PDF is named as a refusal of the PDF first, whatever the shape of the
+        // answer: endpoints refuse the file part in shapes the envelope check below does not know.
+        if (pdfSent && IsPdfRefusal(status, body, temperatureSent))
+        {
+            return new HttpRequestException(BuildPdfRefusedMessage(endpoint), null, status);
+        }
+
         // An answer without a provider error envelope (e.g. an nginx 413 HTML page) comes from a gateway
         // or ingress in between and is named as such. Redirects keep their own message.
         if (ex.Status is < 300 or >= 400 && !LlmIntermediaryError.IsProviderErrorEnvelope(body))
@@ -388,11 +395,6 @@ internal sealed class OpenAiCompatibleChatClient(
             return new HttpRequestException(LlmIntermediaryError.BuildMessage("the provider",
                 LlmIntermediaryError.HostOf(endpoint.AbsoluteUri), status, rawResponse?.ReasonPhrase,
                 requestBodyBytes, contentType, body), null, status);
-        }
-
-        if (pdfSent && IsPdfRefusal(status, body, temperatureSent))
-        {
-            return new HttpRequestException(BuildPdfRefusedMessage(endpoint), null, status);
         }
 
         var message = BuildApiErrorMessage(status, body);
@@ -467,7 +469,7 @@ internal sealed class OpenAiCompatibleChatClient(
     /// <summary>
     ///     An HTTP 400 that refuses the temperature: its error names <c>temperature</c> as the <c>param</c> or in
     ///     the message. The error is the <c>error</c> object of the answer (OpenAI, Ollama) or the answer itself
-    ///     (vLLM). <paramref name="providerError" /> is <c>{type}: {message}</c>, or the message alone.
+    ///     (vLLM), also as the only element of an array (Google). <paramref name="providerError" /> is <c>{type}: {message}</c>, or the message alone.
     /// </summary>
     internal static bool TryReadSamplingRejection(HttpStatusCode statusCode, string? responseBody,
         out string? providerError)
@@ -481,8 +483,7 @@ internal sealed class OpenAiCompatibleChatClient(
         try
         {
             using var document = JsonDocument.Parse(responseBody);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+            if (!LlmIntermediaryError.TryGetErrorRoot(document.RootElement, out var root))
             {
                 return false;
             }

@@ -403,6 +403,68 @@ public class OpenAiCompatibleChatClientTests
     }
 
     [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, "rate limit / token quota error (HTTP 429)")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "Provider API error (HTTP 503")]
+    [InlineData(HttpStatusCode.BadRequest, "Provider API error (HTTP 400")]
+    public async Task AnErrorAsTheOnlyElementOfAnArray_IsTheProvidersAnswer(HttpStatusCode status, string hint)
+    {
+        // Google's OpenAI-compatible endpoint wraps its error object in an array of one element.
+        const string body = """[{"error":{"code":1,"message":"boom","status":"SOME_STATUS"}}]""";
+        _wire.Status = status;
+        _wire.RetryAfter = true;
+        _wire.Answers.Enqueue(body);
+        _wire.Answers.Enqueue(TextAnswer);
+
+        using var client = Client();
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.GetResponseAsync([new ChatMessage(ChatRole.User, "Q")], Options(),
+                TestContext.Current.CancellationToken));
+
+        Assert.Single(_wire.Requests);
+        Assert.Contains(hint, exception.Message, StringComparison.Ordinal);
+        Assert.EndsWith($"Response body: {body}", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("gateway/ingress", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SeveralErrorsInAnArray_AreNoProviderEnvelope()
+    {
+        _wire.Status = HttpStatusCode.BadRequest;
+        _wire.Answers.Enqueue("""[{"error":{"message":"a"}},{"error":{"message":"b"}}]""");
+
+        using var client = Client();
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.GetResponseAsync([new ChatMessage(ChatRole.User, "Q")], Options(),
+                TestContext.Current.CancellationToken));
+
+        Assert.Contains("by a gateway/ingress at ", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadGateway, false)]
+    [InlineData(HttpStatusCode.BadGateway, true)]
+    [InlineData(HttpStatusCode.BadRequest, false)]
+    public async Task AnHtmlPage_StaysAGatewayAnswer(HttpStatusCode status, bool withPdf)
+    {
+        // Only an HTTP 400 to a request with a PDF is named as a refusal of the PDF before the gateway rule.
+        _wire.Status = status;
+        _wire.ContentType = "text/html";
+        _wire.Answers.Enqueue("<html><body>upstream error</body></html>");
+        var message = new ChatMessage(ChatRole.User, "Q");
+        if (withPdf)
+        {
+            message.Contents.Insert(0, new DataContent("%PDF-1.4\n"u8.ToArray(), LlmAttachmentLoader.PdfMediaType));
+        }
+
+        using var client = Client();
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.GetResponseAsync([message], Options(), TestContext.Current.CancellationToken));
+
+        Assert.Contains("by a gateway/ingress at ", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("PDF", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("""{"error":{"message":"This model's maximum context length is 8192 tokens.","type":"invalid_request_error","code":"context_length_exceeded"}}""")]
     [InlineData("""{"error":{"message":"too big","code":"context_length_exceeded"}}""")]
     public void AnInputOverTheContextWindow_IsNamedAsSuch(string body)
@@ -467,6 +529,7 @@ public class OpenAiCompatibleChatClientTests
     [InlineData("""{"object":"error","message":"temperature must be within [0, 2]","type":"BadRequestError","param":null,"code":400}""", "BadRequestError: temperature must be within [0, 2]")]
     [InlineData("""{"error":{"message":"bad","param":"temperature"}}""", "bad")]
     [InlineData("""{"error":{"message":"temperature must be within [0, 2]"}}""", "temperature must be within [0, 2]")]
+    [InlineData("""[{"error":{"code":400,"message":"temperature must be within [0, 2]","status":"INVALID_ARGUMENT"}}]""", "temperature must be within [0, 2]")]
     public void TheRefusalOfOtherServers_IsReadToo(string body, string providerError)
     {
         Assert.True(OpenAiCompatibleChatClient.TryReadSamplingRejection(HttpStatusCode.BadRequest, body,

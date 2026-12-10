@@ -479,6 +479,36 @@ public class LlmQueryAttachmentTests
     }
 
     [Fact]
+    public async Task LlmQueryWithOpenAiCompatible_AnErrorArrayRefusingThePdf_FailsSayingSo()
+    {
+        // Some endpoints answer every error as an array of one error object.
+        var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(1));
+        var (scenario, config) = OpenAiWithPdfs(new JsonObject { ["scan"] = pdf }, ["$.upload.scan"]);
+        scenario.ProviderFailure = () => new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent(
+                new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["error"] = new JsonObject
+                        {
+                            ["code"] = 400,
+                            ["message"] = $"Request contains an invalid argument. {EchoMarker}",
+                            ["status"] = "INVALID_ARGUMENT"
+                        }
+                    }
+                }.ToJsonString(), System.Text.Encoding.UTF8, "application/json")
+        };
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => scenario.RunLlmQueryAsync(config));
+
+        Assert.Single(scenario.ProviderBodies);
+        AssertPdfRefusal(error.Message);
+        Assert.DoesNotContain("gateway/ingress", error.Message);
+    }
+
+    [Fact]
     public async Task LlmQueryWithOpenAiCompatible_AContextWindowBadRequestWithAPdf_KeepsItsOwnMessage()
     {
         var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(1));

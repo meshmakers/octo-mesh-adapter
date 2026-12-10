@@ -13,7 +13,12 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   "probably does not accept PDF files", without the endpoint's answer, whatever its wording (endpoints that only answer
   with a request schema check on the content part `type` included); an input over the context window and a refused
   temperature keep their own messages, and a 400 to a request without a PDF is unchanged. Provider `Anthropic` ignores
-  the option. Tests: `LlmQueryAttachmentTests`.
+  the option.
+- AB#10750: an error answer that is an array of exactly one provider error object (Google's OpenAI-compatible endpoint
+  answers every error so) counts as the provider's own error, for both chat clients: the status messages (429, 503,
+  ...) apply as to the object form, and it is no longer reported as a gateway/ingress answer; the OpenAI-compatible
+  client also reads a refused temperature from it. An array of several elements stays a gateway/ingress answer. With
+  provider `OpenAiCompatible`, an HTTP 400 to a request with a PDF is the PDF refusal before the gateway rule. Tests: `LlmQueryAttachmentTests`.
 
 ### Added (central key on LlmQuery@1)
 

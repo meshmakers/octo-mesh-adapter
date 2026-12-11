@@ -342,18 +342,19 @@ public class LlmQueryAttachmentTests
     }
 
     /// <summary>
-    ///     <c>LlmQuery@1</c> on an OpenAI-compatible endpoint with <c>allowPdfAttachments</c>, on the attachments of
-    ///     <paramref name="upload" />.
+    ///     <c>LlmQuery@1</c> on an OpenAI-compatible endpoint with <c>allowPdfAttachments: true</c>, on the attachments
+    ///     of <paramref name="upload" />. Without the option see
+    ///     <see cref="LlmQueryWithOpenAiCompatible_FailsOnAPdf_AndSendsNothing" />.
     /// </summary>
     private static (AnthropicAiQueryGoldenScenario Scenario, LlmQueryNodeConfiguration Config) OpenAiWithPdfs(
-        JsonObject upload, string[] attachmentPaths, bool allowPdfAttachments = true)
+        JsonObject upload, string[] attachmentPaths)
     {
         var (scenario, config) = Receipt(upload, attachmentPaths);
         scenario.UseOpenAiCompatibleEndpoint(AnthropicAiQueryGoldenScenario.OpenAiText(Answer, 900, 20));
         return (scenario, AnthropicAiQueryGoldenScenario.ToLlmQuery(config) with
         {
             Provider = LlmProvider.OpenAiCompatible,
-            AllowPdfAttachments = allowPdfAttachments
+            AllowPdfAttachments = true
         });
     }
 
@@ -520,6 +521,32 @@ public class LlmQueryAttachmentTests
 
         Assert.DoesNotContain("PDF", error.Message);
         Assert.Contains("exceeds the model's context window", error.Message);
+    }
+
+    [Fact]
+    public async Task LlmQueryWithOpenAiCompatible_ATemperatureRefusalWithAPdf_IsNoPdfRefusal_AndAsksAgainWithoutIt()
+    {
+        // A refused temperature is classified before the PDF: the node asks once more without the temperature,
+        // still with the PDF, instead of failing as if the endpoint refused the file.
+        var pdf = Convert.ToBase64String(AnthropicAiQueryGoldenScenario.ImageOnlyPdf(1));
+        var (scenario, config) = OpenAiWithPdfs(new JsonObject { ["scan"] = pdf }, ["$.upload.scan"]);
+        var refusal = BadRequest(
+            $"Unsupported value: 'temperature' does not support 0.2 with this model. {EchoMarker}");
+        scenario.ProviderFailure = () =>
+        {
+            scenario.ProviderFailure = null;
+            return refusal();
+        };
+
+        await scenario.RunLlmQueryAsync(config with { Temperature = 0.2 });
+
+        Assert.Equal(2, scenario.ProviderBodies.Count);
+        var refused = JsonNode.Parse(scenario.ProviderBodies[0])!;
+        var repeated = JsonNode.Parse(scenario.ProviderBodies[1])!;
+        Assert.Equal(0.2, refused["temperature"]!.GetValue<double>());
+        Assert.Null(repeated["temperature"]);
+        AssertFilePart(repeated["messages"]!.AsArray().Last()!["content"]!.AsArray()[0], "upload_scan.pdf", pdf);
+        Assert.Equal("12.40", JsonNode.Parse(scenario.FinalData!)!["ai"]!["total"]!.GetValue<string>());
     }
 
     [Theory]

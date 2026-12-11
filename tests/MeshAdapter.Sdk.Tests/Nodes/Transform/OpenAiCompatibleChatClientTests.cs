@@ -464,6 +464,61 @@ public class OpenAiCompatibleChatClientTests
         Assert.DoesNotContain("PDF", exception.Message, StringComparison.Ordinal);
     }
 
+    private const string ToolMessageRefusal =
+        """{"error":{"message":"Invalid value for 'messages[2].content'.","type":"invalid_request_error"}}""";
+
+    private static ChatMessage PromptWithPdf() => new(ChatRole.User,
+    [
+        new DataContent("%PDF-1.4\n"u8.ToArray(), LlmAttachmentLoader.PdfMediaType) { Name = "scan.pdf" },
+        new TextContent("Q")
+    ]);
+
+    [Fact]
+    public async Task ABadRequestInAToolRoundAfterThePdf_IsNoPdfRefusal_AndKeepsTheProviderAnswer()
+    {
+        // The endpoint read the PDF in the first round; the 400 of the tool round has another cause.
+        _wire.Answers.Enqueue(ToolCallsWithStop);
+        using var client = Client();
+        var messages = new List<ChatMessage> { PromptWithPdf() };
+        var first = await client.GetResponseAsync(messages, Options(), TestContext.Current.CancellationToken);
+        messages.AddRange(first.Messages);
+        messages.Add(new ChatMessage(ChatRole.Tool,
+            [new FunctionResultContent("call_1", "3 hits"), new FunctionResultContent("call_2", "0")]));
+
+        _wire.Status = HttpStatusCode.BadRequest;
+        _wire.Answers.Enqueue(ToolMessageRefusal);
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.GetResponseAsync(messages, Options(), TestContext.Current.CancellationToken));
+
+        Assert.Equal(2, _wire.Requests.Count);
+        Assert.Contains("\"type\":\"file\"", _wire.Requests[1].Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("PDF", exception.Message, StringComparison.Ordinal);
+        Assert.StartsWith("Provider API error (HTTP 400 BadRequest).", exception.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Response body: " + ToolMessageRefusal, exception.Message, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.BadRequest, exception.StatusCode);
+    }
+
+    [Fact]
+    public async Task ABadRequestToTheFirstRequestWithThePdf_IsAPdfRefusal_AlsoAfterAConversationHistory()
+    {
+        // Answers of earlier turns come before the prompt with the PDF; only an answer after it marks a tool round.
+        _wire.Status = HttpStatusCode.BadRequest;
+        _wire.Answers.Enqueue(ToolMessageRefusal);
+        using var client = Client();
+        List<ChatMessage> messages =
+        [
+            new(ChatRole.User, "Earlier question"),
+            new(ChatRole.Assistant, "Earlier answer"),
+            PromptWithPdf()
+        ];
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.GetResponseAsync(messages, Options(), TestContext.Current.CancellationToken));
+
+        Assert.Equal(OpenAiCompatibleChatClient.BuildPdfRefusedMessage(new Uri(BaseUrl)), exception.Message);
+        Assert.DoesNotContain("messages[2]", exception.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("""{"error":{"message":"This model's maximum context length is 8192 tokens.","type":"invalid_request_error","code":"context_length_exceeded"}}""")]
     [InlineData("""{"error":{"message":"too big","code":"context_length_exceeded"}}""")]

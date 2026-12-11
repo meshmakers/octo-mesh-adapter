@@ -43,8 +43,9 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 ///         arguments as the model wrote them.</item>
 ///         <item>A failure is thrown as <see cref="HttpRequestException" /> with a cause-first text and the raw
 ///         answer, or as <see cref="LlmSamplingRejectedException" /> when an HTTP 400 refuses a temperature that
-///         was sent. Any other HTTP 400 to a request with a PDF says the endpoint probably does not accept PDF
-///         files, without the answer's body (<see cref="IsPdfRefusal" />). A request over the network timeout is an <see cref="HttpRequestException" /> with
+///         was sent. Any other HTTP 400 to the request that first sends a PDF (not a later tool round,
+///         <see cref="SendsPdfFirst" />) says the endpoint probably does not accept PDF files, without the
+///         answer's body (<see cref="IsPdfRefusal" />). A request over the network timeout is an <see cref="HttpRequestException" /> with
 ///         <see cref="BuildTimeoutMessage" />, not the library's cancellation; a cancellation of the caller stays
 ///         one. The library's exception is not kept as inner exception.</item>
 ///         <item>The exact temperature of the engine (<see cref="LlmQueryEngine.ExactTemperatureProperty" />) is
@@ -93,7 +94,8 @@ internal sealed class OpenAiCompatibleChatClient(
         }
         catch (ClientResultException ex)
         {
-            throw ToProviderError(ex, options.Temperature != null, SendsPdf(messageList), baseUrl, requestBody.Bytes);
+            throw ToProviderError(ex, options.Temperature != null, SendsPdfFirst(messageList), baseUrl,
+                requestBody.Bytes);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -366,8 +368,8 @@ internal sealed class OpenAiCompatibleChatClient(
     }
 
     /// <summary>The library's failure as the engine expects it (see the remarks).</summary>
-    private static HttpRequestException ToProviderError(ClientResultException ex, bool temperatureSent, bool pdfSent,
-        Uri endpoint, long? requestBodyBytes)
+    private static HttpRequestException ToProviderError(ClientResultException ex, bool temperatureSent,
+        bool pdfSentFirst, Uri endpoint, long? requestBodyBytes)
     {
         if (ex.Status == 0)
         {
@@ -379,9 +381,10 @@ internal sealed class OpenAiCompatibleChatClient(
         var body = rawResponse?.Content?.ToString() ?? string.Empty;
         var status = (HttpStatusCode)ex.Status;
 
-        // An HTTP 400 to a request with a PDF is named as a refusal of the PDF first, whatever the shape of the
-        // answer: endpoints refuse the file part in shapes the envelope check below does not know.
-        if (pdfSent && IsPdfRefusal(status, body, temperatureSent))
+        // An HTTP 400 to the request that first sends a PDF is named as a refusal of the PDF first, whatever the
+        // shape of the answer: endpoints refuse the file part in shapes the envelope check below does not know.
+        // A 400 in a later tool round goes through the rules below, with the answer's body.
+        if (pdfSentFirst && IsPdfRefusal(status, body, temperatureSent))
         {
             return new HttpRequestException(BuildPdfRefusedMessage(endpoint), null, status);
         }
@@ -429,11 +432,25 @@ internal sealed class OpenAiCompatibleChatClient(
         return $"{hint} Response body: {responseBody}";
     }
 
-    /// <summary>Whether a message of the request carries a PDF (a file part on the wire).</summary>
-    internal static bool SendsPdf(IEnumerable<AIChatMessage> messages)
+    /// <summary>
+    ///     Whether the request is the first to send its PDF: a message carries a PDF (a file part on the wire) and
+    ///     no answer of the model (an assistant or tool message) follows it. A tool round sends the PDF again after
+    ///     the model's tool calls; the endpoint has read it once, so a 400 there has another cause.
+    /// </summary>
+    internal static bool SendsPdfFirst(IReadOnlyList<AIChatMessage> messages)
     {
-        return messages.Any(message => message.Contents.Any(content =>
-            content is DataContent { MediaType: LlmAttachmentLoader.PdfMediaType }));
+        var last = -1;
+        for (var i = 0; i < messages.Count; i++)
+        {
+            if (messages[i].Contents.Any(content =>
+                    content is DataContent { MediaType: LlmAttachmentLoader.PdfMediaType }))
+            {
+                last = i;
+            }
+        }
+
+        return last >= 0 && !messages.Skip(last + 1)
+            .Any(message => message.Role == ChatRole.Assistant || message.Role == ChatRole.Tool);
     }
 
     /// <summary>

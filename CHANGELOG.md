@@ -4,6 +4,23 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Added (PDF to OpenAI-compatible endpoints)
+
+- AB#10750: `LlmQuery@1` takes `allowPdfAttachments` (default `false`). With provider `OpenAiCompatible` it sends a PDF
+  attachment as a Chat Completions `file` part (`filename` from the data path, e.g. `upload_scan.pdf`, base64 data);
+  images and PDFs keep their order and `maxPdfPages` applies. Without it a PDF still fails the node before the call,
+  and the message now names the option. An HTTP 400 to a request with a PDF fails the node saying the endpoint
+  "probably does not accept PDF files", without the endpoint's answer, whatever its wording (endpoints that only answer
+  with a request schema check on the content part `type` included); an input over the context window and a refused
+  temperature keep their own messages, and a 400 to a request without a PDF is unchanged. This holds only for the
+  request that first sends the PDF: a 400 in a later tool round (the PDF is sent again after the model's tool calls)
+  keeps the provider's message with its answer. Provider `Anthropic` ignores the option.
+- AB#10750: an error answer that is an array of exactly one provider error object (Google's OpenAI-compatible endpoint
+  answers every error so) counts as the provider's own error, for both chat clients: the status messages (429, 503,
+  ...) apply as to the object form, and it is no longer reported as a gateway/ingress answer; the OpenAI-compatible
+  client also reads a refused temperature from it. An array of several elements stays a gateway/ingress answer. With
+  provider `OpenAiCompatible`, an HTTP 400 to a request with a PDF is the PDF refusal before the gateway rule. Tests: `LlmQueryAttachmentTests`.
+
 ### Added (central key on LlmQuery@1)
 
 - AB#10733: `LlmQuery@1` takes `keySource: Central` (default `Configured`, unchanged), like `AnthropicAiQuery@1`:

@@ -74,8 +74,8 @@ internal sealed record LlmQueryOptions
     public int ImageJpegQuality { get; init; } = LlmAttachmentDefaults.ImageJpegQuality;
 
     /// <summary>
-    ///     Whether the provider takes PDF documents. <c>false</c> (an OpenAI-compatible endpoint) fails a PDF
-    ///     attachment before the call instead of dropping it.
+    ///     Whether the provider may get PDF documents. <c>false</c> (an OpenAI-compatible endpoint without the node
+    ///     option <c>allowPdfAttachments</c>) fails a PDF attachment before the call instead of dropping it.
     /// </summary>
     public bool SupportsPdfAttachments { get; init; } = true;
 

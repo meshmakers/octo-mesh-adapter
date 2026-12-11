@@ -29,7 +29,9 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 ///         fixed User-Agent, so no runtime or operating system details leave the adapter.</item>
 ///         <item>The key goes in <c>Authorization: Bearer</c>; a keyless endpoint gets no Authorization
 ///         header.</item>
-///         <item>The text parts of a message are sent as one text; cache breakpoints have no meaning here.</item>
+///         <item>The text parts of a message are sent as one text; cache breakpoints have no meaning here. Images
+///         go as <c>image_url</c> parts, a PDF (only when the node allows it) as a <c>file</c> part with the
+///         <see cref="DataContent.Name" /> of the attachment as file name.</item>
 ///         <item>Tools and a JSON schema answer format are handed to the library as written
 ///         (<see cref="ChatOptions.RawRepresentationFactory" />), so the schemas go out unchanged and no
 ///         <c>tool_choice</c> is sent. <c>strict</c> is true only when strict mode accepts the answer schema
@@ -41,7 +43,9 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 ///         arguments as the model wrote them.</item>
 ///         <item>A failure is thrown as <see cref="HttpRequestException" /> with a cause-first text and the raw
 ///         answer, or as <see cref="LlmSamplingRejectedException" /> when an HTTP 400 refuses a temperature that
-///         was sent. A request over the network timeout is an <see cref="HttpRequestException" /> with
+///         was sent. Any other HTTP 400 to the request that first sends a PDF (not a later tool round,
+///         <see cref="SendsPdfFirst" />) says the endpoint probably does not accept PDF files, without the
+///         answer's body (<see cref="IsPdfRefusal" />). A request over the network timeout is an <see cref="HttpRequestException" /> with
 ///         <see cref="BuildTimeoutMessage" />, not the library's cancellation; a cancellation of the caller stays
 ///         one. The library's exception is not kept as inner exception.</item>
 ///         <item>The exact temperature of the engine (<see cref="LlmQueryEngine.ExactTemperatureProperty" />) is
@@ -70,6 +74,7 @@ internal sealed class OpenAiCompatibleChatClient(
         ChatOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(messages);
+        var messageList = messages as IReadOnlyList<AIChatMessage> ?? messages.ToList();
         var model = options?.ModelId ??
                     throw new ArgumentException("The Chat Completions API needs a model.", nameof(options));
         if (options.MaxOutputTokens == null)
@@ -85,11 +90,12 @@ internal sealed class OpenAiCompatibleChatClient(
         try
         {
             using var client = CreateChatClient(model, httpClient, requestBody).AsIChatClient();
-            response = await client.GetResponseAsync(ToLibraryMessages(messages), chatOptions, cancellationToken);
+            response = await client.GetResponseAsync(ToLibraryMessages(messageList), chatOptions, cancellationToken);
         }
         catch (ClientResultException ex)
         {
-            throw ToProviderError(ex, options.Temperature != null, baseUrl, requestBody.Bytes);
+            throw ToProviderError(ex, options.Temperature != null, SendsPdfFirst(messageList), baseUrl,
+                requestBody.Bytes);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -192,8 +198,9 @@ internal sealed class OpenAiCompatibleChatClient(
                     string.Concat(message.Contents.Cast<TextContent>().Select(t => t.Text)));
             }
 
-            // Images: the image parts as they are (the library sends them as image_url parts with a data URL),
-            // then the text parts joined to one text part.
+            // Images and PDFs: the parts as they are, in their order (the library sends an image as an image_url
+            // part with a data URL, a PDF as a file part with its name and base64 data), then the text parts
+            // joined to one text part.
             if (message.Contents.All(content => content is TextContent or DataContent))
             {
                 var parts = new List<AIContent>(message.Contents.OfType<DataContent>());
@@ -361,8 +368,8 @@ internal sealed class OpenAiCompatibleChatClient(
     }
 
     /// <summary>The library's failure as the engine expects it (see the remarks).</summary>
-    private static HttpRequestException ToProviderError(ClientResultException ex, bool temperatureSent, Uri endpoint,
-        long? requestBodyBytes)
+    private static HttpRequestException ToProviderError(ClientResultException ex, bool temperatureSent,
+        bool pdfSentFirst, Uri endpoint, long? requestBodyBytes)
     {
         if (ex.Status == 0)
         {
@@ -373,6 +380,14 @@ internal sealed class OpenAiCompatibleChatClient(
         var rawResponse = ex.GetRawResponse();
         var body = rawResponse?.Content?.ToString() ?? string.Empty;
         var status = (HttpStatusCode)ex.Status;
+
+        // An HTTP 400 to the request that first sends a PDF is named as a refusal of the PDF first, whatever the
+        // shape of the answer: endpoints refuse the file part in shapes the envelope check below does not know.
+        // A 400 in a later tool round goes through the rules below, with the answer's body.
+        if (pdfSentFirst && IsPdfRefusal(status, body, temperatureSent))
+        {
+            return new HttpRequestException(BuildPdfRefusedMessage(endpoint), null, status);
+        }
 
         // An answer without a provider error envelope (e.g. an nginx 413 HTML page) comes from a gateway
         // or ingress in between and is named as such. Redirects keep their own message.
@@ -417,6 +432,51 @@ internal sealed class OpenAiCompatibleChatClient(
         return $"{hint} Response body: {responseBody}";
     }
 
+    /// <summary>
+    ///     Whether the request is the first to send its PDF: a message carries a PDF (a file part on the wire) and
+    ///     no answer of the model (an assistant or tool message) follows it. A tool round sends the PDF again after
+    ///     the model's tool calls; the endpoint has read it once, so a 400 there has another cause.
+    /// </summary>
+    internal static bool SendsPdfFirst(IReadOnlyList<AIChatMessage> messages)
+    {
+        var last = -1;
+        for (var i = 0; i < messages.Count; i++)
+        {
+            if (messages[i].Contents.Any(content =>
+                    content is DataContent { MediaType: LlmAttachmentLoader.PdfMediaType }))
+            {
+                last = i;
+            }
+        }
+
+        return last >= 0 && !messages.Skip(last + 1)
+            .Any(message => message.Role == ChatRole.Assistant || message.Role == ChatRole.Tool);
+    }
+
+    /// <summary>
+    ///     An HTTP 400 to a request with a PDF is taken as a refusal of the PDF, unless it is an input over the
+    ///     context window or a refused temperature, which keep their own messages. Endpoints word the refusal too
+    ///     differently to match on it: some name the file or a content type, others only answer that a content
+    ///     part's <c>type</c> is not one of the values their request schema allows.
+    /// </summary>
+    internal static bool IsPdfRefusal(HttpStatusCode statusCode, string responseBody, bool temperatureSent)
+    {
+        return statusCode == HttpStatusCode.BadRequest && !IsContextLengthError(responseBody) &&
+               !(temperatureSent && TryReadSamplingRejection(statusCode, responseBody, out _));
+    }
+
+    /// <summary>
+    ///     The message of an endpoint that refused a request with a PDF: cause and remedy, never the answer's body
+    ///     (it may quote the request). It says "probably" because a 400 to a request with a PDF may have another
+    ///     cause.
+    /// </summary>
+    internal static string BuildPdfRefusedMessage(Uri endpoint)
+    {
+        return $"The endpoint at {endpoint.Host} refused the request with a PDF attachment (HTTP 400); it probably " +
+               "does not accept PDF files. Remove the PDF or use an endpoint and model that read PDF files. " +
+               "The endpoint's answer is not shown.";
+    }
+
     private static bool IsContextLengthError(string responseBody)
     {
         return AnthropicMessagesChatClient.IsContextLengthError(responseBody) ||
@@ -426,7 +486,7 @@ internal sealed class OpenAiCompatibleChatClient(
     /// <summary>
     ///     An HTTP 400 that refuses the temperature: its error names <c>temperature</c> as the <c>param</c> or in
     ///     the message. The error is the <c>error</c> object of the answer (OpenAI, Ollama) or the answer itself
-    ///     (vLLM). <paramref name="providerError" /> is <c>{type}: {message}</c>, or the message alone.
+    ///     (vLLM), also as the only element of an array (Google). <paramref name="providerError" /> is <c>{type}: {message}</c>, or the message alone.
     /// </summary>
     internal static bool TryReadSamplingRejection(HttpStatusCode statusCode, string? responseBody,
         out string? providerError)
@@ -440,8 +500,7 @@ internal sealed class OpenAiCompatibleChatClient(
         try
         {
             using var document = JsonDocument.Parse(responseBody);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+            if (!LlmIntermediaryError.TryGetErrorRoot(document.RootElement, out var root))
             {
                 return false;
             }

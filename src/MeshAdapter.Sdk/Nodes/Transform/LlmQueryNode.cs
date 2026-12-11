@@ -319,8 +319,9 @@ internal class LlmQueryNode(
             MaxPdfPages = config.MaxPdfPages,
             MaxImageDimension = config.MaxImageDimension,
             ImageJpegQuality = config.ImageJpegQuality,
-            // An OpenAI-compatible endpoint gets images only; a PDF fails before the call.
-            SupportsPdfAttachments = config.Provider == LlmProvider.Anthropic,
+            // An OpenAI-compatible endpoint gets a PDF only when the node allows it (not every endpoint reads
+            // PDF files); otherwise a PDF fails before the call. Anthropic always takes PDFs.
+            SupportsPdfAttachments = config.Provider == LlmProvider.Anthropic || config.AllowPdfAttachments,
             SystemPrompt = config.SystemPrompt,
             MaxTokens = config.MaxTokens,
             Temperature = config.Temperature,

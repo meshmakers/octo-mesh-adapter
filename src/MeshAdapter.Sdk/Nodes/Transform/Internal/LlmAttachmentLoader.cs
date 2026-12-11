@@ -11,7 +11,7 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 ///     Reads the image and PDF attachments of an LLM query (<see cref="LlmQueryOptions.AttachmentPaths" />) from the
 ///     data context, before any call: base64 text (or a <c>data:</c> URL) per value, or an array of such texts. The
 ///     media type comes from the bytes (JPEG, PNG, WebP, PDF); every other type, a limit exceeded or a PDF the
-///     provider does not take fails with an <see cref="InvalidOperationException" /> naming the path. An image
+///     provider is not allowed to get (<see cref="LlmQueryOptions.SupportsPdfAttachments" />) fails with an <see cref="InvalidOperationException" /> naming the path. An image
 ///     larger than <see cref="LlmQueryOptions.MaxImageDimension" /> is downscaled first
 ///     (<see cref="LlmImageDownscaler" />), and the per-item and total limits apply to the bytes actually
 ///     sent. A PDF is counted, not rendered: its pages are read from the document structure. Only path, type, size
@@ -136,8 +136,9 @@ internal static class LlmAttachmentLoader
                 if (!options.SupportsPdfAttachments)
                 {
                     throw new InvalidOperationException(
-                        $"Attachment '{path}' is a PDF, which the provider of {options.NodeDisplayName} does not take " +
-                        "(OpenAI-compatible endpoints get images only). Nothing was sent.");
+                        $"Attachment '{path}' is a PDF, which {options.NodeDisplayName} sends to an OpenAI-compatible " +
+                        "endpoint only with the option allowPdfAttachments: true (the endpoint and model must read " +
+                        "PDF files). Nothing was sent.");
                 }
 
                 // The Messages API limits the pages of a request, so the pages of all PDFs count together.
@@ -173,10 +174,41 @@ internal static class LlmAttachmentLoader
                     $"Attachment '{path}': {mediaType}, {bytes.Length} bytes"));
             }
 
-            attachments.Add(new DataContent(bytes, mediaType));
+            // A PDF carries a file name: the Chat Completions API sends it as a file part, which needs one.
+            attachments.Add(mediaType == PdfMediaType
+                ? new DataContent(bytes, mediaType) { Name = PdfFileName(path) }
+                : new DataContent(bytes, mediaType));
         }
 
         return attachments;
+    }
+
+    /// <summary>
+    ///     The file name a PDF is sent with: its data path without the leading <c>$.</c>, every character other than
+    ///     a letter, a digit, <c>-</c> or <c>_</c> as <c>_</c>, at most 64 characters, with <c>.pdf</c>
+    ///     (<c>$.upload.scans[1]</c> becomes <c>upload_scans_1.pdf</c>). It names where the document came from and
+    ///     carries nothing of its content.
+    /// </summary>
+    internal static string PdfFileName(string path)
+    {
+        var name = path.StartsWith("$.", StringComparison.Ordinal) ? path[2..] : path.TrimStart('$');
+        var builder = new System.Text.StringBuilder(name.Length);
+        foreach (var c in name)
+        {
+            var keep = char.IsAsciiLetterOrDigit(c) || c is '-' or '_';
+            if (keep || (builder.Length > 0 && builder[^1] != '_'))
+            {
+                builder.Append(keep ? c : '_');
+            }
+        }
+
+        var stem = builder.ToString().Trim('_');
+        if (stem.Length > 64)
+        {
+            stem = stem[..64].TrimEnd('_');
+        }
+
+        return (stem.Length == 0 ? "document" : stem) + ".pdf";
     }
 
     /// <summary>

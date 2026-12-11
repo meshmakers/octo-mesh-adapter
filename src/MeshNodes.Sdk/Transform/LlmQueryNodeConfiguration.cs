@@ -174,7 +174,8 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     /// <see cref="MaxPdfPages"/>) is exceeded by the bytes to be sent. Only path, type, size and dimensions are logged, never
     /// the content.
     /// With provider <see cref="LlmProvider.OpenAiCompatible"/> images go as image parts (the endpoint must accept
-    /// them) and a PDF fails the node before the call.
+    /// them); a PDF goes as a file part only with <see cref="AllowPdfAttachments"/>, otherwise it fails the node
+    /// before the call.
     /// </summary>
     [PropertyGroup("Attachments", 0, "jsonpath")]
     public string[]? AttachmentPaths { get; set; }
@@ -226,6 +227,17 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     /// </summary>
     [PropertyGroup("Attachments", 6)]
     public int ImageJpegQuality { get; set; } = LlmAttachmentDefaults.ImageJpegQuality;
+
+    /// <summary>
+    /// Lets provider <see cref="LlmProvider.OpenAiCompatible"/> send PDF attachments, as a Chat Completions
+    /// <c>file</c> part (file name and base64 data; the file name is the attachment's data path, e.g.
+    /// <c>upload_scan.pdf</c>). Default <c>false</c>: a PDF fails the node before the call. Not every
+    /// OpenAI-compatible endpoint reads PDF files; one that refuses the file part (HTTP 400) fails the node with a
+    /// message saying so. <see cref="MaxPdfPages"/> applies. Ignored with provider
+    /// <see cref="LlmProvider.Anthropic"/>, which always takes PDFs.
+    /// </summary>
+    [PropertyGroup("Attachments", 7)]
+    public bool AllowPdfAttachments { get; set; }
 
     /// <summary>
     /// Path to a conversation history array of {role, content} entries,

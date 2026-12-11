@@ -14,7 +14,13 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   without them is treated like any other body. `isError` tool results keep their message. `LlmQuery@1` already
   reported a refused handshake this way. Tests: `McpToolCallNodeTests.AnAnswerWithoutJsonRpc_IsNamedByStatusTypeAndLength_NeverByItsBody`,
   `AJsonErrorThatIsNoJsonRpcAnswer_IsNeverQuoted`, `AWellFormedJsonRpcError_IsQuotedMaskedAndCut`,
-  `TheServersReasonPhrase_IsNeverQuoted_OnlyTheStandardName`.
+  `TheServersReasonPhrase_IsNeverQuoted_OnlyTheStandardName`. A body that repeats an object key anywhere is no
+  JSON-RPC answer either and takes the same path; before, it failed the node with an `ArgumentException` that named
+  the server's key and bypassed `continueOnError`. Every parser failure counts as "not JSON", and a `type` or `text` of
+  another JSON kind in a content item is skipped instead of throwing. A tool's text payload with a repeated key is
+  written with the last value. Tests: `ABodyWithARepeatedKey_IsNoJsonRpcAnswer_AndNeverNamesTheKey`,
+  `AToolTextWithARepeatedKey_IsWrittenWithTheLastValue`,
+  `AContentItemWithATypeOrTextOfAnotherKind_IsSkippedOrEmpty_NeverAnError`.
 - AB#10627: `LlmQuery@1` no longer gives the provider-mismatch hint for a 404 whose provider error envelope names an
   unknown model (OpenAI `model_not_found`, Anthropic `not_found_error` with a `model:` message, Ollama's
   `model "x" not found`); the provider's answer passes unchanged. Only the envelope decides, never the host or a

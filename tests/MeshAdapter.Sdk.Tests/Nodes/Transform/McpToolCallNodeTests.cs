@@ -659,6 +659,92 @@ public class McpToolCallNodeTests : NodeTestBase
         Assert.Empty(new DataContextWrites(h.DataContext).All);
     }
 
+    // A key the server repeats makes a JsonObject throw, on first access, an ArgumentException that names the key.
+    // Such a body is no JSON-RPC message: it is named by status, type and length like any other, and the failure
+    // is one continueOnError catches.
+    private static readonly string DuplicateKey = "DUPKEY-" + new string('k', 500) + "-" + BodyMarker;
+
+    [Theory]
+    [InlineData("error-top", 200, "no JSON-RPC result")]
+    [InlineData("error-top", 400, "HTTP 400 BadRequest")]
+    [InlineData("error-nested", 500, "HTTP 500 InternalServerError")]
+    [InlineData("result-top", 200, "no JSON-RPC result")]
+    [InlineData("result-nested", 200, "no JSON-RPC result")]
+    [InlineData("sse-error", 200, "no JSON-RPC result")]
+    [InlineData("initialize-result", 200, "no JSON-RPC result")]
+    public async Task ABodyWithARepeatedKey_IsNoJsonRpcAnswer_AndNeverNamesTheKey(string shape, int status,
+        string named)
+    {
+        var body = shape switch
+        {
+            "error-top" or "sse-error" =>
+                $$$"""{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"m"},"{{{DuplicateKey}}}":1,"{{{DuplicateKey}}}":2}""",
+            "error-nested" =>
+                $$$"""{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"m","data":{"{{{DuplicateKey}}}":1,"{{{DuplicateKey}}}":2}}}""",
+            "result-top" =>
+                $$$"""{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"ok"}],"{{{DuplicateKey}}}":1,"{{{DuplicateKey}}}":2}}""",
+            "result-nested" or "initialize-result" =>
+                $$$"""{"jsonrpc":"2.0","id":{{{(shape == "initialize-result" ? 1 : 2)}}},"result":{"structuredContent":{"{{{DuplicateKey}}}":1,"{{{DuplicateKey}}}":2}}}""",
+            _ => throw new ArgumentOutOfRangeException(nameof(shape))
+        };
+
+        foreach (var continueOnError in new[] { false, true })
+        {
+            var h = Prepare(Config() with { ContinueOnError = continueOnError }, arguments: PageArgs());
+            HttpResponseMessage Answer() => shape == "sse-error"
+                ? Sse($"event: message\ndata: {body}\n\n")
+                : Json((HttpStatusCode)status, body);
+            if (shape == "initialize-result")
+            {
+                // A success status other than 200 makes the fake server send InitializeBody.
+                h.Server.InitializeStatus = (HttpStatusCode)299;
+                h.Server.InitializeBody = ("application/json", body);
+            }
+            else
+            {
+                h.Server.OnToolsCall = _ => Answer();
+            }
+
+            var text = await FailureTextAsync(h, continueOnError);
+            Assert.Contains(shape == "initialize-result" ? "for initialize" : named, text);
+            Assert.DoesNotContain("DUPKEY", text);
+            Assert.DoesNotContain(BodyMarker, text);
+            Assert.DoesNotContain(nameof(ArgumentException), text);
+            if (continueOnError)
+            {
+                VerifyNextCalled(h.Next, h.DataContext, h.NodeContext);
+                Assert.Empty(new DataContextWrites(h.DataContext).All);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AToolTextWithARepeatedKey_IsWrittenWithTheLastValue()
+    {
+        var h = Prepare(Config(), arguments: PageArgs());
+        h.Server.OnToolsCall = _ => Json(HttpStatusCode.OK, ToolResult("""{"rtId":"first","rtId":"last"}"""));
+
+        await h.Node.ProcessObjectAsync(h.DataContext, h.NodeContext);
+
+        var written = Assert.Single(new DataContextWrites(h.DataContext).All, w => w.Path == "$.result").Value;
+        var result = Assert.IsType<JsonObject>(written);
+        Assert.Equal("last", result["rtId"]!.GetValue<string>());
+        Assert.Single(result);
+    }
+
+    [Fact]
+    public async Task AContentItemWithATypeOrTextOfAnotherKind_IsSkippedOrEmpty_NeverAnError()
+    {
+        var h = Prepare(Config(), arguments: PageArgs());
+        h.Server.OnToolsCall = _ => Json(HttpStatusCode.OK,
+            """{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":7,"text":"skipped"},{"type":"text","text":{"x":1}},{"type":"text","text":"kept"}]}}""");
+
+        await h.Node.ProcessObjectAsync(h.DataContext, h.NodeContext);
+
+        var written = Assert.Single(new DataContextWrites(h.DataContext).All, w => w.Path == "$.result").Value;
+        Assert.Equal("\nkept", Assert.IsAssignableFrom<JsonValue>(written).GetValue<string>());
+    }
+
     [Fact]
     public void Redact_ReplacesEveryOccurrenceOfTheToken()
     {

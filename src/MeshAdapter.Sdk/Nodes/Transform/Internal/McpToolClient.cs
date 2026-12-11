@@ -176,10 +176,12 @@ internal sealed class McpToolClient(HttpClient httpClient, Uri endpoint, string 
 
     internal JsonNode? ReadToolResult(string toolName, JsonObject result)
     {
+        // TryGetValue, not GetValue: a "type" or "text" of another JSON kind is skipped or empty, never an
+        // InvalidOperationException that would bypass the node's error handling.
         var texts = result["content"] is JsonArray content
             ? content.OfType<JsonObject>()
-                .Where(item => item["type"]?.GetValue<string>() == "text")
-                .Select(item => item["text"]?.GetValue<string>() ?? string.Empty)
+                .Where(item => AsString(item["type"]) == "text")
+                .Select(item => AsString(item["text"]) ?? string.Empty)
                 .ToList()
             : [];
 
@@ -202,23 +204,57 @@ internal sealed class McpToolClient(HttpClient httpClient, Uri endpoint, string 
         return texts.Count == 0 ? null : JsonValue.Create(string.Join("\n", texts));
     }
 
-    private static JsonObject? TryParse(string json) => TryParseAny(json) as JsonObject;
+    private static string? AsString(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
+    /// <summary>
+    ///     A JSON-RPC message of the server, or <c>null</c> when the text is none: not JSON, not an object, or an
+    ///     object that repeats a key anywhere. A repeated key is rejected, not resolved: a <see cref="JsonObject" />
+    ///     parsed from it throws on first access an <see cref="ArgumentException" /> whose message names the
+    ///     server-chosen key, and an envelope the server cannot write unambiguously is no answer to quote from.
+    ///     Such a body takes the path of any other answer without a JSON-RPC message (status, type, length).
+    /// </summary>
+    private static JsonObject? TryParse(string json)
+    {
+        return TryReadDocument(json, out var root) && root.ValueKind == JsonValueKind.Object &&
+               !JsonDuplicateKeys.TryFindDuplicateKey(root, out _)
+            ? JsonDuplicateKeys.RewriteLastValueWins(root) as JsonObject
+            : null;
+    }
+
+    /// <summary>
+    ///     The text content of a tool result as JSON, or <c>null</c> when it is no JSON object or array. The text is
+    ///     the tool's payload, not the envelope: a repeated key is resolved (last occurrence wins, as everywhere data
+    ///     enters the data context), so no lazily throwing <see cref="JsonObject" /> reaches a later node.
+    /// </summary>
     private static JsonNode? TryParseAny(string json)
     {
+        return TryReadDocument(json, out var root) ? JsonDuplicateKeys.RewriteLastValueWins(root) : null;
+    }
+
+    /// <summary>
+    ///     Reads <paramref name="json" /> as a JSON object or array without building a <see cref="JsonObject" />.
+    ///     Every failure of the parser is "not JSON": none of its messages reaches an error, as they can quote the
+    ///     server's text.
+    /// </summary>
+    private static bool TryReadDocument(string json, out JsonElement root)
+    {
+        root = default;
         var trimmed = json.TrimStart();
         if (trimmed.Length == 0 || (trimmed[0] != '{' && trimmed[0] != '['))
         {
-            return null;
+            return false;
         }
 
         try
         {
-            return JsonNode.Parse(json);
+            using var document = JsonDocument.Parse(json);
+            root = document.RootElement.Clone();
+            return true;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
         {
-            return null;
+            return false;
         }
     }
 

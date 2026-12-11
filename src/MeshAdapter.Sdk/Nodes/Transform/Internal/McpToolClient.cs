@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -26,6 +27,9 @@ internal sealed class McpToolClient(HttpClient httpClient, Uri endpoint, string 
     internal const string ProtocolVersion = "2025-03-26";
 
     private const int MaxQuotedToolErrorLength = 1000;
+
+    /// <summary>The longest JSON-RPC error message a failure quotes (after masking the token).</summary>
+    internal const int MaxQuotedRpcErrorLength = 300;
 
     private string? _sessionId;
 
@@ -102,20 +106,20 @@ internal sealed class McpToolClient(HttpClient httpClient, Uri endpoint, string 
 
         var message = FindResponse(text, id);
 
-        // A JSON-RPC error wins over the HTTP status: it carries the server's code and message.
-        if (message?["error"] is JsonObject error)
+        // Only a well-formed JSON-RPC error answering this request is quoted, masked and shortened; it wins over
+        // the HTTP status, as it carries the server's code and message. Any other answer is named by status,
+        // content type and length only, never by its body: the body of a wrong endpoint or a gateway (also a JSON
+        // error envelope) can echo the request, its credentials included.
+        if (TryReadRpcError(message, id, out var code, out var errorMessage))
         {
-            var code = error["code"]?.ToJsonString() ?? "?";
-            var errorMessage = error["message"]?.GetValue<string>() ?? "no message";
-            throw new McpToolCallException($"MCP error {code} on {what}: {errorMessage}");
+            throw new McpToolCallException(string.Create(CultureInfo.InvariantCulture,
+                $"MCP error {code} on {what}: {Excerpt(errorMessage, MaxQuotedRpcErrorLength)}"));
         }
 
-        // An answer without a JSON-RPC message is named by status, content type and length only, never by its
-        // body: the body of a wrong endpoint or a gateway can echo the request, its credentials included.
         if (!response.IsSuccessStatusCode)
         {
             throw new McpToolCallException(
-                $"MCP server answered {what} with HTTP {(int)response.StatusCode} {response.ReasonPhrase} " +
+                $"MCP server answered {what} with HTTP {(int)response.StatusCode} {StandardReason(response.StatusCode)} " +
                 $"({DescribeBody(response, text)}). Check the server URL and the service account.");
         }
 
@@ -216,6 +220,39 @@ internal sealed class McpToolClient(HttpClient httpClient, Uri endpoint, string 
         {
             return null;
         }
+    }
+
+    /// <summary>
+    ///     A JSON-RPC 2.0 error answering request <paramref name="id" />: <c>jsonrpc</c> "2.0", the request's
+    ///     <c>id</c> and an <c>error</c> object with an integer <c>code</c> and a text <c>message</c>. Anything
+    ///     else (a gateway's <c>{"error":{…}}</c> envelope, a missing or foreign id) is no JSON-RPC error.
+    /// </summary>
+    internal static bool TryReadRpcError(JsonObject? message, int id, out long code, out string errorMessage)
+    {
+        code = 0;
+        errorMessage = string.Empty;
+        if (message?["jsonrpc"] is not JsonValue version || !version.TryGetValue<string>(out var versionText) ||
+            versionText != "2.0" ||
+            message["id"] is not JsonValue messageId || !messageId.TryGetValue<int>(out var idValue) || idValue != id ||
+            message["error"] is not JsonObject error ||
+            error["code"] is not JsonValue codeValue || !codeValue.TryGetValue<long>(out var codeNumber) ||
+            error["message"] is not JsonValue textValue || !textValue.TryGetValue<string>(out var text))
+        {
+            return false;
+        }
+
+        code = codeNumber;
+        errorMessage = text;
+        return true;
+    }
+
+    /// <summary>
+    ///     The standard name of a status code; the reason phrase the server sent is free text it chooses and is
+    ///     never quoted.
+    /// </summary>
+    internal static string StandardReason(HttpStatusCode statusCode)
+    {
+        return Enum.IsDefined(statusCode) ? statusCode.ToString() : "(non-standard status)";
     }
 
     /// <summary>The kind of an answer for an error message: its content type and length, never its text.</summary>

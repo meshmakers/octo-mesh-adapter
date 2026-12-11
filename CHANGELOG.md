@@ -7,12 +7,19 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 ### Fixed (MCP and LLM error messages)
 
 - AB#10627: `McpToolCall@1` no longer quotes the MCP server's answer in its error when the answer is an HTTP error or
-  carries no JSON-RPC result (the `initialize` handshake included): the message names status, reason, content type
-  and length only, since the body of a wrong endpoint can echo the request. JSON-RPC errors and `isError` tool results
-  keep their message. `LlmQuery@1` already reported a refused handshake this way. Test:
-  `McpToolCallNodeTests.AnAnswerWithoutJsonRpc_IsNamedByStatusTypeAndLength_NeverByItsBody`.
-- AB#10627: `LlmQuery@1` no longer gives the provider-mismatch hint for a 404 whose answer names an unknown model
-  (e.g. a model-name typo against an OpenAI-compatible server); the provider's answer passes unchanged.
+  carries no JSON-RPC result (the `initialize` handshake included): the message names status, the standard name of
+  the status code (never the server's reason phrase), content type and length only, since the body of a wrong endpoint
+  can echo the request. Only a well-formed JSON-RPC error answering the request (`jsonrpc` "2.0", the request's `id`,
+  an integer `code` and a text `message`) is quoted, masked and cut to 300 characters; a gateway's JSON error envelope
+  without them is treated like any other body. `isError` tool results keep their message. `LlmQuery@1` already
+  reported a refused handshake this way. Tests: `McpToolCallNodeTests.AnAnswerWithoutJsonRpc_IsNamedByStatusTypeAndLength_NeverByItsBody`,
+  `AJsonErrorThatIsNoJsonRpcAnswer_IsNeverQuoted`, `AWellFormedJsonRpcError_IsQuotedMaskedAndCut`,
+  `TheServersReasonPhrase_IsNeverQuoted_OnlyTheStandardName`.
+- AB#10627: `LlmQuery@1` no longer gives the provider-mismatch hint for a 404 whose provider error envelope names an
+  unknown model (OpenAI `model_not_found`, Anthropic `not_found_error` with a `model:` message, Ollama's
+  `model "x" not found`); the provider's answer passes unchanged. Only the envelope decides, never the host or a
+  gateway page, and a 405 always keeps the hint. Tests: `LlmQueryNodeTests.AnUnknownModel_Is404WithoutTheProviderMismatchHint_AndKeepsTheProviderAnswer`,
+  `ANotFoundWithoutAnUnknownModelEnvelope_KeepsTheProviderMismatchHint`, `NamesAnUnknownModel_ReadsOnlyTheProviderEnvelopeOfA404`.
 
 ### Added (central key on LlmQuery@1)
 

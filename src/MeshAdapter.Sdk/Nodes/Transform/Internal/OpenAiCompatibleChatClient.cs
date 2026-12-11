@@ -388,7 +388,8 @@ internal sealed class OpenAiCompatibleChatClient(
         var message = BuildApiErrorMessage(status, body);
         return temperatureSent && TryReadSamplingRejection(status, body, out var providerError)
             ? new LlmSamplingRejectedException(message, providerError)
-            : new HttpRequestException(message, null, status);
+            : LlmProviderMismatchChatClient.WithProviderErrorBody(new HttpRequestException(message, null, status),
+                body);
     }
 
     /// <summary>

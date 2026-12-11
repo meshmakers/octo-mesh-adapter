@@ -605,6 +605,12 @@ public class LlmQueryNodeTests
     [InlineData(LlmProvider.Anthropic,
         """{"type":"error","error":{"type":"not_found_error","message":"model: modl-test"}}""",
         "model: modl-test")]
+    [InlineData(LlmProvider.OpenAiCompatible,
+        """{"error":"model \"modl-test\" not found, try pulling it first"}""",
+        "modl-test")]
+    [InlineData(LlmProvider.OpenAiCompatible,
+        """{"error":{"message":"model \"modl-test\" not found, try pulling it first","type":"api_error","param":null,"code":null}}""",
+        "modl-test")]
     public async Task AnUnknownModel_Is404WithoutTheProviderMismatchHint_AndKeepsTheProviderAnswer(
         LlmProvider provider, string answer, string cause)
     {
@@ -619,6 +625,54 @@ public class LlmQueryNodeTests
         Assert.DoesNotContain("The node option 'provider'", text, StringComparison.Ordinal);
         Assert.DoesNotContain("usually ends in /v1", text, StringComparison.Ordinal);
         Assert.DoesNotContain(ApiKey, text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // A gateway's 404 page at a host that names models: the host and the page text say "model" and "not found",
+    // but no provider envelope does, so it stays a mismatch.
+    [InlineData("https://models.example.com/v1", HttpStatusCode.NotFound,
+        "<html><body>404 Not Found</body></html>")]
+    [InlineData("https://models.example.com/v1", HttpStatusCode.NotFound,
+        "<html><body>The requested model endpoint was not found</body></html>")]
+    // An envelope that only mentions a model in free text is no unknown-model answer.
+    [InlineData("https://models.example.com/v1", HttpStatusCode.NotFound,
+        """{"error":{"message":"Route /models/v1/chat/completions not found","type":"invalid_request_error"}}""")]
+    // The exemption holds for a 404 only; a 405 stays a mismatch whatever its answer says.
+    [InlineData(OpenRouterUrl, HttpStatusCode.MethodNotAllowed,
+        """{"error":{"message":"The model `modl-test` does not exist","type":"invalid_request_error","code":"model_not_found"}}""")]
+    public async Task ANotFoundWithoutAnUnknownModelEnvelope_KeepsTheProviderMismatchHint(string baseUrl,
+        HttpStatusCode status, string answer)
+    {
+        _aiConfiguration = WithBaseUrl(baseUrl);
+        _wire.Answers.Enqueue((status, answer));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() =>
+            RunAsync(Config() with { Provider = LlmProvider.OpenAiCompatible }));
+
+        Assert.Single(_wire.Requests);
+        var text = ex.ToString();
+        Assert.Contains("The node option 'provider' (OpenAiCompatible)", text, StringComparison.Ordinal);
+        Assert.Contains("usually ends in /v1", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(ApiKey, text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, """{"error":{"code":"model_not_found","message":"x"}}""", true)]
+    [InlineData(HttpStatusCode.NotFound, """{"type":"error","error":{"type":"not_found_error","message":"model: x"}}""", true)]
+    [InlineData(HttpStatusCode.NotFound, """{"error":"model \"x\" not found, try pulling it first"}""", true)]
+    [InlineData(HttpStatusCode.NotFound, """{"error":"model 'x' not found"}""", true)]
+    [InlineData(HttpStatusCode.NotFound, """{"error":{"message":"model \"x\" not found","type":"api_error"}}""", true)]
+    [InlineData(HttpStatusCode.MethodNotAllowed, """{"error":{"code":"model_not_found","message":"x"}}""", false)]
+    [InlineData(HttpStatusCode.NotFound, """{"type":"error","error":{"type":"not_found_error","message":"Not Found"}}""", false)]
+    [InlineData(HttpStatusCode.NotFound, """{"error":{"message":"Not Found","code":404}}""", false)]
+    [InlineData(HttpStatusCode.NotFound, """{"error":"the model endpoint was not found"}""", false)]
+    [InlineData(HttpStatusCode.NotFound, "<html>model not found</html>", false)]
+    [InlineData(HttpStatusCode.NotFound, "", false)]
+    [InlineData(HttpStatusCode.NotFound, null, false)]
+    public void NamesAnUnknownModel_ReadsOnlyTheProviderEnvelopeOfA404(HttpStatusCode status, string? body,
+        bool expected)
+    {
+        Assert.Equal(expected, LlmProviderMismatchChatClient.NamesAnUnknownModel(status, body));
     }
 
     [Fact]

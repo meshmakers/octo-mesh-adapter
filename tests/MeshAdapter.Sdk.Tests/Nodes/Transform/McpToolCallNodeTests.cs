@@ -492,25 +492,117 @@ public class McpToolCallNodeTests : NodeTestBase
                 };
             }
 
-            var error = string.Empty;
-            if (continueOnError)
-            {
-                await h.Node.ProcessObjectAsync(h.DataContext, h.NodeContext);
-            }
-            else
-            {
-                error = (await Assert.ThrowsAnyAsync<Exception>(() =>
-                    h.Node.ProcessObjectAsync(h.DataContext, h.NodeContext))).ToString();
-            }
-
-            var logged = string.Join("\n", Fake.GetCalls(h.Logger).SelectMany(call => call.Arguments)
-                .SelectMany(argument => argument is object?[] values ? values : [argument])
-                .Select(argument => argument?.ToString()));
-            var text = error + "\n" + logged;
+            var text = await FailureTextAsync(h, continueOnError);
             Assert.Contains(named, text);
             Assert.Contains($"{contentType}, {body.Length} characters", text);
             Assert.DoesNotContain(BodyMarker, text);
         }
+    }
+
+    /// <summary>The thrown error (without continueOnError) or everything logged (with it).</summary>
+    private static async Task<string> FailureTextAsync(Harness h, bool continueOnError)
+    {
+        var error = string.Empty;
+        if (continueOnError)
+        {
+            await h.Node.ProcessObjectAsync(h.DataContext, h.NodeContext);
+        }
+        else
+        {
+            error = (await Assert.ThrowsAnyAsync<Exception>(() =>
+                h.Node.ProcessObjectAsync(h.DataContext, h.NodeContext))).ToString();
+        }
+
+        var logged = string.Join("\n", Fake.GetCalls(h.Logger).SelectMany(call => call.Arguments)
+            .SelectMany(argument => argument is object?[] values ? values : [argument])
+            .Select(argument => argument?.ToString()));
+        return error + "\n" + logged;
+    }
+
+    // A JSON body with an "error" object that is no JSON-RPC answer to the request (a gateway's or a wrong
+    // endpoint's error envelope) is named by status, type and length, never quoted.
+    [Theory]
+    [InlineData("initialize", 401, """{"error":{"code":401,"message":"denied for Bearer {token} BODY-MARKER-never-quoted"}}""", "HTTP 401 Unauthorized")]
+    [InlineData("tools/call", 502, """{"error":{"code":502,"message":"upstream echo {token} BODY-MARKER-never-quoted"}}""", "HTTP 502 BadGateway")]
+    [InlineData("tools/call", 200, """{"error":{"code":-32600,"message":"echo {token} BODY-MARKER-never-quoted"}}""", "no JSON-RPC result")]
+    [InlineData("tools/call", 400, """{"jsonrpc":"2.0","error":{"code":-32600,"message":"no id {token} BODY-MARKER-never-quoted"}}""", "HTTP 400 BadRequest")]
+    [InlineData("tools/call", 400, """{"jsonrpc":"2.0","id":7,"error":{"code":-32600,"message":"foreign id {token} BODY-MARKER-never-quoted"}}""", "HTTP 400 BadRequest")]
+    [InlineData("tools/call", 400, """{"jsonrpc":"1.0","id":2,"error":{"code":-32600,"message":"old version {token} BODY-MARKER-never-quoted"}}""", "HTTP 400 BadRequest")]
+    [InlineData("tools/call", 400, """{"jsonrpc":"2.0","id":2,"error":{"code":"E1","message":"text code {token} BODY-MARKER-never-quoted"}}""", "HTTP 400 BadRequest")]
+    public async Task AJsonErrorThatIsNoJsonRpcAnswer_IsNeverQuoted(string step, int status, string answer,
+        string named)
+    {
+        var body = answer.Replace("{token}", Token, StringComparison.Ordinal);
+        foreach (var continueOnError in new[] { false, true })
+        {
+            var h = Prepare(Config() with { ContinueOnError = continueOnError }, arguments: PageArgs());
+            if (step == "initialize")
+            {
+                h.Server.InitializeStatus = (HttpStatusCode)status;
+                h.Server.InitializeBody = ("application/json", body);
+            }
+            else
+            {
+                h.Server.OnToolsCall = _ => Json((HttpStatusCode)status, body);
+            }
+
+            var text = await FailureTextAsync(h, continueOnError);
+            Assert.Contains(named, text);
+            Assert.Contains($"{body.Length} characters", text);
+            Assert.DoesNotContain(BodyMarker, text);
+            Assert.DoesNotContain(Token, text);
+        }
+    }
+
+    [Theory]
+    [InlineData(200)]
+    [InlineData(400)]
+    [InlineData(500)]
+    public async Task AWellFormedJsonRpcError_IsQuotedMaskedAndCut(int status)
+    {
+        var h = Prepare(Config(), token: LongToken, arguments: PageArgs());
+        var longMessage = $"rejected for {LongToken} " + new string('x', 2000);
+        h.Server.OnToolsCall = _ => Json((HttpStatusCode)status, new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = 2,
+            ["error"] = new JsonObject { ["code"] = -32603, ["message"] = longMessage }
+        }.ToJsonString());
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => h.Node.ProcessObjectAsync(h.DataContext, h.NodeContext));
+
+        Assert.Contains("MCP error -32603 on tool 'knowledge_upsert_page': rejected for ***", ex.Message);
+        Assert.DoesNotContain(LongToken[..20], ex.ToString());
+        Assert.DoesNotContain(new string('x', McpToolClient.MaxQuotedRpcErrorLength), ex.ToString());
+        Assert.Contains("…", ex.Message);
+    }
+
+    [Fact]
+    public async Task TheServersReasonPhrase_IsNeverQuoted_OnlyTheStandardName()
+    {
+        foreach (var continueOnError in new[] { false, true })
+        {
+            var h = Prepare(Config() with { ContinueOnError = continueOnError }, arguments: PageArgs());
+            h.Server.OnToolsCall = _ => new HttpResponseMessage(HttpStatusCode.BadGateway)
+            {
+                ReasonPhrase = $"echo {Token} {BodyMarker}",
+                Content = new StringContent("<html>bad gateway</html>", Encoding.UTF8, "text/html")
+            };
+
+            var text = await FailureTextAsync(h, continueOnError);
+            Assert.Contains("HTTP 502 BadGateway", text);
+            Assert.DoesNotContain(BodyMarker, text);
+            Assert.DoesNotContain(Token, text);
+        }
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, "NotFound")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "ServiceUnavailable")]
+    [InlineData((HttpStatusCode)599, "(non-standard status)")]
+    public void StandardReason_NamesTheStatusCode_NotTheServersText(HttpStatusCode status, string expected)
+    {
+        Assert.Equal(expected, McpToolClient.StandardReason(status));
     }
 
     [Fact]

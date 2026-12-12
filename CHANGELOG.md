@@ -4,6 +4,20 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Added (jsonSchema without constrained decoding)
+
+- AB#10917: `AnthropicAiQuery@1` and `LlmQuery@1` take `schemaEnforcement` (`provider`, the default and the behaviour
+  before, or `validateOnly`; case-insensitive, any other value is refused when the pipeline is read, naming both).
+  With `validateOnly` no schema and no response format go to the provider (no `output_config` / `response_format`, in
+  the initial call and in repair calls); the schema is still parsed before the first call and named in the prompt,
+  and the answer goes through the same deterministic repair, schema validation, bounded repair calls and JSONPath
+  error as before. With `provider` and the Anthropic Messages API (`AnthropicAiQuery@1`, `LlmQuery@1` with provider
+  `Anthropic`, also via `baseUrl` or `keySource: Central`) a prepared schema with more than 24 optional or more than
+  16 union-typed properties (counted over all object schemas; optional = not in `required`, union = `type` array or
+  `anyOf`) now runs validate-only with one Info line naming the counts and the limits, instead of the provider's
+  HTTP 400; at or under the limits nothing changes, and OpenAI-compatible endpoints always get their schema. Tests:
+  `AiQuerySchemaEnforcementTests`.
+
 ### Added (PDF to OpenAI-compatible endpoints)
 
 - AB#10750: `LlmQuery@1` takes `allowPdfAttachments` (default `false`). With provider `OpenAiCompatible` it sends a PDF

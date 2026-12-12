@@ -8,6 +8,8 @@ namespace Meshmakers.Octo.MeshAdapter.Nodes.Transform;
 [NodeName("AnthropicAiQuery", 1)]
 public record AnthropicAiQueryNodeConfiguration : SourceTargetPathNodeConfiguration
 {
+    private string _schemaEnforcement = LlmSchemaEnforcement.Provider;
+
     /// <summary>
     /// Name of the AiConfiguration entity in GlobalConfiguration to load the API key from.
     /// When set, the API key is read from the configuration entity and never exposed in the data context.
@@ -326,7 +328,8 @@ public record AnthropicAiQueryNodeConfiguration : SourceTargetPathNodeConfigurat
     /// <remarks>
     ///     <para>
     ///         When set, the node (1) asks the API for constrained decoding with the schema
-    ///         (<c>output_config.format</c>, structured outputs), (2) validates the parsed answer
+    ///         (<c>output_config.format</c>, structured outputs) unless <see cref="SchemaEnforcement" /> is
+    ///         <c>validateOnly</c> or the schema is over the API's documented limits, (2) validates the parsed answer
     ///         against the full schema after the deterministic repairs (JSON extraction from prose,
     ///         mechanical repair of naked quotes, trailing commas and unclosed brackets, repeated
     ///         keys), and (3) when the answer still does not parse or violates the schema, runs at
@@ -356,6 +359,23 @@ public record AnthropicAiQueryNodeConfiguration : SourceTargetPathNodeConfigurat
     /// </summary>
     [PropertyGroup("Output", 5)]
     public int MaxJsonRepairAttempts { get; set; } = 1;
+
+    /// <summary>
+    /// Who enforces <c>jsonSchema</c>: <c>provider</c> (default, the behaviour before the option) sends
+    /// the schema to the provider for constrained decoding and validates the answer client-side as well;
+    /// <c>validateOnly</c> sends no schema and no response format to the provider (initial and repair calls) and
+    /// relies on the client-side repair, validation and bounded repair calls alone, for a schema the provider
+    /// cannot compile. With the Anthropic Messages API a schema over its documented limits (more than 24 optional
+    /// or more than 16 union-typed properties) runs as <c>validateOnly</c> by itself, with one Info line naming
+    /// the counts. Any other value is refused when the pipeline definition is read. Ignored without
+    /// <c>jsonSchema</c>.
+    /// </summary>
+    [PropertyGroup("Output", 7)]
+    public string SchemaEnforcement
+    {
+        get => _schemaEnforcement;
+        set => _schemaEnforcement = LlmSchemaEnforcement.Normalize(value);
+    }
 
     /// <summary>
     ///     Optional JSONPath where the node writes what its API calls used (AB#8658): <c>model</c>,

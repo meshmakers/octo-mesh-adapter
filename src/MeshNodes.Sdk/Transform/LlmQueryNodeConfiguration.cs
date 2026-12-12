@@ -29,6 +29,7 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     private double? _temperature;
     private string _responseFormat = "json";
     private int _maxToolResultChars = DefaultMaxToolResultChars;
+    private string _schemaEnforcement = LlmSchemaEnforcement.Provider;
 
     // ---- Connection group ----
 
@@ -295,7 +296,7 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     /// <summary>
     /// Optional JSON Schema enforced server-side via the provider's structured outputs
     /// (constrained decoding) and validated on the answer. Requires a model with
-    /// structured-output support.
+    /// structured-output support, unless <see cref="SchemaEnforcement"/> is validateOnly.
     /// </summary>
     [PropertyGroup("Output", 4, "code")]
     public string? JsonSchema { get; set; }
@@ -307,6 +308,23 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     /// </summary>
     [PropertyGroup("Output", 5)]
     public int MaxJsonRepairAttempts { get; set; } = 1;
+
+    /// <summary>
+    /// Who enforces <c>jsonSchema</c>: <c>provider</c> (default, the behaviour before the option) sends
+    /// the schema to the provider for constrained decoding and validates the answer client-side as well;
+    /// <c>validateOnly</c> sends no schema and no response format to the provider (initial and repair calls) and
+    /// relies on the client-side repair, validation and bounded repair calls alone, for a schema the provider
+    /// cannot compile. With the Anthropic Messages API a schema over its documented limits (more than 24 optional
+    /// or more than 16 union-typed properties) runs as <c>validateOnly</c> by itself, with one Info line naming
+    /// the counts. Any other value is refused when the pipeline definition is read. Ignored without
+    /// <c>jsonSchema</c>.
+    /// </summary>
+    [PropertyGroup("Output", 7)]
+    public string SchemaEnforcement
+    {
+        get => _schemaEnforcement;
+        set => _schemaEnforcement = LlmSchemaEnforcement.Normalize(value);
+    }
 
     /// <summary>
     /// Path the summed token usage of every call (tool rounds and repair calls included) is written to.

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Meshmakers.Octo.MeshAdapter.Nodes.Transform;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.MeshAdapter.Common;
@@ -96,7 +97,8 @@ internal sealed class LlmQueryEngine(
             var schema = jsonSchemaMode ? AiJsonSchemaResponseProcessor.ParseSchema(options.JsonSchema!) : null;
             var apiSchema = jsonSchemaMode ? AiJsonSchemaResponseProcessor.BuildApiSchema(options.JsonSchema!) : null;
             // The chat client gets the schema that is sent: the prepared copy, not the authored one.
-            var responseFormat = apiSchema == null
+            // Validate-only sends none (initial and repair calls); the client-side validation below stays.
+            var responseFormat = apiSchema == null || !SendsSchemaToProvider(options, apiSchema, nodeContext)
                 ? null
                 : ChatResponseFormat.ForJsonSchema(JsonSerializer.SerializeToElement(apiSchema));
 
@@ -323,7 +325,7 @@ internal sealed class LlmQueryEngine(
                 ? await AiJsonSchemaResponseProcessor.ProcessAsync(aiResponse, options.JsonSchema!, schema!,
                     options.MaxJsonRepairAttempts,
                     repairPrompt => ExecuteJsonRepairCallAsync(apiKey, model, maxTokens, sampling, repairPrompt,
-                        responseFormat!, usage),
+                        responseFormat, usage),
                     nodeContext)
                 : LlmResponseProcessor.ProcessResponse(aiResponse, options.ResponseFormat, nodeContext);
 
@@ -627,6 +629,41 @@ internal sealed class LlmQueryEngine(
             $"{options.NodeDisplayName} uses mcpConfigurationNames: the MCP server URL of the node or of the " +
             "AiConfiguration (McpServerUrl) and the node's mcpServiceAccountConfigName are ignored. Server, identity " +
             "and allowed tools come from the McpConfigurations; remove the legacy settings.");
+    }
+
+    /// <summary>
+    ///     Whether the jsonSchema of the run goes to the provider for constrained decoding: not with
+    ///     <c>schemaEnforcement: validateOnly</c>, and not when the run speaks the Anthropic Messages API and the
+    ///     prepared schema is over the API's documented limits — then exactly one Info line names the counts and
+    ///     the limits. Either way the answer is validated client-side.
+    /// </summary>
+    internal static bool SendsSchemaToProvider(LlmQueryOptions options, JsonNode apiSchema, INodeContext nodeContext)
+    {
+        if (options.SchemaEnforcement == LlmSchemaEnforcement.ValidateOnly)
+        {
+            nodeContext.Debug("schemaEnforcement validateOnly: the jsonSchema is not sent to the provider; the " +
+                              "answer is validated client-side");
+            return false;
+        }
+
+        if (!options.UsesAnthropicMessagesApi)
+        {
+            return true;
+        }
+
+        var complexity = AnthropicSchemaLimits.Count(apiSchema);
+        if (!AnthropicSchemaLimits.Exceeds(complexity))
+        {
+            return true;
+        }
+
+        nodeContext.Info(
+            $"jsonSchema has {complexity.OptionalProperties} optional and {complexity.UnionTypedProperties} " +
+            "union-typed properties; the Anthropic Messages API compiles at most " +
+            $"{AnthropicSchemaLimits.MaxOptionalProperties} optional and " +
+            $"{AnthropicSchemaLimits.MaxUnionTypedProperties} union-typed properties for constrained decoding. " +
+            "Running as schemaEnforcement validateOnly: the schema is not sent, the answer is validated client-side.");
+        return false;
     }
 
     /// <summary>
@@ -1034,12 +1071,12 @@ internal sealed class LlmQueryEngine(
     /// <summary>
     ///     One repair call of the jsonSchema mode (AB#8498): a fresh single-turn request with the
     ///     repair system prompt and the repair prompt only — no history, no tools, no original
-    ///     content — with the same constrained-decoding schema, at temperature 0 when the run sends a
+    ///     content — with the same constrained-decoding schema (none in validate-only), at temperature 0 when the run sends a
     ///     temperature and without one when it does not (a model that refused the temperature is not asked
     ///     with one again).
     /// </summary>
     private async Task<string> ExecuteJsonRepairCallAsync(string apiKey, string model, int maxTokens,
-        RunSampling sampling, string repairPrompt, ChatResponseFormat responseFormat, AiUsageAccumulator usage)
+        RunSampling sampling, string repairPrompt, ChatResponseFormat? responseFormat, AiUsageAccumulator usage)
     {
         using var client = chatClientFactory(apiKey);
 

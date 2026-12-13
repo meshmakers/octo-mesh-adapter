@@ -342,6 +342,9 @@ internal class LlmQueryNode(
             JsonFormatSample = config.JsonFormatSample,
             JsonSchema = config.JsonSchema,
             MaxJsonRepairAttempts = config.MaxJsonRepairAttempts,
+            SchemaEnforcement = config.SchemaEnforcement,
+            // Provider Anthropic speaks the Messages API at every endpoint (public API, baseUrl, central gateway).
+            UsesAnthropicMessagesApi = config.Provider == LlmProvider.Anthropic,
             UsageOutputPath = config.UsageOutputPath,
             CacheSource = config.CacheSource,
             MaxToolResultChars = config.MaxToolResultChars ?? LlmQueryNodeConfiguration.DefaultMaxToolResultChars,

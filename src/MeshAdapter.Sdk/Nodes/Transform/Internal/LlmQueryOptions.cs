@@ -161,6 +161,19 @@ internal sealed record LlmQueryOptions
     /// <summary>How many repair calls may follow an answer that violates the schema.</summary>
     public int MaxJsonRepairAttempts { get; init; }
 
+    /// <summary>
+    ///     Who enforces <see cref="JsonSchema" />: <see cref="LlmSchemaEnforcement.Provider" /> (default)
+    ///     sends it for constrained decoding, <see cref="LlmSchemaEnforcement.ValidateOnly" /> sends no response
+    ///     format and validates client-side only.
+    /// </summary>
+    public string SchemaEnforcement { get; init; } = LlmSchemaEnforcement.Provider;
+
+    /// <summary>
+    ///     Whether the chat client of the run speaks the Anthropic Messages API. Only then a schema over
+    ///     the API's documented limits (<see cref="AnthropicSchemaLimits" />) runs validate-only by itself.
+    /// </summary>
+    public bool UsesAnthropicMessagesApi { get; init; }
+
     /// <summary>JSON path the token usage is written to.</summary>
     public string? UsageOutputPath { get; init; }
 

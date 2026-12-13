@@ -234,6 +234,15 @@ public class MeshAdapterSingletonTenantFreedomSweepTests
                 + "RuntimeReadScope of the execution, not on the singleton; the remaining field is the set "
                 + "of reported configuration errors (no tenant). RuntimeReadGuardTests.ForgetTenant_"
                 + "DropsOnlyThatTenantsThrottle and the mesh adapter's lease integration test pin it.",
+            ["TenantAuthorizationMetrics"] =
+                "AB#10955 (common-services). Stateless towards tenants: the counter "
+                + "octo.tenant_auth.decisions carries outcome, token kind, mode, client id, route template "
+                + "and transport as labels - never the tenant id, the user or a token. Its only state is the "
+                + "meter, the series budget (a set of those label combinations, at most 1500) and the "
+                + "client-id label budget; no tenant in any key, no credential, no tenant data. The sweep "
+                + "flags it only for the method name RecordMethodParentTenantAdministration, which counts "
+                + "a CK method call granted by the parent-tenant administration rule under the fixed labels "
+                + "allowed_parent_admin / method; the tenant is never passed to it.",
         };
 
     /// <summary>

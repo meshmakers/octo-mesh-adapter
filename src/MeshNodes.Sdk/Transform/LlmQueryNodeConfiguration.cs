@@ -29,6 +29,7 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     private double? _temperature;
     private string _responseFormat = "json";
     private int _maxToolResultChars = DefaultMaxToolResultChars;
+    private string _schemaEnforcement = LlmSchemaEnforcement.Provider;
 
     // ---- Connection group ----
 
@@ -174,7 +175,8 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     /// <see cref="MaxPdfPages"/>) is exceeded by the bytes to be sent. Only path, type, size and dimensions are logged, never
     /// the content.
     /// With provider <see cref="LlmProvider.OpenAiCompatible"/> images go as image parts (the endpoint must accept
-    /// them) and a PDF fails the node before the call.
+    /// them); a PDF goes as a file part only with <see cref="AllowPdfAttachments"/>, otherwise it fails the node
+    /// before the call.
     /// </summary>
     [PropertyGroup("Attachments", 0, "jsonpath")]
     public string[]? AttachmentPaths { get; set; }
@@ -226,6 +228,17 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     /// </summary>
     [PropertyGroup("Attachments", 6)]
     public int ImageJpegQuality { get; set; } = LlmAttachmentDefaults.ImageJpegQuality;
+
+    /// <summary>
+    /// Lets provider <see cref="LlmProvider.OpenAiCompatible"/> send PDF attachments, as a Chat Completions
+    /// <c>file</c> part (file name and base64 data; the file name is the attachment's data path, e.g.
+    /// <c>upload_scan.pdf</c>). Default <c>false</c>: a PDF fails the node before the call. Not every
+    /// OpenAI-compatible endpoint reads PDF files; one that refuses the file part (HTTP 400) fails the node with a
+    /// message saying so. <see cref="MaxPdfPages"/> applies. Ignored with provider
+    /// <see cref="LlmProvider.Anthropic"/>, which always takes PDFs.
+    /// </summary>
+    [PropertyGroup("Attachments", 7)]
+    public bool AllowPdfAttachments { get; set; }
 
     /// <summary>
     /// Path to a conversation history array of {role, content} entries,
@@ -283,7 +296,7 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     /// <summary>
     /// Optional JSON Schema enforced server-side via the provider's structured outputs
     /// (constrained decoding) and validated on the answer. Requires a model with
-    /// structured-output support.
+    /// structured-output support, unless <see cref="SchemaEnforcement"/> is validateOnly.
     /// </summary>
     [PropertyGroup("Output", 4, "code")]
     public string? JsonSchema { get; set; }
@@ -295,6 +308,23 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     /// </summary>
     [PropertyGroup("Output", 5)]
     public int MaxJsonRepairAttempts { get; set; } = 1;
+
+    /// <summary>
+    /// Who enforces <c>jsonSchema</c>: <c>provider</c> (default, the behaviour before the option) sends
+    /// the schema to the provider for constrained decoding and validates the answer client-side as well;
+    /// <c>validateOnly</c> sends no schema and no response format to the provider (initial and repair calls) and
+    /// relies on the client-side repair, validation and bounded repair calls alone, for a schema the provider
+    /// cannot compile. With the Anthropic Messages API a schema over its documented limits (more than 24 optional
+    /// or more than 16 union-typed properties) runs as <c>validateOnly</c> by itself, with one Info line naming
+    /// the counts. Any other value is refused when the pipeline definition is read. Ignored without
+    /// <c>jsonSchema</c>.
+    /// </summary>
+    [PropertyGroup("Output", 7)]
+    public string SchemaEnforcement
+    {
+        get => _schemaEnforcement;
+        set => _schemaEnforcement = LlmSchemaEnforcement.Normalize(value);
+    }
 
     /// <summary>
     /// Path the summed token usage of every call (tool rounds and repair calls included) is written to.

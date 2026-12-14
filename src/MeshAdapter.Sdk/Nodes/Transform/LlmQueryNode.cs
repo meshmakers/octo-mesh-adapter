@@ -319,8 +319,9 @@ internal class LlmQueryNode(
             MaxPdfPages = config.MaxPdfPages,
             MaxImageDimension = config.MaxImageDimension,
             ImageJpegQuality = config.ImageJpegQuality,
-            // An OpenAI-compatible endpoint gets images only; a PDF fails before the call.
-            SupportsPdfAttachments = config.Provider == LlmProvider.Anthropic,
+            // An OpenAI-compatible endpoint gets a PDF only when the node allows it (not every endpoint reads
+            // PDF files); otherwise a PDF fails before the call. Anthropic always takes PDFs.
+            SupportsPdfAttachments = config.Provider == LlmProvider.Anthropic || config.AllowPdfAttachments,
             SystemPrompt = config.SystemPrompt,
             MaxTokens = config.MaxTokens,
             Temperature = config.Temperature,
@@ -341,6 +342,9 @@ internal class LlmQueryNode(
             JsonFormatSample = config.JsonFormatSample,
             JsonSchema = config.JsonSchema,
             MaxJsonRepairAttempts = config.MaxJsonRepairAttempts,
+            SchemaEnforcement = config.SchemaEnforcement,
+            // Provider Anthropic speaks the Messages API at every endpoint (public API, baseUrl, central gateway).
+            UsesAnthropicMessagesApi = config.Provider == LlmProvider.Anthropic,
             UsageOutputPath = config.UsageOutputPath,
             CacheSource = config.CacheSource,
             MaxToolResultChars = config.MaxToolResultChars ?? LlmQueryNodeConfiguration.DefaultMaxToolResultChars,

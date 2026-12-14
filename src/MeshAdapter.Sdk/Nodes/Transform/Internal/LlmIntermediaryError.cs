@@ -10,7 +10,8 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 ///     large request with an HTML 413 page, which the nodes used to report as "Anthropic API error", so the author
 ///     looked at the wrong system. A provider answers a failure with a JSON
 ///     error envelope (Anthropic <c>{"type":"error","error":{"type":…,"message":…}}</c>, OpenAI-compatible servers
-///     <c>{"error":{…}}</c> or <c>{"error":"…"}</c>, vLLM <c>{"object":"error","message":…,"type":…}</c>); an answer
+///     <c>{"error":{…}}</c> or <c>{"error":"…"}</c>, vLLM <c>{"object":"error","message":…,"type":…}</c>, Google's
+///     OpenAI-compatible endpoint the same object as the one element of an array); an answer
 ///     without one comes from something in between, and its
 ///     message names the host, the status, for 413 the request body size, and at most
 ///     <see cref="MaxBodyCharacters" /> characters of the answer.
@@ -24,7 +25,8 @@ internal static class LlmIntermediaryError
     ///     Whether <paramref name="responseBody" /> is a provider's JSON error envelope: an object whose
     ///     <c>error</c> member is an object with a string <c>type</c>, <c>message</c> or <c>code</c> (Anthropic,
     ///     OpenAI), or a string (Ollama); or the error itself at the top level, a string <c>message</c> with a string
-    ///     <c>type</c> or <c>"object": "error"</c> (vLLM).
+    ///     <c>type</c> or <c>"object": "error"</c> (vLLM). An array whose only element is such an object counts too
+    ///     (Google's OpenAI-compatible endpoint); an array of several elements does not.
     /// </summary>
     internal static bool IsProviderErrorEnvelope(string? responseBody)
     {
@@ -36,8 +38,7 @@ internal static class LlmIntermediaryError
         try
         {
             using var document = JsonDocument.Parse(responseBody);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+            if (!TryGetErrorRoot(document.RootElement, out var root))
             {
                 return false;
             }
@@ -62,6 +63,21 @@ internal static class LlmIntermediaryError
         {
             return false;
         }
+    }
+
+    /// <summary>
+    ///     The object that holds a provider's error: the answer itself when it is an object, or the only element of
+    ///     an array of one object; anything else has none.
+    /// </summary>
+    internal static bool TryGetErrorRoot(JsonElement answer, out JsonElement root)
+    {
+        root = answer;
+        if (answer.ValueKind == JsonValueKind.Array && answer.GetArrayLength() == 1)
+        {
+            root = answer[0];
+        }
+
+        return root.ValueKind == JsonValueKind.Object;
     }
 
     /// <summary>

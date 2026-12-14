@@ -133,6 +133,9 @@ internal class AnthropicAiQueryNode(
             JsonFormatSample = config.JsonFormatSample,
             JsonSchema = config.JsonSchema,
             MaxJsonRepairAttempts = config.MaxJsonRepairAttempts,
+            SchemaEnforcement = config.SchemaEnforcement,
+            // The node always speaks the Anthropic Messages API (its own key or the central gateway).
+            UsesAnthropicMessagesApi = true,
             UsageOutputPath = config.UsageOutputPath,
             CacheSource = config.CacheSource
         };

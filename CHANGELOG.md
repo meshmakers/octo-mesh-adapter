@@ -27,6 +27,37 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   gateway page, and a 405 always keeps the hint. Tests: `LlmQueryNodeTests.AnUnknownModel_Is404WithoutTheProviderMismatchHint_AndKeepsTheProviderAnswer`,
   `ANotFoundWithoutAnUnknownModelEnvelope_KeepsTheProviderMismatchHint`, `NamesAnUnknownModel_ReadsOnlyTheProviderEnvelopeOfA404`.
 
+### Added (jsonSchema without constrained decoding)
+
+- AB#10917: `AnthropicAiQuery@1` and `LlmQuery@1` take `schemaEnforcement` (`provider`, the default and the behaviour
+  before, or `validateOnly`; case-insensitive, any other value is refused when the pipeline is read, naming both).
+  With `validateOnly` no schema and no response format go to the provider (no `output_config` / `response_format`, in
+  the initial call and in repair calls); the schema is still parsed before the first call and named in the prompt,
+  and the answer goes through the same deterministic repair, schema validation, bounded repair calls and JSONPath
+  error as before. With `provider` and the Anthropic Messages API (`AnthropicAiQuery@1`, `LlmQuery@1` with provider
+  `Anthropic`, also via `baseUrl` or `keySource: Central`) a prepared schema with more than 24 optional or more than
+  16 union-typed properties (counted over all object schemas; optional = not in `required`, union = `type` array or
+  `anyOf`) now runs validate-only with one Info line naming the counts and the limits, instead of the provider's
+  HTTP 400; at or under the limits nothing changes, and OpenAI-compatible endpoints always get their schema. Tests:
+  `AiQuerySchemaEnforcementTests`.
+
+### Added (PDF to OpenAI-compatible endpoints)
+
+- AB#10750: `LlmQuery@1` takes `allowPdfAttachments` (default `false`). With provider `OpenAiCompatible` it sends a PDF
+  attachment as a Chat Completions `file` part (`filename` from the data path, e.g. `upload_scan.pdf`, base64 data);
+  images and PDFs keep their order and `maxPdfPages` applies. Without it a PDF still fails the node before the call,
+  and the message now names the option. An HTTP 400 to a request with a PDF fails the node saying the endpoint
+  "probably does not accept PDF files", without the endpoint's answer, whatever its wording (endpoints that only answer
+  with a request schema check on the content part `type` included); an input over the context window and a refused
+  temperature keep their own messages, and a 400 to a request without a PDF is unchanged. This holds only for the
+  request that first sends the PDF: a 400 in a later tool round (the PDF is sent again after the model's tool calls)
+  keeps the provider's message with its answer. Provider `Anthropic` ignores the option.
+- AB#10750: an error answer that is an array of exactly one provider error object (Google's OpenAI-compatible endpoint
+  answers every error so) counts as the provider's own error, for both chat clients: the status messages (429, 503,
+  ...) apply as to the object form, and it is no longer reported as a gateway/ingress answer; the OpenAI-compatible
+  client also reads a refused temperature from it. An array of several elements stays a gateway/ingress answer. With
+  provider `OpenAiCompatible`, an HTTP 400 to a request with a PDF is the PDF refusal before the gateway rule. Tests: `LlmQueryAttachmentTests`.
+
 ### Added (central key on LlmQuery@1)
 
 - AB#10733: `LlmQuery@1` takes `keySource: Central` (default `Configured`, unchanged), like `AnthropicAiQuery@1`:

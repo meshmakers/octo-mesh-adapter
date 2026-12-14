@@ -40,8 +40,18 @@ internal sealed record LlmQueryOptions
     /// <summary>API key set on the node itself; used when the AiConfiguration yields none.</summary>
     public string? ApiKey { get; init; }
 
-    /// <summary>Model set on the node; a prompt template and the AiConfiguration win over it.</summary>
+    /// <summary>
+    ///     Model set on the node. With <see cref="PipelineModelFirst" /> it wins over the prompt template and the
+    ///     AiConfiguration; otherwise both win over it.
+    /// </summary>
     public string? Model { get; init; }
+
+    /// <summary>
+    ///     Whether the model the pipeline names wins: node <see cref="Model" />, then the prompt template's model, then
+    ///     the AiConfiguration's <c>aiModel</c> as the default (<c>LlmQuery@1</c>). <c>false</c> keeps the order of
+    ///     <c>AnthropicAiQuery@1</c>: template, AiConfiguration, node.
+    /// </summary>
+    public bool PipelineModelFirst { get; init; }
 
     /// <summary>Name of the AiPromptTemplate that supplies prompt, model and limits.</summary>
     public string? PromptTemplateName { get; init; }

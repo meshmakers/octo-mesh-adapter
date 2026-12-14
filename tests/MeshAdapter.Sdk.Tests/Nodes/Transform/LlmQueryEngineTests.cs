@@ -63,6 +63,10 @@ public class LlmQueryEngineTests
         return _chat;
     });
 
+    /// <summary>The log without the one line that names the run's model and its source.</summary>
+    private List<string> LogWithoutTheModelLine() =>
+        _log.Where(line => !line.StartsWith("info: Using AI model ", StringComparison.Ordinal)).ToList();
+
     private static LlmQueryOptions Options() => new()
     {
         NodeDisplayName = "TestQuery@1",
@@ -352,8 +356,9 @@ public class LlmQueryEngineTests
         Assert.Equal(500, LlmQueryEngine.ResolveMaxTokens(options, _etlContext, _nodeContext));
         Assert.Equal(0.3, LlmQueryEngine.ResolveTemperature(options, _etlContext, _nodeContext));
 
-        Assert.Equal(3, _log.Count);
-        Assert.All(_log, line =>
+        var warnings = LogWithoutTheModelLine();
+        Assert.Equal(3, warnings.Count);
+        Assert.All(warnings, line =>
         {
             Assert.StartsWith("warning: AiConfiguration 'ai' is not valid JSON (line ", line);
             Assert.DoesNotContain("sk-secret-value", line);
@@ -372,7 +377,7 @@ public class LlmQueryEngineTests
 
         Assert.Equal("any-model",
             LlmQueryEngine.ResolveModel(Options() with { ApiKeyConfigurationName = "ai" }, _etlContext, _nodeContext));
-        Assert.Equal(["warning: AiConfiguration 'ai' is not a JSON object."], _log);
+        Assert.Equal(["warning: AiConfiguration 'ai' is not a JSON object."], LogWithoutTheModelLine());
     }
 
     [Fact]
@@ -410,7 +415,7 @@ public class LlmQueryEngineTests
 
         Assert.Equal("any-model",
             LlmQueryEngine.ResolveModel(Options() with { ApiKeyConfigurationName = "ai" }, _etlContext, _nodeContext));
-        Assert.Empty(_log);
+        Assert.Empty(LogWithoutTheModelLine());
     }
 
     [Fact]

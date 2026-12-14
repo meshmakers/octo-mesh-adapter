@@ -322,13 +322,13 @@ public class LlmQueryNodeCentralKeyTests
     }
 
     [Fact]
-    public async Task Central_TheAiConfigurationSuppliesModelMaxTokensAndTemperature()
+    public async Task Central_WithoutANodeModel_TheAiConfigurationSuppliesModelMaxTokensAndTemperature()
     {
         _aiConfiguration = new JsonObject
         {
             ["aiModel"] = "claude-config-model", ["maxTokens"] = 1234, ["temperature"] = 0.5
         }.ToJsonString();
-        var (node, dataContext, nodeContext, _) = Prepare(Central());
+        var (node, dataContext, nodeContext, _) = Prepare(Central() with { Model = null });
 
         await node.ProcessObjectAsync(dataContext, nodeContext);
 
@@ -336,6 +336,20 @@ public class LlmQueryNodeCentralKeyTests
         Assert.Equal("claude-config-model", body["model"]!.GetValue<string>());
         Assert.Equal(1234, body["max_tokens"]!.GetValue<int>());
         Assert.Equal(0.5, body["temperature"]!.GetValue<double>());
+    }
+
+    [Fact]
+    public async Task Central_TheNodesModel_WinsOverTheAiConfigurationsAiModel_AndTheRunLogsItsSource()
+    {
+        _aiConfiguration = new JsonObject { ["aiModel"] = "claude-config-model", ["maxTokens"] = 1234 }.ToJsonString();
+        var (node, dataContext, nodeContext, _) = Prepare(Central());
+
+        await node.ProcessObjectAsync(dataContext, nodeContext);
+
+        var body = JsonNode.Parse(Assert.Single(_wire.Requests).Body)!;
+        Assert.Equal("claude-node-model", body["model"]!.GetValue<string>());
+        Assert.Equal(1234, body["max_tokens"]!.GetValue<int>());
+        Assert.Contains("Using AI model 'claude-node-model' from the node", EverythingLogged());
     }
 
     [Fact]
@@ -359,7 +373,8 @@ public class LlmQueryNodeCentralKeyTests
 
         var ex = await Assert.ThrowsAnyAsync<Exception>(() => node.ProcessObjectAsync(dataContext, nodeContext));
 
-        Assert.Contains("AI model is required", ex.ToString());
+        Assert.Contains("AI model is required. Set 'model' on the node, a model on the AiPromptTemplate or 'aiModel'",
+            ex.ToString());
         Assert.Empty(_wire.Requests);
     }
 

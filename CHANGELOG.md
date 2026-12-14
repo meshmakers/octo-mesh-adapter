@@ -4,6 +4,22 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Changed (LlmQuery@1 model precedence)
+
+- AB#11087: **Behaviour change.** `LlmQuery@1` now uses the model the pipeline names: node `model`, then the prompt
+  template's `DefaultModelId`, then the AiConfiguration's `aiModel`, which stays required on the CK and is the default.
+  Before, the template and `aiModel` won over the node, so the node's `model` never applied. Pipelines that set their
+  own `model` (or use a template with a model) different from their configuration's `aiModel` now run with that model
+  instead of the configuration's, so one AiConfiguration and key can serve several models. The same order holds with
+  `keySource: Central`. Without any model the node fails before any request, and the message names the three sources
+  in the new order. Every run logs the chosen model and its source (node, template or configuration) once at
+  Information, never the key. `AnthropicAiQuery@1` keeps its order (template, AiConfiguration, node); its model line moves from Debug to
+  Information in the same wording. `maxTokens` and
+  `temperature` keep their order (template, AiConfiguration, node). Tests: `LlmQueryModelPrecedenceTests`,
+  `LlmQueryNodeCentralKeyTests.Central_TheNodesModel_WinsOverTheAiConfigurationsAiModel_AndTheRunLogsItsSource`,
+  `Central_WithoutANodeModel_TheAiConfigurationSuppliesModelMaxTokensAndTemperature`,
+  `Central_WithoutAnyModel_FailsBeforeAnyRequest`.
+
 ### Fixed (MCP and LLM error messages)
 
 - AB#10627: `McpToolCall@1` no longer quotes the MCP server's answer in its error when the answer is an HTTP error or

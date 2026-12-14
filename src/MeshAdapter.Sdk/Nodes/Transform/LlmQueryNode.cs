@@ -309,6 +309,8 @@ internal class LlmQueryNode(
             HasInlineApiKeyOption = false,
             TemperatureIsOptional = true,
             Model = config.Model,
+            // The pipeline's model wins over the AiConfiguration's aiModel, which stays the default.
+            PipelineModelFirst = true,
             PromptTemplateName = config.PromptTemplateName,
             Question = config.Question,
             DataPaths = config.DataPaths,

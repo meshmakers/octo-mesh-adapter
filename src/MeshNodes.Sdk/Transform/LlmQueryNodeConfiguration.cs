@@ -58,8 +58,8 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     /// Well-known name of the AiConfiguration entity that holds the API key and, optionally, the
     /// sealed provider endpoint (providerEndpoint: URL and its own key), which both providers use and
     /// OpenAiCompatible requires. Only Anthropic falls back to https://api.anthropic.com with apiKey when it
-    /// is unset. An aiModel, maxTokens,
-    /// temperature or mcpServerUrl set there wins over the node's own value.
+    /// is unset. Its aiModel is the default model, used when neither the node's <see cref="Model"/> nor the prompt
+    /// template names one. A maxTokens, temperature or mcpServerUrl set there wins over the node's own value.
     /// </summary>
     [PropertyGroup("Connection", 1)]
     public string? ApiKeyConfigurationName { get; set; }
@@ -95,8 +95,9 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
 
     /// <summary>
     /// Model identifier as the provider expects it (on Microsoft Foundry and Azure OpenAI the deployment
-    /// name). A prompt
-    /// template's model and the AiConfiguration's aiModel win over it.
+    /// name). Order, most specific first: this value, then the prompt template's model, then the AiConfiguration's
+    /// aiModel as the default. Set it to use another model with the same AiConfiguration and key; leave it unset to
+    /// use the configuration's aiModel. The run logs the model it uses and where it came from.
     /// </summary>
     [PropertyGroup("AI Configuration")]
     public string? Model { get; set; }

@@ -1219,7 +1219,8 @@ Ollama check by hand: an AiConfiguration with `baseUrl` `http://127.0.0.1:11434/
 - **Ollama ignores `max_completion_tokens`** (the field the library sends; measured with Ollama 0.40.17: 16 sent, 257 tokens returned with `finish_reason: stop`), so `maxTokens` and the truncation error are not enforced there. There is deliberately no per-host switch to `max_tokens`.
 - Small local models are weak at tool calls and their arguments (e.g. a made-up `tenantId`); reasoning models spend output tokens before the answer, so keep `maxTokens` generous.
 - An answer cut at the token limit in the middle of a tool call stays a truncation (`Length`): the tool is not called with the fragment.
-- **Values of the AiConfiguration win over the node's own**: `aiModel`, `maxTokens`, `temperature` and `mcpServerUrl` set there (including the CK defaults of `System.Ai/AiConfiguration`, `maxTokens` 4000 and `temperature` 0.1) replace the node values, so leave them empty on the AiConfiguration when the node should decide.
+- **The model the pipeline names wins; the AiConfiguration's `aiModel` is the default.** Order, most specific first: the node's `model`, then the prompt template's `DefaultModelId`, then `aiModel` of the AiConfiguration (`LlmQueryOptions.PipelineModelFirst`, set by `LlmQueryNode.ToOptions`, so the central key follows it too). One AiConfiguration and key (e.g. an OpenRouter key) therefore serves several models. Without any of the three the node fails before any request with *"AI model is required. Set 'model' on the node, a model on the AiPromptTemplate or 'aiModel' on the AiConfiguration …"*. Every run logs `Using AI model '<model>' from <the node | AiPromptTemplate '<name>' | AiConfiguration '<name>'>` once at Information, never the key. `AnthropicAiQuery@1` keeps its order (template, AiConfiguration, node).
+- **Other values of the AiConfiguration win over the node's own**: `maxTokens`, `temperature` and `mcpServerUrl` set there (including the CK defaults of `System.Ai/AiConfiguration`, `maxTokens` 4000 and `temperature` 0.1) replace the node values, so leave them empty on the AiConfiguration when the node should decide.
 
 **Central key (`keySource: Central`).** `keySource` (`Configured` = 0, the default, or `Central` = 1, as on `AnthropicAiQuery@1`) chooses where the right to call the model comes from. With `Central` the node runs on the central Meshmakers key exactly as `AnthropicAiQuery@1` does ("Central key" above): every model call of the execution, tool rounds and JSON repair calls included, goes to `POST {Adapter:LlmGatewayUrl}/llm/anthropic/v1/messages` with the pipeline service account's `ai.llm.invoke` token as bearer, no `x-api-key`, and the gateway meters it against the tenant's monthly cap. The AiConfiguration named by `apiKeyConfigurationName` is optional and may supply `aiModel`, `maxTokens`, `temperature` and `mcpServerUrl`; without one the node's `model` and `maxTokens` are used, and a run with no model at all fails before any model request (the gateway token may already have been acquired).
 
@@ -1227,7 +1228,7 @@ Ollama check by hand: an AiConfiguration with `baseUrl` `http://127.0.0.1:11434/
 - type: LlmQuery@1
   keySource: Central
   provider: Anthropic             # the only provider the gateway serves
-  apiKeyConfigurationName: central-claude   # optional: aiModel, maxTokens, temperature, mcpServerUrl; no apiKey, baseUrl, providerEndpoint
+  apiKeyConfigurationName: central-claude   # optional: aiModel (default model), maxTokens, temperature, mcpServerUrl; no apiKey, baseUrl, providerEndpoint
   question: "Summarise the document."
   path: $.document.text
   targetPath: $.ai.result

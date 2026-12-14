@@ -169,7 +169,8 @@ internal sealed class AnthropicMessagesChatClient(
                 throw new LlmSamplingRejectedException(message, providerError);
             }
 
-            throw new HttpRequestException(message, null, response.StatusCode);
+            throw LlmProviderMismatchChatClient.WithProviderErrorBody(
+                new HttpRequestException(message, null, response.StatusCode), responseContent);
         }
 
         return ToChatResponse(JsonSerializer.Deserialize<JsonElement>(responseContent), model);

@@ -4,6 +4,29 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Fixed (MCP and LLM error messages)
+
+- AB#10627: `McpToolCall@1` no longer quotes the MCP server's answer in its error when the answer is an HTTP error or
+  carries no JSON-RPC result (the `initialize` handshake included): the message names status, the standard name of
+  the status code (never the server's reason phrase), content type and length only, since the body of a wrong endpoint
+  can echo the request. Only a well-formed JSON-RPC error answering the request (`jsonrpc` "2.0", the request's `id`,
+  an integer `code` and a text `message`) is quoted, masked and cut to 300 characters; a gateway's JSON error envelope
+  without them is treated like any other body. `isError` tool results keep their message. `LlmQuery@1` already
+  reported a refused handshake this way. Tests: `McpToolCallNodeTests.AnAnswerWithoutJsonRpc_IsNamedByStatusTypeAndLength_NeverByItsBody`,
+  `AJsonErrorThatIsNoJsonRpcAnswer_IsNeverQuoted`, `AWellFormedJsonRpcError_IsQuotedMaskedAndCut`,
+  `TheServersReasonPhrase_IsNeverQuoted_OnlyTheStandardName`. A body that repeats an object key anywhere is no
+  JSON-RPC answer either and takes the same path; before, it failed the node with an `ArgumentException` that named
+  the server's key and bypassed `continueOnError`. Every parser failure counts as "not JSON", and a `type` or `text` of
+  another JSON kind in a content item is skipped instead of throwing. A tool's text payload with a repeated key is
+  written with the last value. Tests: `ABodyWithARepeatedKey_IsNoJsonRpcAnswer_AndNeverNamesTheKey`,
+  `AToolTextWithARepeatedKey_IsWrittenWithTheLastValue`,
+  `AContentItemWithATypeOrTextOfAnotherKind_IsSkippedOrEmpty_NeverAnError`.
+- AB#10627: `LlmQuery@1` no longer gives the provider-mismatch hint for a 404 whose provider error envelope names an
+  unknown model (OpenAI `model_not_found`, Anthropic `not_found_error` with a `model:` message, Ollama's
+  `model "x" not found`); the provider's answer passes unchanged. Only the envelope decides, never the host or a
+  gateway page, and a 405 always keeps the hint. Tests: `LlmQueryNodeTests.AnUnknownModel_Is404WithoutTheProviderMismatchHint_AndKeepsTheProviderAnswer`,
+  `ANotFoundWithoutAnUnknownModelEnvelope_KeepsTheProviderMismatchHint`, `NamesAnUnknownModel_ReadsOnlyTheProviderEnvelopeOfA404`.
+
 ### Added (jsonSchema without constrained decoding)
 
 - AB#10917: `AnthropicAiQuery@1` and `LlmQuery@1` take `schemaEnforcement` (`provider`, the default and the behaviour

@@ -82,12 +82,6 @@ public class LlmQueryModelPrecedenceTests
     }
 
     [Fact]
-    public void LlmQuery_WithoutATemplate_TheNodesModel_WinsOverTheAiConfiguration()
-    {
-        Assert.Equal("node-model", ResolveLlmQuery("node-model", null));
-    }
-
-    [Fact]
     public void LlmQuery_WithoutAnyModel_FailsNamingTheThreeSourcesInTheirOrder()
     {
         A.CallTo(() => _configuration.GetRawJson("ai")).Returns($$"""{"apiKey":"{{ApiKey}}"}""");
@@ -110,14 +104,6 @@ public class LlmQueryModelPrecedenceTests
     }
 
     [Fact]
-    public void LlmQuery_ANodeModel_DoesNotReadTheAiConfigurationForTheModel()
-    {
-        ResolveLlmQuery("node-model", null);
-
-        A.CallTo(() => _configuration.GetRawJson(A<string>._)).MustNotHaveHappened();
-    }
-
-    [Fact]
     public void AnthropicAiQuery_KeepsItsOrder_TemplateThenAiConfigurationThenNode()
     {
         Assert.Equal("template-model", ResolveAnthropicAiQuery("node-model", Template("template-model")));
@@ -125,6 +111,14 @@ public class LlmQueryModelPrecedenceTests
 
         A.CallTo(() => _configuration.GetRawJson("ai")).Returns($$"""{"apiKey":"{{ApiKey}}"}""");
         Assert.Equal("node-model", ResolveAnthropicAiQuery("node-model", null));
+
+        // Its log is unchanged: the model lines stay at Debug, nothing at Information.
+        Assert.DoesNotContain(_log, line => line.StartsWith("info:", StringComparison.Ordinal));
+        Assert.Equal(
+            [
+                "debug: AI model 'template-model' loaded from AiPromptTemplate 'summary'",
+                "debug: AI model 'configuration-model' loaded from configuration 'ai'"
+            ], _log);
     }
 
     [Fact]

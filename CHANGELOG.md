@@ -13,12 +13,9 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   instead of the configuration's, so one AiConfiguration and key can serve several models. The same order holds with
   `keySource: Central`. Without any model the node fails before any request, and the message names the three sources
   in the new order. Every run logs the chosen model and its source (node, template or configuration) once at
-  Information, never the key. `AnthropicAiQuery@1` keeps its order (template, AiConfiguration, node); its model line moves from Debug to
-  Information in the same wording. `maxTokens` and
+  Information, never the key. `AnthropicAiQuery@1` is unchanged. `maxTokens` and
   `temperature` keep their order (template, AiConfiguration, node). Tests: `LlmQueryModelPrecedenceTests`,
-  `LlmQueryNodeCentralKeyTests.Central_TheNodesModel_WinsOverTheAiConfigurationsAiModel_AndTheRunLogsItsSource`,
-  `Central_WithoutANodeModel_TheAiConfigurationSuppliesModelMaxTokensAndTemperature`,
-  `Central_WithoutAnyModel_FailsBeforeAnyRequest`.
+  `LlmQueryNodeCentralKeyTests`.
 
 ### Fixed (MCP and LLM error messages)
 

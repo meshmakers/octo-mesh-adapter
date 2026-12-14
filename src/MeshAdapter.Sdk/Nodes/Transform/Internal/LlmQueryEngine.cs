@@ -785,64 +785,27 @@ internal sealed class LlmQueryEngine(
     internal static string ResolveModel(LlmQueryOptions options,
         IMeshEtlContext etlContext, INodeContext nodeContext, AiPromptTemplateSettings? template = null)
     {
-        var (model, source) = options.PipelineModelFirst
-            ? ResolveModelPipelineFirst(options, etlContext, nodeContext, template)
-            : ResolveModelTemplateFirst(options, etlContext, nodeContext, template);
-
-        // Once per run, at Information: which model the run uses and where it came from. Never the key.
-        nodeContext.Info($"Using AI model '{model}' from {source}");
-        return model;
-    }
-
-    /// <summary>
-    ///     Most specific first: the node's <c>model</c>, then the prompt template's model, then the AiConfiguration's
-    ///     <c>aiModel</c> as the default. A pipeline that names its own model therefore uses it, so one key serves
-    ///     several models.
-    /// </summary>
-    private static (string Model, string Source) ResolveModelPipelineFirst(LlmQueryOptions options,
-        IMeshEtlContext etlContext, INodeContext nodeContext, AiPromptTemplateSettings? template)
-    {
-        if (!string.IsNullOrEmpty(options.Model))
+        if (options.PipelineModelFirst)
         {
-            return (options.Model, "the node");
+            return ResolveModelPipelineFirst(options, etlContext, nodeContext, template);
         }
 
+        // AB#8498: a prompt template is tuned for its model, so its DefaultModelId wins.
         if (!string.IsNullOrEmpty(template?.ModelId))
         {
-            return (template.ModelId, $"AiPromptTemplate '{template.Name}'");
+            nodeContext.Debug($"AI model '{template.ModelId}' loaded from AiPromptTemplate '{template.Name}'");
+            return template.ModelId;
         }
 
+        // Prefer the model configured on the AiConfiguration entity (aiModel), mirroring how the
+        // API key and MCP server URL are resolved from it. Falls back to the node's own Model
+        // property (and thus its default) when the AiConfiguration has no aiModel.
         var model = ReadAiConfigurationString(options.ApiKeyConfigurationName, "aiModel", etlContext, nodeContext);
         if (!string.IsNullOrEmpty(model))
         {
-            return (model, $"AiConfiguration '{options.ApiKeyConfigurationName}'");
-        }
-
-        // No hard-coded default: a pinned model id goes out of date (e.g. a retired
-        // "…-20250514" snapshot returns HTTP 404 not_found). The model must be provided.
-        throw new ArgumentException(
-            "AI model is required. Set 'model' on the node, a model on the AiPromptTemplate or 'aiModel' on the " +
-            "AiConfiguration (the default when neither the node nor the template sets one).",
-            nameof(options.Model));
-    }
-
-    /// <summary>
-    ///     The order of <c>AnthropicAiQuery@1</c>: the prompt template's model, then the AiConfiguration's
-    ///     <c>aiModel</c>, then the node's <c>model</c>.
-    /// </summary>
-    private static (string Model, string Source) ResolveModelTemplateFirst(LlmQueryOptions options,
-        IMeshEtlContext etlContext, INodeContext nodeContext, AiPromptTemplateSettings? template)
-    {
-        // A prompt template is tuned for its model, so its DefaultModelId wins.
-        if (!string.IsNullOrEmpty(template?.ModelId))
-        {
-            return (template.ModelId, $"AiPromptTemplate '{template.Name}'");
-        }
-
-        var model = ReadAiConfigurationString(options.ApiKeyConfigurationName, "aiModel", etlContext, nodeContext);
-        if (!string.IsNullOrEmpty(model))
-        {
-            return (model, $"AiConfiguration '{options.ApiKeyConfigurationName}'");
+            nodeContext.Debug(
+                $"AI model '{model}' loaded from configuration '{options.ApiKeyConfigurationName}'");
+            return model;
         }
 
         if (string.IsNullOrEmpty(options.Model))
@@ -854,7 +817,42 @@ internal sealed class LlmQueryEngine(
                 nameof(options.Model));
         }
 
-        return (options.Model, "the node");
+        return options.Model;
+    }
+
+    /// <summary>
+    ///     <c>LlmQuery@1</c>, most specific first: the node's <c>model</c>, then the prompt template's model, then the
+    ///     AiConfiguration's <c>aiModel</c> as the default, so one key serves several models. Logs the model and its
+    ///     source once at Information, never the key.
+    /// </summary>
+    private static string ResolveModelPipelineFirst(LlmQueryOptions options,
+        IMeshEtlContext etlContext, INodeContext nodeContext, AiPromptTemplateSettings? template)
+    {
+        string? model;
+        string source;
+        if (!string.IsNullOrEmpty(options.Model))
+        {
+            (model, source) = (options.Model, "the node");
+        }
+        else if (!string.IsNullOrEmpty(template?.ModelId))
+        {
+            (model, source) = (template.ModelId, $"AiPromptTemplate '{template.Name}'");
+        }
+        else
+        {
+            model = ReadAiConfigurationString(options.ApiKeyConfigurationName, "aiModel", etlContext, nodeContext);
+            source = $"AiConfiguration '{options.ApiKeyConfigurationName}'";
+            if (string.IsNullOrEmpty(model))
+            {
+                throw new ArgumentException(
+                    "AI model is required. Set 'model' on the node, a model on the AiPromptTemplate or 'aiModel' on " +
+                    "the AiConfiguration (the default when neither the node nor the template sets one).",
+                    nameof(options.Model));
+            }
+        }
+
+        nodeContext.Info($"Using AI model '{model}' from {source}");
+        return model;
     }
 
     internal static int ResolveMaxTokens(LlmQueryOptions options,

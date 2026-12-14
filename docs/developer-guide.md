@@ -1179,7 +1179,7 @@ Processes content using Claude AI API.
 - type: LlmQuery@1
   provider: Anthropic            # default; or OpenAiCompatible (needs the AiConfiguration's baseUrl)
   apiKeyConfigurationName: foundry-claude   # holds apiKey and, optionally, baseUrl (legacy: the sealed providerEndpoint)
-  model: claude-haiku-4-5        # after template and AiConfiguration; on Foundry and Azure OpenAI the deployment name
+  model: claude-haiku-4-5        # before template and AiConfiguration; on Foundry and Azure OpenAI the deployment name
   question: "Summarise the document."
   path: $.document.text
   # temperature: 0.2             # optional; unset = not sent
@@ -1228,7 +1228,7 @@ Ollama check by hand: an AiConfiguration with `baseUrl` `http://127.0.0.1:11434/
 - type: LlmQuery@1
   keySource: Central
   provider: Anthropic             # the only provider the gateway serves
-  apiKeyConfigurationName: central-claude   # optional: aiModel (default model), maxTokens, temperature, mcpServerUrl; no apiKey, baseUrl, providerEndpoint
+  apiKeyConfigurationName: central-claude   # optional: aiModel, maxTokens, temperature, mcpServerUrl; no apiKey, baseUrl, providerEndpoint
   question: "Summarise the document."
   path: $.document.text
   targetPath: $.ai.result

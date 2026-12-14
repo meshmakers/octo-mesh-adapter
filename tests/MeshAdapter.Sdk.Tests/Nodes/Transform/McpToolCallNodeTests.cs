@@ -678,13 +678,13 @@ public class McpToolCallNodeTests : NodeTestBase
         var body = shape switch
         {
             "error-top" or "sse-error" =>
-                $$$"""{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"m"},"{{{DuplicateKey}}}":1,"{{{DuplicateKey}}}":2}""",
+                $$$$"""{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"m"},"{{{{DuplicateKey}}}}":1,"{{{{DuplicateKey}}}}":2}""",
             "error-nested" =>
-                $$$"""{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"m","data":{"{{{DuplicateKey}}}":1,"{{{DuplicateKey}}}":2}}}""",
+                $$$$"""{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"m","data":{"{{{{DuplicateKey}}}}":1,"{{{{DuplicateKey}}}}":2}}}""",
             "result-top" =>
-                $$$"""{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"ok"}],"{{{DuplicateKey}}}":1,"{{{DuplicateKey}}}":2}}""",
+                $$$$"""{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"ok"}],"{{{{DuplicateKey}}}}":1,"{{{{DuplicateKey}}}}":2}}""",
             "result-nested" or "initialize-result" =>
-                $$$"""{"jsonrpc":"2.0","id":{{{(shape == "initialize-result" ? 1 : 2)}}},"result":{"structuredContent":{"{{{DuplicateKey}}}":1,"{{{DuplicateKey}}}":2}}}""",
+                $$$$"""{"jsonrpc":"2.0","id":{{{{(shape == "initialize-result" ? 1 : 2)}}}},"result":{"structuredContent":{"{{{{DuplicateKey}}}}":1,"{{{{DuplicateKey}}}}":2}}}""",
             _ => throw new ArgumentOutOfRangeException(nameof(shape))
         };
 

@@ -2636,7 +2636,7 @@ page size 1000 instead of failing every node read (before, an unbindable section
 also in `Warn`). A host that configures `Enforce` without registering the read cap (`AddRuntimeReadGuard`) refuses node
 reads without take or above the page size (`RUNTIME_READ_UNBOUNDED`, error event 41102
 `MeshAdapter.RuntimeReadCapPolicyMissing`, once); configured caps in `Warn` without the policy log 41102 once as a
-warning. Details: octo-construction-kit-engine-mongodb `docs/runtime-read-guard.md`.
+warning. Details: `octo-construction-kit-engine-mongodb/docs/runtime-read-guard.md`.
 
 **Read cap (AB#8911).** Capped node reads: `GetRtEntitiesByType@1` (by type, per tenant under `targetTenants`) and
 `GetQueryById@1` (simple runtime queries). `RtReadPaging` asks the engine's
@@ -2668,8 +2668,8 @@ helm `dataPermissions.typeRolesMode`, lower bound `dataPermissions.minimumTypeRo
 
 The chart renders the variable always. The communication operator passes the cluster's mode as
 `dataPermissions.minimumWriteMode` (`--set`); the chart renders the higher of it and `dataPermissions.defaultWriteMode`,
-and the operator refuses a rendered release below the bound. Rules, writer sets and the survey: engine
-`docs/data-permissions.md`, "Default writer rule"; operator page: Technology Guide, Users and Roles, Default writer roles.
+and the operator refuses a rendered release below the bound. Rules, writer sets and the survey:
+`octo-construction-kit-engine/docs/data-permissions.md`, "Default writer rule"; operator page: Technology Guide, Users and Roles, Default writer roles.
 
 `TypeRolesMode` (AB#10577) is rendered only when `dataPermissions.typeRolesMode` or the operator's bound
 `dataPermissions.minimumTypeRolesMode` is set; both empty render nothing (engine default `AuditOnly`). The chart renders

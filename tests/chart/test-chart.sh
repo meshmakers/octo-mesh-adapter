@@ -198,9 +198,9 @@ fi
 fraction_error="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" -f "$here/read-guard-fraction-values.yaml" 2>&1 >/dev/null || true)"
 expect_contains "read guard fractional defaultTake (error names the key)" "$fraction_error" "runtimeReadGuard.defaultTake must be a whole number from 1 to 2147483647"
 
-# AB#11142 - lower bound of the read guard mode: the communication operator projects the cluster's mode as
-# runtimeReadGuard.mode (context values, lowest layer) and passes it as runtimeReadGuard.minimumMode with --set
-# (AB#11141). The adapter runs the higher of the two (Off < Warn < Enforce): a ValueOverride may raise it, never lower it.
+# Lower bound of the read guard mode: the communication operator projects the cluster's mode as
+# runtimeReadGuard.mode (context values, lowest layer) and passes it as runtimeReadGuard.minimumMode with --set.
+# The adapter runs the higher of the two (Off < Warn < Enforce): a ValueOverride may raise it, never lower it.
 for label in member dedicated; do
   [[ "$label" == member ]] && out="$member_operator" || out="$dedicated"
   expect_absent "$label (read guard bound default: nothing rendered)" "$out" "MINIMUMMODE"
@@ -217,7 +217,7 @@ for case in "Enforce||Enforce" "Enforce|Off|Enforce" "Enforce|Warn|Enforce" "Enf
   expect_env "dedicated (read guard bound '$floor', adapter '$mode')" "$out" OCTO_RUNTIMEREADGUARD__MODE "$want"
   if [[ "$(grep -c 'name: OCTO_RUNTIMEREADGUARD__MODE' <<<"$out")" == 1 ]]; then pass; else fail "read guard bound '$floor', adapter '$mode': rendered more or less than once"; fi
 done
-# The operator's full shape (decision on AB#10603): cluster Enforce with both caps, a ValueOverride trying Warn.
+# The operator's full shape: cluster Enforce with both caps, a ValueOverride trying Warn.
 out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set runtimeReadGuard.minimumMode=Enforce \
   <<<'runtimeReadGuard: {"mode": "Warn", "defaultTake": 1000, "maxResultTake": 5000}')"
 expect_env "dedicated (cluster Enforce, ValueOverride Warn)" "$out" OCTO_RUNTIMEREADGUARD__MODE Enforce

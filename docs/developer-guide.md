@@ -2641,7 +2641,7 @@ A pipeline runs with system rights and reads the repository directly, so the Gra
 | `DefaultTake` | int | unset | Take of a capped node read without `take`; the result may be incomplete and warning 41003 says so. Unset keeps the whole result (env `OCTO_RUNTIMEREADGUARD__DEFAULTTAKE`, rendered only when set). Never above the effective maximum (`MaxResultTake`, else in `Enforce` `MaxTake`): with `Enforce`, `MaxTake` 1000 and `DefaultTake` 2000 an omitted take reads at most 1000; a larger value is logged at startup (warning 41002) |
 | `MaxResultTake` | int | unset | AB#8911: largest `take` of a capped node read; a higher `take` is cut in `Warn` (warning 41003) and refused in `Enforce`. In `Warn` a read without `take` is cut only by `DefaultTake`; under `targetTenants` the limit applies per tenant. Not `MaxTake`, which stays the guard's bound and the page size (env `OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE`, rendered only when set) |
 
-**Cluster mode and lower bound (AB#11142).** The communication operator projects the cluster's mode
+**Cluster mode and lower bound.** The communication operator projects the cluster's mode
 (`operator.runtimeReadGuardMode`) as `runtimeReadGuard.mode` and the caps as `runtimeReadGuard.defaultTake` /
 `runtimeReadGuard.maxResultTake` (lowest layer, a ValueOverride may change them), and passes the mode again as the lower
 bound `runtimeReadGuard.minimumMode` with `--set`, which no values file overrides. The chart renders the higher of

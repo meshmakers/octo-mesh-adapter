@@ -146,10 +146,10 @@
 
 
 {{/*
-  AB#11142 - the node read guard mode an adapter runs (OCTO_RUNTIMEREADGUARD__MODE): the higher of
+  The node read guard mode an adapter runs (OCTO_RUNTIMEREADGUARD__MODE): the higher of
   runtimeReadGuard.mode (unset, null or "" = Warn, the engine default) and the lower bound runtimeReadGuard.minimumMode
   (unset, null or "" = no bound), in the order Off < Warn < Enforce. The communication operator projects the cluster's
-  mode as runtimeReadGuard.mode (lowest layer) and passes it as the bound with --set (AB#11141), so neither the
+  mode as runtimeReadGuard.mode (lowest layer) and passes it as the bound with --set, so neither the
   workload's values nor a ValueOverride can lower it. Both accept Off, Warn or Enforce in any letter case (the engine
   binds the enum case-insensitively) and render the canonical spelling; an unquoted Off/On in a values file is the
   YAML 1.1 boolean false/true and renders as Off/Warn. Anything else fails the render: the engine would run an unknown
@@ -398,8 +398,8 @@
   runtime-entity reads (no take or take above maxTake), Off does nothing. Without the caps
   of AB#8911 (below) it never changes a read; Enforce (AB#8911) refuses a capped node read
   above its limit. Always rendered so the mode is readable in `kubectl describe pod`.
-  AB#11142 - the communication operator passes the cluster's mode as the lower bound runtimeReadGuard.minimumMode
-  with --set (AB#11141), which no values file overrides; the adapter runs the higher of mode and bound
+  The communication operator passes the cluster's mode as the lower bound runtimeReadGuard.minimumMode
+  with --set, which no values file overrides; the adapter runs the higher of mode and bound
   (octo-mesh.runtimeReadGuardMode), so a per-adapter ValueOverride may raise the mode, never lower it.
 */}}
 {{- $readGuard := .Values.runtimeReadGuard | default dict }}

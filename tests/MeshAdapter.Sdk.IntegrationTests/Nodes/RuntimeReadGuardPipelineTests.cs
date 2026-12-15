@@ -471,7 +471,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     ///     <paramref name="pageSize" /> (so that the seeded data needs more than one page) the guard logs and counts
     ///     nothing, the result is the same, and the small limit emits the paged-read event (41101) with node type, CK
     ///     type and total. Returns the output of the paged run.
-    ///     AB#10748: a capped node read (GetRtEntitiesByType@1, GetQueryById@1) without take and without
+    ///     A capped node read (GetRtEntitiesByType@1, GetQueryById@1) without take and without
     ///     <c>DefaultTake</c> is one that <c>Enforce</c> would refuse, so in <c>Warn</c> it logs the dry-run warning
     ///     41005 and counts <c>mode=would_refuse</c> once per execution: <paramref name="expectedWouldRefuse" /> is
     ///     that number for the two runs (0 for nodes that are not capped and for reads with take).
@@ -498,7 +498,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
             GuardWarnings(start).Should().BeEmpty("every read of the node is bounded (AB#10354)");
             CountFor(nodeType).Should().Be(count);
             var dryRun = WouldRefuseWarnings(start);
-            dryRun.Should().HaveCount(expectedWouldRefuse, "one dry-run warning per execution and node (AB#10748)");
+            dryRun.Should().HaveCount(expectedWouldRefuse, "one dry-run warning per execution and node");
             dryRun.Should().OnlyContain(e => e.Level == LogLevel.Warning && Equals(e.State["NodeType"], nodeType));
             (CountFor(nodeType, WouldRefuseMode) - wouldRefuseCount).Should().Be(expectedWouldRefuse,
                 "mode=would_refuse is counted with the dry-run warning");
@@ -571,7 +571,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
 
     /// <summary>
     ///     The counter value for the node type in this host's meter (all CK types summed). Without
-    ///     <paramref name="mode" /> all modes except the dry run <c>would_refuse</c> (AB#10748) are summed, with it only
+    ///     <paramref name="mode" /> all modes except the dry run <c>would_refuse</c> are summed, with it only
     ///     that mode. The first collection of a new series is 0 by design, so the second one is read.
     /// </summary>
     private long CountFor(string nodeType, string? mode = null)

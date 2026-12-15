@@ -164,6 +164,23 @@ internal partial class HttpRequestService(
                 var bodyText = await reader.ReadToEndAsync();
                 input["body"] = JsonNode.Parse(bodyText);
             }
+            else if (route.ParsesJsonMediaTypes && IsJsonMediaType(context.Request.ContentType))
+            {
+                // A JSON media type with parameters or a +json suffix. A body that is no valid JSON
+                // keeps the shape these requests had before: text with contentType and contentLength.
+                using var reader = new StreamReader(context.Request.Body, Encoding.UTF8);
+                var bodyText = await reader.ReadToEndAsync();
+                if (TryParseJson(bodyText, out var parsed))
+                {
+                    input["body"] = parsed;
+                }
+                else
+                {
+                    input["body"] = bodyText;
+                    input["contentType"] = context.Request.ContentType;
+                    input["contentLength"] = context.Request.ContentLength;
+                }
+            }
             else if (context.Request.ContentType == MimeTypes.MimeText)
             {
                 using var reader = new StreamReader(context.Request.Body, Encoding.UTF8);
@@ -668,6 +685,38 @@ internal partial class HttpRequestService(
         return $"/{adapterOptions.Value.DedicatedTenantId?.ToLower()}{uri.ToLower()}";
     }
     
+    /// <summary>
+    /// The media type without its parameters is <c>application/json</c> or carries the structured
+    /// syntax suffix <c>+json</c> (RFC 9110, section 8.3.1; RFC 6839). Compared case-insensitively.
+    /// </summary>
+    internal static bool IsJsonMediaType(string? contentType)
+    {
+        if (string.IsNullOrWhiteSpace(contentType) ||
+            !Microsoft.Net.Http.Headers.MediaTypeHeaderValue.TryParse(contentType, out var mediaType) ||
+            mediaType.MediaType.Value is not { } value)
+        {
+            return false;
+        }
+
+        return value.Equals(MimeTypes.MimeTypeJson, StringComparison.OrdinalIgnoreCase) ||
+               (value.StartsWith("application/", StringComparison.OrdinalIgnoreCase) &&
+                value.EndsWith("+json", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool TryParseJson(string text, out JsonNode? node)
+    {
+        try
+        {
+            node = JsonNode.Parse(text);
+            return true;
+        }
+        catch (JsonException)
+        {
+            node = null;
+            return false;
+        }
+    }
+
     private static bool IsTextBasedContentType(string contentType)
     {
         if (string.IsNullOrEmpty(contentType))

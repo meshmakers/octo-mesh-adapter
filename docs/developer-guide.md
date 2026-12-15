@@ -2210,6 +2210,21 @@ Triggers pipeline via HTTP requests.
 - Base64 encoding for binary data
 - File upload handling
 
+**Body by Content-Type** (`HttpRequestService.SendRequestAsync`):
+
+| Content-Type | `FromHttpRequest@1`, `FromTeamsBot@1` | `FromHttpRequest@2` |
+|---|---|---|
+| exactly `application/json` | parsed JSON | parsed JSON |
+| `application/json` with parameters (`; charset=utf-8`, the .NET `HttpClient` default), `application/*+json` | text, with `contentType` and `contentLength` | parsed JSON; a body that is no valid JSON stays text with `contentType` and `contentLength` |
+| exactly `text/plain` | text | text |
+| `multipart/form-data` | `files`, `formData`, `contentType` | same |
+| other text types (`text/*`, XML, ...) | text, with `contentType` and `contentLength` | same |
+| anything else | base64 with `bodyEncoding: base64`, `contentType`, `contentLength` | same |
+
+Version 2 compares the media type without its parameters (RFC 9110, section 8.3.1) and case-insensitively
+(`HttpRequestOptions.ParsesJsonMediaTypes`, `HttpRequestService.IsJsonMediaType`); version 1 and `FromTeamsBot@1`
+keep their released exact comparison. Tests: `FromHttpRequestJsonMediaTypeTests`.
+
 **Request Input Structure**:
 ```json
 {
@@ -2369,8 +2384,8 @@ Manages dynamic HTTP route registration and request processing.
 | `RemoveRoute()` | Unregister endpoint |
 | `SendRequestAsync()` | Process incoming request |
 
-**Supported Content Types**:
-- JSON (parsed to JObject)
+**Supported Content Types** (by trigger version: see FromHttpRequestNode, "Body by Content-Type"):
+- JSON (parsed to `JsonNode`)
 - Plain text (string)
 - Multipart/form-data (files + fields)
 - Binary data (base64 encoded)
@@ -2636,7 +2651,7 @@ page size 1000 instead of failing every node read (before, an unbindable section
 also in `Warn`). A host that configures `Enforce` without registering the read cap (`AddRuntimeReadGuard`) refuses node
 reads without take or above the page size (`RUNTIME_READ_UNBOUNDED`, error event 41102
 `MeshAdapter.RuntimeReadCapPolicyMissing`, once); configured caps in `Warn` without the policy log 41102 once as a
-warning. Details: octo-construction-kit-engine-mongodb `docs/runtime-read-guard.md`.
+warning. Details: `octo-construction-kit-engine-mongodb/docs/runtime-read-guard.md`.
 
 **Read cap (AB#8911).** Capped node reads: `GetRtEntitiesByType@1` (by type, per tenant under `targetTenants`) and
 `GetQueryById@1` (simple runtime queries). `RtReadPaging` asks the engine's
@@ -2668,8 +2683,8 @@ helm `dataPermissions.typeRolesMode`, lower bound `dataPermissions.minimumTypeRo
 
 The chart renders the variable always. The communication operator passes the cluster's mode as
 `dataPermissions.minimumWriteMode` (`--set`); the chart renders the higher of it and `dataPermissions.defaultWriteMode`,
-and the operator refuses a rendered release below the bound. Rules, writer sets and the survey: engine
-`docs/data-permissions.md`, "Default writer rule"; operator page: Technology Guide, Users and Roles, Default writer roles.
+and the operator refuses a rendered release below the bound. Rules, writer sets and the survey:
+`octo-construction-kit-engine/docs/data-permissions.md`, "Default writer rule"; operator page: Technology Guide, Users and Roles, Default writer roles.
 
 `TypeRolesMode` (AB#10577) is rendered only when `dataPermissions.typeRolesMode` or the operator's bound
 `dataPermissions.minimumTypeRolesMode` is set; both empty render nothing (engine default `AuditOnly`). The chart renders

@@ -10,7 +10,8 @@ internal class HttpRequestOptions(
     Func<JsonNode, TriggerCallerContext, Task<JsonNode?>> executeFunc,
     bool allowAnonymous,
     string[] requiredRoles,
-    bool receivesCredentialHeaders = false)
+    bool receivesCredentialHeaders = false,
+    bool parsesJsonMediaTypes = false)
 {
     public string Route { get; } = route;
     public HttpMethod Method { get; } = method;
@@ -31,4 +32,12 @@ internal class HttpRequestOptions(
     /// authenticate, this one whether the pipeline gets to see the credential.
     /// </summary>
     public bool ReceivesCredentialHeaders { get; } = receivesCredentialHeaders;
+
+    /// <summary>
+    /// <c>false</c> (released trigger versions): only a Content-Type of exactly <c>application/json</c>
+    /// is parsed; with parameters (<c>; charset=utf-8</c>) or a <c>+json</c> suffix the body arrives as
+    /// text. <c>true</c>: the media type is compared without its parameters (RFC 9110, section 8.3.1),
+    /// so <c>application/json; charset=utf-8</c> and <c>application/*+json</c> are parsed as well.
+    /// </summary>
+    public bool ParsesJsonMediaTypes { get; } = parsesJsonMediaTypes;
 }

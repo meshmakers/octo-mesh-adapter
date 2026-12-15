@@ -4,6 +4,16 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Fixed (FromHttpRequest@2 JSON media types)
+
+- AB#10889: **FromHttpRequest@2: JSON bodies with media-type parameters or +json are now parsed (was: raw string).**
+  The media type is compared without its parameters (RFC 9110, section 8.3.1) and case-insensitively, so
+  `application/json; charset=utf-8` (the .NET `HttpClient` default for `JsonContent`) and `application/*+json` reach
+  the pipeline as parsed `$.body` like `application/json`, without `contentType` and `contentLength`. A body that is no
+  valid JSON keeps the text shape it had. Other content types are unchanged. `FromHttpRequest@1` and `FromTeamsBot@1`
+  keep the exact comparison (released versions keep their behaviour). Closes the duplicate AB#7176. Tests:
+  `FromHttpRequestJsonMediaTypeTests`.
+
 ### Changed (LlmQuery@1 model precedence)
 
 - AB#11087: **Behaviour change.** `LlmQuery@1` now uses the model the pipeline names: node `model`, then the prompt

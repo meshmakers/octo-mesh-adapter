@@ -62,7 +62,7 @@ internal class FromHttpRequestNode2(
                 // Ensure we return an error response
                 throw;
             }
-        }, c.AllowAnonymous, c.RequiredRoles, receivesCredentialHeaders: false);
+        }, c.AllowAnonymous, c.RequiredRoles, receivesCredentialHeaders: false, parsesJsonMediaTypes: true);
         _routeHandle = httpRequestService.CreateRoute(requestOptions);
 
         // AB#10015: the dry run of this route (dry_run_pipeline) arrives on its own address, never a real execute;

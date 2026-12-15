@@ -139,8 +139,14 @@ serviceTokenEnforcement: "Enforce"
 # itself never caps, refuses or changes a read; the optional caps below (AB#8911) do.
 runtimeReadGuard:
   # Off | Warn | Enforce (AB#8911: Enforce refuses a node read without take - unless defaultTake is set - or with a
-  # take above maxResultTake, else above maxTake, with the coded error RUNTIME_READ_UNBOUNDED).
+  # take above maxResultTake, else above maxTake, with the coded error RUNTIME_READ_UNBOUNDED). Any other value fails
+  # the render (letter case is free, the canonical spelling is rendered).
   mode: "Warn"
+  # AB#11142 - lower bound of the mode, set by the communication operator with --set from the cluster's mode
+  # (operator.runtimeReadGuardMode, AB#11141). The adapter runs the higher of mode and minimumMode (Off < Warn <
+  # Enforce), so a ValueOverride of runtimeReadGuard.mode may raise the mode, never lower it below the cluster's.
+  # Unset = no bound. Not meant to be set by hand.
+  # minimumMode: "Enforce"
   # The largest take that counts as bounded (same default as the asset repository's guard) and the page size of the
   # paged node reads (AB#10354). Not a cap: results stay complete.
   maxTake: 1000

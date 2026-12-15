@@ -38,6 +38,8 @@ namespace MeshAdapter.Sdk.IntegrationTests.Nodes;
 public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
 {
     private const int UnboundedReadEvent = 41001;
+    private const int WouldRefuseReadEvent = 41005;
+    private const string WouldRefuseMode = "would_refuse";
     private const string MetricName = "octo.engine.runtime_read.unbounded";
 
     private static readonly OctoObjectId PipelineId = new("000000000000000000009824");
@@ -52,7 +54,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
               - type: GetRtEntitiesByType@1
                 ckTypeId: {F.ControlType}
                 targetPath: $.controls
-            """, output => output.Should().Contain("control-1"));
+            """, output => output.Should().Contain("control-1"), expectedWouldRefuse: 2);
 
     [Fact]
     public async Task GetRtEntitiesByType_NonUniqueSortKey_ReturnsEveryEntityExactlyOnceAcrossPages()
@@ -69,7 +71,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
                 targetPath: $.controls
             """;
 
-        var paged = await AssertPagedSilentAsync("GetRtEntitiesByType@1", F.ControlType, yaml);
+        var paged = await AssertPagedSilentAsync("GetRtEntitiesByType@1", F.ControlType, yaml, expectedWouldRefuse: 2);
 
         var rtIds = JsonNode.Parse(paged)!["controls"]!["Items"]!.AsArray()
             .Select(i => i!["RtId"]!.GetValue<string>()).ToList();
@@ -100,7 +102,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
               - type: GetQueryById@1
                 queryRtId: '{queryRtId}'
                 targetPath: $.result
-            """, output => output.Should().Contain("control-1"));
+            """, output => output.Should().Contain("control-1"), expectedWouldRefuse: 2);
     }
 
     [Fact]
@@ -469,13 +471,18 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     ///     <paramref name="pageSize" /> (so that the seeded data needs more than one page) the guard logs and counts
     ///     nothing, the result is the same, and the small limit emits the paged-read event (41101) with node type, CK
     ///     type and total. Returns the output of the paged run.
+    ///     AB#10748: a capped node read (GetRtEntitiesByType@1, GetQueryById@1) without take and without
+    ///     <c>DefaultTake</c> is one that <c>Enforce</c> would refuse, so in <c>Warn</c> it logs the dry-run warning
+    ///     41005 and counts <c>mode=would_refuse</c> once per execution: <paramref name="expectedWouldRefuse" /> is
+    ///     that number for the two runs (0 for nodes that are not capped and for reads with take).
     /// </summary>
     private async Task<string> AssertPagedSilentAsync(string nodeType, string ckTypeId, string yaml,
-        Action<string>? checkOutput = null, int pageSize = 1, JsonObject? input = null)
+        Action<string>? checkOutput = null, int pageSize = 1, JsonObject? input = null, int expectedWouldRefuse = 0)
     {
         fixture.GuardOptions.Mode = "Warn";
         var start = GuardWarningCount();
         var count = CountFor(nodeType);
+        var wouldRefuseCount = CountFor(nodeType, WouldRefuseMode);
         try
         {
             fixture.GuardOptions.MaxTake = RuntimeReadGuardOptions.DefaultMaxTake;
@@ -490,6 +497,11 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
 
             GuardWarnings(start).Should().BeEmpty("every read of the node is bounded (AB#10354)");
             CountFor(nodeType).Should().Be(count);
+            var dryRun = WouldRefuseWarnings(start);
+            dryRun.Should().HaveCount(expectedWouldRefuse, "one dry-run warning per execution and node (AB#10748)");
+            dryRun.Should().OnlyContain(e => e.Level == LogLevel.Warning && Equals(e.State["NodeType"], nodeType));
+            (CountFor(nodeType, WouldRefuseMode) - wouldRefuseCount).Should().Be(expectedWouldRefuse,
+                "mode=would_refuse is counted with the dry-run warning");
             paged.Should().Be(singlePage, "paging does not change the result");
             var signal = PagedReadEvents(pagedStart).Should().ContainSingle().Subject;
             signal.Level.Should().Be(LogLevel.Information);
@@ -541,6 +553,14 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
         }
     }
 
+    private List<F.GuardLogEntry> WouldRefuseWarnings(int start)
+    {
+        lock (fixture.GuardLog)
+        {
+            return fixture.GuardLog.Skip(start).Where(e => e.EventId.Id == WouldRefuseReadEvent).ToList();
+        }
+    }
+
     private List<F.GuardLogEntry> GuardWarnings(int start)
     {
         lock (fixture.GuardLog)
@@ -550,10 +570,11 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     }
 
     /// <summary>
-    ///     The counter value for the node type in this host's meter (all CK types and modes summed). The first
-    ///     collection of a new series is 0 by design, so the second one is read.
+    ///     The counter value for the node type in this host's meter (all CK types summed). Without
+    ///     <paramref name="mode" /> all modes except the dry run <c>would_refuse</c> (AB#10748) are summed, with it only
+    ///     that mode. The first collection of a new series is 0 by design, so the second one is read.
     /// </summary>
-    private long CountFor(string nodeType)
+    private long CountFor(string nodeType, string? mode = null)
     {
         var meterFactory = fixture.MeterFactory;
         long total = 0;
@@ -567,12 +588,24 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
         };
         listener.SetMeasurementEventCallback<long>((_, value, tags, _) =>
         {
+            var nodeMatches = false;
+            string? measuredMode = null;
             foreach (var tag in tags)
             {
                 if (tag.Key == "node_type" && Equals(tag.Value, nodeType))
                 {
-                    total += value;
+                    nodeMatches = true;
                 }
+                else if (tag.Key == "mode")
+                {
+                    measuredMode = tag.Value as string;
+                }
+            }
+
+            var modeMatches = mode is null ? measuredMode != WouldRefuseMode : measuredMode == mode;
+            if (nodeMatches && modeMatches)
+            {
+                total += value;
             }
         });
         listener.Start();

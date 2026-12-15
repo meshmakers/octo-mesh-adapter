@@ -2210,6 +2210,21 @@ Triggers pipeline via HTTP requests.
 - Base64 encoding for binary data
 - File upload handling
 
+**Body by Content-Type** (`HttpRequestService.SendRequestAsync`):
+
+| Content-Type | `FromHttpRequest@1`, `FromTeamsBot@1` | `FromHttpRequest@2` |
+|---|---|---|
+| exactly `application/json` | parsed JSON | parsed JSON |
+| `application/json` with parameters (`; charset=utf-8`, the .NET `HttpClient` default), `application/*+json` | text, with `contentType` and `contentLength` | parsed JSON; a body that is no valid JSON stays text with `contentType` and `contentLength` |
+| exactly `text/plain` | text | text |
+| `multipart/form-data` | `files`, `formData`, `contentType` | same |
+| other text types (`text/*`, XML, ...) | text, with `contentType` and `contentLength` | same |
+| anything else | base64 with `bodyEncoding: base64`, `contentType`, `contentLength` | same |
+
+Version 2 compares the media type without its parameters (RFC 9110, section 8.3.1) and case-insensitively
+(`HttpRequestOptions.ParsesJsonMediaTypes`, `HttpRequestService.IsJsonMediaType`); version 1 and `FromTeamsBot@1`
+keep their released exact comparison. Tests: `FromHttpRequestJsonMediaTypeTests`.
+
 **Request Input Structure**:
 ```json
 {
@@ -2369,8 +2384,8 @@ Manages dynamic HTTP route registration and request processing.
 | `RemoveRoute()` | Unregister endpoint |
 | `SendRequestAsync()` | Process incoming request |
 
-**Supported Content Types**:
-- JSON (parsed to JObject)
+**Supported Content Types** (by trigger version: see FromHttpRequestNode, "Body by Content-Type"):
+- JSON (parsed to `JsonNode`)
 - Plain text (string)
 - Multipart/form-data (files + fields)
 - Binary data (base64 encoded)

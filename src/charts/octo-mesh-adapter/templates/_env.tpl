@@ -390,13 +390,12 @@
   The MCP servers McpToolCall@1, LlmQuery@1 and AnthropicAiQuery@1 may send a
   service-account or delegated caller token to
   (MeshAdapterConfiguration.McpServerAllowList): base URLs separated by comma,
-  semicolon or space, e.g. the installation's MCP service. Rendered only when set:
-  without it no node sends such a token anywhere (fail closed).
+  semicolon or space, e.g. the installation's MCP service. Always rendered, empty
+  included, because the adapter reads the list only from this variable; a value
+  that is not a string renders empty: no node sends such a token anywhere (fail closed).
 */}}
-{{- with .Values.mcpServerAllowList }}
 - name: OCTO_ADAPTER__MCPSERVERALLOWLIST
-  value: {{ . | quote }}
-{{- end }}
+  value: {{ ternary .Values.mcpServerAllowList "" (kindIs "string" .Values.mcpServerAllowList) | quote }}
 {{/*
   AB#5628 — tenant check for client-credentials tokens. Always rendered: an
   empty value would bind as the enum's zero value, which is Enforce as well,

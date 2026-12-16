@@ -33,7 +33,8 @@ public class AiQueryPipelineFixture : ImportCkModelFixture
         Services.AddHttpClient(AnthropicMessagesChatClient.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(() => Http);
         Services.AddHttpClient("OctoMcp").ConfigurePrimaryHttpMessageHandler(() => Http);
-        Services.Configure<Meshmakers.Octo.Sdk.MeshAdapter.Configuration.MeshAdapterConfiguration>(adapter =>
+        // After AddOctoMeshAdapter, which reads the list from the environment variable only.
+        Services.PostConfigure<Meshmakers.Octo.Sdk.MeshAdapter.Configuration.MeshAdapterConfiguration>(adapter =>
             adapter.McpServerAllowList = "https://mcp.example.test");
 
         await base.InitializeServicesAsync();

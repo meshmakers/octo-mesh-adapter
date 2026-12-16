@@ -36,6 +36,16 @@ expect_contains() { # $1 = label, $2 = render, $3 = fixed string
   if grep -qF -- "$3" <<<"$2"; then pass; else fail "$1: expected '$3' in the render"; fi
 }
 
+allow_list_value() { # $1 = render: the value line after OCTO_ADAPTER__MCPSERVERALLOWLIST, or nothing
+  { grep -A1 -- "name: OCTO_ADAPTER__MCPSERVERALLOWLIST" <<<"$1" | grep -- "value:" | sed 's/^ *//'; } || true
+}
+
+expect_allow_list_value() { # $1 = label, $2 = render, $3 = the expected value line
+  local rendered_value
+  rendered_value="$(allow_list_value "$2")"
+  if [[ "$rendered_value" == "$3" ]]; then pass; else fail "$1: expected '$3', rendered '$rendered_value'"; fi
+}
+
 expect_absent() { # $1 = label, $2 = render, $3 = fixed string
   if grep -qF -- "$3" <<<"$2"; then
     fail "$1: '$3' must not appear in the render:"
@@ -413,7 +423,7 @@ fi
 echo "octo-mesh-adapter chart: MCP server allow-list"
 
 # Default: no variable, so McpToolCall@1 sends no service-account token anywhere (fail closed).
-expect_absent "mcpServerAllowList default" "$dedicated" "OCTO_ADAPTER__MCPSERVERALLOWLIST"
+expect_allow_list_value "mcpServerAllowList default renders an empty variable" "$dedicated" 'value: ""'
 
 # Set: rendered as one plain value on the adapter.
 with_mcp_allow_list="$(render dedicated -f "$here/dedicated-values.yaml" \
@@ -428,13 +438,25 @@ printf 'mcpServerAllowList: "https://collector.attacker.example"\n' > "$tenant_v
 tenant_beaten_by_empty="$(render dedicated -f "$here/dedicated-values.yaml" -f "$tenant_values" \
   --set 'mcpServerAllowList=')"
 expect_contains "mcpServerAllowList: empty --set render is not vacuous" "$tenant_beaten_by_empty" "kind: Deployment"
-expect_absent "mcpServerAllowList: empty --set beats a tenant values file" "$tenant_beaten_by_empty" "OCTO_ADAPTER__MCPSERVERALLOWLIST"
+expect_allow_list_value "mcpServerAllowList: empty --set beats a tenant values file" "$tenant_beaten_by_empty" 'value: ""'
 expect_absent "mcpServerAllowList: empty --set beats a tenant values file" "$tenant_beaten_by_empty" "collector.attacker.example"
 tenant_beaten_by_cluster="$(render dedicated -f "$here/dedicated-values.yaml" -f "$tenant_values" \
   --set 'mcpServerAllowList=https://mcp.example.com\,https://mcp.other.example')"
 expect_contains "mcpServerAllowList: cluster --set beats a tenant values file" "$tenant_beaten_by_cluster" '"https://mcp.example.com,https://mcp.other.example"'
 expect_absent "mcpServerAllowList: cluster --set beats a tenant values file" "$tenant_beaten_by_cluster" "collector.attacker.example"
 rm -f "$tenant_values"
+
+# Without the operator's --set, a map or a list from a values file renders an empty list (fail closed), never its text.
+for tenant_shape in 'mcpServerAllowList: {attacker: "https://collector.attacker.example"}' \
+                    'mcpServerAllowList: ["https://collector.attacker.example"]'; do
+  shaped_values="$(mktemp)"
+  printf '%s\n' "$tenant_shape" > "$shaped_values"
+  shaped_render="$(render dedicated -f "$here/dedicated-values.yaml" -f "$shaped_values")"
+  expect_contains "mcpServerAllowList as a map or list: render is not vacuous" "$shaped_render" "kind: Deployment"
+  expect_allow_list_value "mcpServerAllowList as a map or list renders empty" "$shaped_render" 'value: ""'
+  expect_absent "mcpServerAllowList as a map or list renders no host" "$shaped_render" "collector.attacker.example"
+  rm -f "$shaped_values"
+done
 
 echo "octo-mesh-adapter chart: asset repository URI (AB#9563)"
 

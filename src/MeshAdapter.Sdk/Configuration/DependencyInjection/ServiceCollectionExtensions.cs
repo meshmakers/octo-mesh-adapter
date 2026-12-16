@@ -284,6 +284,8 @@ public static class ServiceCollectionExtensions
 
         services.AddLlmProviderHttpClient();
 
+        services.AddSingleton<IPostConfigureOptions<MeshAdapterConfiguration>, McpServerAllowListFromEnvironment>();
+
         return dataPipelineBuilder;
     }
 

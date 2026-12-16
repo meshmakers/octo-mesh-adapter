@@ -21,8 +21,13 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 /// </summary>
 [NodeConfiguration(typeof(GenerateDataPointMappingsNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
-internal class GenerateDataPointMappingsNode(NodeDelegate next, IMeshEtlContext etlContext) : IPipelineNode
+internal class GenerateDataPointMappingsNode(NodeDelegate next, IMeshEtlContext etlContext,
+    RtReadPaging? paging = null) : IPipelineNode
 {
+    private const string NodeType = "GenerateDataPointMappings@1";
+
+    private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
+
     /// <inheritdoc />
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
@@ -44,10 +49,9 @@ internal class GenerateDataPointMappingsNode(NodeDelegate next, IMeshEtlContext 
         using var session = await etlContext.GetSessionForAsync(c.Identity);
         session.StartTransaction();
 
-        var containers = (await etlContext.TenantRepository.GetRtEntitiesByTypeAsync(
-            session, containerCkTypeId, RtEntityQueryOptions.Create())).Items.ToList();
-        var targets = (await etlContext.TenantRepository.GetRtEntitiesByTypeAsync(
-            session, targetCkTypeId, RtEntityQueryOptions.Create())).Items.ToList();
+        // AB#11213: whole-type reads in bounded pages (no 41001), complete as before.
+        var containers = await ReadAllAsync(session, containerCkTypeId, nodeContext);
+        var targets = await ReadAllAsync(session, targetCkTypeId, nodeContext);
 
         nodeContext.Info(
             $"Loaded {containers.Count} containers ({c.SourceContainerCkTypeId}), {targets.Count} targets ({c.TargetCkTypeId})");
@@ -267,6 +271,15 @@ internal class GenerateDataPointMappingsNode(NodeDelegate next, IMeshEtlContext 
     }
 
     /// <summary>
+    /// Every entity of a CK type, read in bounded pages (AB#11213) and never capped: a cut target list
+    /// would turn existing targets into unmatched ones.
+    /// </summary>
+    private Task<List<RtEntity>> ReadAllAsync(IOctoSession session, RtCkId<CkTypeId> ckTypeId,
+        INodeContext nodeContext) =>
+        _paging.ReadAllByTypeAsync(etlContext.TenantRepository, session, ckTypeId, RtEntityQueryOptions.Create(),
+            PagedReadSignal.For(NodeType, nodeContext, etlContext.TenantId, ckTypeId));
+
+    /// <summary>
     /// Processes the direct (non-container) control→entity mappings. Loads all source controls once
     /// (tenant-wide), resolves each mapping's target entity by name/rtId, and emits one suggestion per
     /// state the control exposes. Appends to <paramref name="suggestions"/> and records per-id hit
@@ -283,8 +296,7 @@ internal class GenerateDataPointMappingsNode(NodeDelegate next, IMeshEtlContext 
         if (c.DirectControlMappings.Count == 0) return;
 
         // All source controls, tenant-wide (direct mappings are not container-scoped).
-        var allControls = (await etlContext.TenantRepository.GetRtEntitiesByTypeAsync(
-            session, controlCkTypeId, RtEntityQueryOptions.Create())).Items.ToList();
+        var allControls = await ReadAllAsync(session, controlCkTypeId, nodeContext);
 
         // Cache target-entity lists per CkTypeId (each mapping may target a different type).
         var targetsByType = new Dictionary<string, List<RtEntity>>(StringComparer.Ordinal);
@@ -299,9 +311,7 @@ internal class GenerateDataPointMappingsNode(NodeDelegate next, IMeshEtlContext 
 
             if (!targetsByType.TryGetValue(dm.TargetCkTypeId!, out var typeTargets))
             {
-                typeTargets = (await etlContext.TenantRepository.GetRtEntitiesByTypeAsync(
-                    session, new RtCkId<CkTypeId>(dm.TargetCkTypeId!),
-                    RtEntityQueryOptions.Create())).Items.ToList();
+                typeTargets = await ReadAllAsync(session, new RtCkId<CkTypeId>(dm.TargetCkTypeId!), nodeContext);
                 targetsByType[dm.TargetCkTypeId!] = typeTargets;
             }
 

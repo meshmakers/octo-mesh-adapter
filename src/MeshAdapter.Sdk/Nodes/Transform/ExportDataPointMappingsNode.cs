@@ -21,8 +21,13 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 /// </summary>
 [NodeConfiguration(typeof(ExportDataPointMappingsNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
-internal class ExportDataPointMappingsNode(NodeDelegate next, IMeshEtlContext etlContext) : IPipelineNode
+internal class ExportDataPointMappingsNode(NodeDelegate next, IMeshEtlContext etlContext, RtReadPaging? paging = null)
+    : IPipelineNode
 {
+    private const string NodeType = "ExportDataPointMappings@1";
+
+    private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
+
     /// <inheritdoc />
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
@@ -43,8 +48,10 @@ internal class ExportDataPointMappingsNode(NodeDelegate next, IMeshEtlContext et
         using var session = await etlContext.GetSystemSessionAsync();
         session.StartTransaction();
 
-        var mappings = (await etlContext.TenantRepository.GetRtEntitiesByTypeAsync(
-            session, mappingCkTypeId, RtEntityQueryOptions.Create())).Items.ToList();
+        // AB#11213: in bounded pages (no 41001) and never capped - the export must stay complete.
+        var mappings = await _paging.ReadAllByTypeAsync(etlContext.TenantRepository, session, mappingCkTypeId,
+            RtEntityQueryOptions.Create(),
+            PagedReadSignal.For(NodeType, nodeContext, etlContext.TenantId, mappingCkTypeId));
 
         // Endpoint entities are shared across mappings (many mappings → one
         // target) — cache them per (ckTypeId, rtId) to avoid repeated loads.

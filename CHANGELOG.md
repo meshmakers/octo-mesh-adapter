@@ -4,6 +4,24 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Fixed (SDK nodes read whole CK types and archive anchors in bounded pages)
+
+- AB#11213, AB#11215 (Feature AB#10603): nodes that need every entity of a CK type now read it in pages of at most
+  `RuntimeReadGuard:MaxTake` (default 1000) through `RtReadPaging` (AB#10354) instead of one read without take or
+  with take `int.MaxValue`, so the runtime read guard no longer logs event 41001 for them. The result stays complete:
+  these reads are never capped or refused (also not in mode `Enforce` with `DefaultTake` / `MaxResultTake`), because
+  the nodes have no `take` option and a cut result would be wrong without notice. Nodes:
+  `AllocateCommunityEnergy@1`, `CommunityEnergyBalance@1`, `PrepareMeterReadings@1` (consumers, producers,
+  participation periods, input anchors; the association targets of periods and anchors are paged per origin as in
+  `GetAssociationTargets@1`), `GenerateDataPointMappings@1` (containers, targets, controls, direct-mapping targets),
+  `ExportDataPointMappings@1` and `BuildMappingTargets@1` (all DataPointMappings), `ImportFromExcel@1` (well-known-name
+  lookup) and `SaveTimeRangeSeriesInArchive@1` (anchor lookup by well-known name; duplicates of a name stay visible
+  and resolve to the same anchor, the lowest RtId, as before). Pages are read in a total order (the engine's `_id`
+  tiebreak); a read that needs more than one page logs the information event 41101. No pipeline configuration, CK
+  model or archive change. Tests: `PagedReadRepository` (helper), `CommunityMemberLoaderPagingTests`,
+  `GenerateDataPointMappingsNodeTests`, `ExportDataPointMappingsNodeTests`, `BuildMappingTargetsNodePagingTests`,
+  `WellKnownNameLoaderPagingTests`, `SaveTimeRangeSeriesInArchivePagedAnchorTests`.
+
 ### Fixed (bounded folder-root lookup of the file nodes)
 
 - AB#11191 (Feature AB#10603): `CreateZipArchive@1` (with `persistAsFileSystemItem: true`) and

@@ -6,6 +6,7 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.CommunityAllocation;
+using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 
@@ -29,8 +30,11 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 // ReSharper disable once ClassNeverInstantiated.Global
 internal class PrepareMeterReadingsNode(
     NodeDelegate next,
-    IMeshEtlContext etlContext) : IPipelineNode
+    IMeshEtlContext etlContext,
+    RtReadPaging? paging = null) : IPipelineNode
 {
+    private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
+
     private const string NodeName = "PrepareMeterReadings";
 
     internal const string UnknownMeteringPoint = "UNKNOWN_METERING_POINT";
@@ -105,7 +109,8 @@ internal class PrepareMeterReadingsNode(
             var session = await etlContext.GetSessionForAsync(c.Identity);
             session.StartTransaction();
             var loaded = await CommunityMemberLoader.LoadAsync(etlContext.TenantRepository, session,
-                CommunityModelSchema.From(c), timeZone, nodeContext, NodeName, loadAnchors: false,
+                CommunityModelSchema.From(c), timeZone, nodeContext, NodeName, _paging, etlContext.TenantId,
+                loadAnchors: false,
                 meteringPointNumbers: numbers);
             await session.CommitTransactionAsync();
 

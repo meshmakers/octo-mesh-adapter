@@ -33,6 +33,8 @@ public class McpServerAllowListTests
     [InlineData("https://mcp.example.test:8443/tenant1/mcp")]
     [InlineData("http://mcp.example.test/tenant1/mcp")]
     [InlineData("https://example.test/tenant1/mcp")]
+    [InlineData("https://mcp.example.test./tenant1/mcp")]
+    [InlineData("https://mcp.exämple.test/tenant1/mcp")]
     public void AnotherHostPortOrScheme_IsNotAllowed(string endpoint)
     {
         var allowList = McpServerAllowList.Parse("https://mcp.example.test");
@@ -46,6 +48,12 @@ public class McpServerAllowListTests
     [InlineData("https://gateway.example/mcp-service-other/tenant1/mcp", false)]
     [InlineData("https://gateway.example/other/tenant1/mcp", false)]
     [InlineData("https://gateway.example/tenant1/mcp", false)]
+    [InlineData("https://gateway.example/mcp-service/../other/mcp", false)]
+    [InlineData("https://gateway.example/mcp-service/%2e%2e/other/mcp", false)]
+    [InlineData("https://gateway.example/mcp-service/%2E%2E/other/mcp", false)]
+    [InlineData("https://gateway.example/mcp-service/.%2e/other/mcp", false)]
+    [InlineData("https://gateway.example/mcp-service%2f..%2fother/mcp", false)]
+    [InlineData("https://gateway.example/mcp-service/tenant1%5c..%5cother/mcp", false)]
     public void APathPrefix_MatchesWholeSegmentsOnly(string endpoint, bool expected)
     {
         var allowList = McpServerAllowList.Parse("https://gateway.example/mcp-service/");
@@ -90,6 +98,26 @@ public class McpServerAllowListTests
         Assert.Equal(2, allowList.EntryCount);
         Assert.True(allowList.Allows(Endpoint("http://localhost:5017/tenant1/mcp")));
         Assert.True(allowList.Allows(Endpoint("http://127.0.0.1:5017/tenant1/mcp")));
+    }
+
+    [Fact]
+    public void AnIdnEntry_MatchesItsUnicodeAndPunycodeSpelling()
+    {
+        var allowList = McpServerAllowList.Parse("https://mcp.exämple.test");
+
+        Assert.True(allowList.Allows(Endpoint("https://mcp.exämple.test/tenant1/mcp")));
+        Assert.True(allowList.Allows(Endpoint("https://mcp.xn--exmple-cua.test/tenant1/mcp")));
+        Assert.False(allowList.Allows(Endpoint("https://mcp.example.test/tenant1/mcp")));
+    }
+
+    [Theory]
+    [InlineData("https://mcp.example.test/tenant1%2f..%2fother/mcp")]
+    [InlineData("https://mcp.example.test/tenant1%5C..%5Cother/mcp")]
+    public void AnEncodedSeparator_IsNeverAllowed_EvenUnderARootEntry(string endpoint)
+    {
+        var allowList = McpServerAllowList.Parse("https://mcp.example.test");
+
+        Assert.False(allowList.Allows(Endpoint(endpoint)));
     }
 
     [Fact]

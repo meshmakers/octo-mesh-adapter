@@ -52,12 +52,23 @@ internal sealed class McpServerAllowList
 
     internal bool Allows(Uri endpoint)
     {
-        if (!endpoint.IsAbsoluteUri || !string.IsNullOrEmpty(endpoint.UserInfo))
+        if (!endpoint.IsAbsoluteUri || !string.IsNullOrEmpty(endpoint.UserInfo) || HasAmbiguousPath(endpoint))
         {
             return false;
         }
 
         return _allowedServers.Any(allowedServer => allowedServer.Matches(endpoint));
+    }
+
+    private static readonly string[] AmbiguousPathEscapes = ["%2e", "%2f", "%5c"];
+
+    private static bool HasAmbiguousPath(Uri endpoint)
+    {
+        var escapedPath = endpoint.AbsolutePath;
+        var hasEncodedDotOrSeparator = AmbiguousPathEscapes.Any(escape =>
+            escapedPath.Contains(escape, StringComparison.OrdinalIgnoreCase));
+        var hasDotSegment = escapedPath.Split('/').Any(segment => segment is "." or "..");
+        return hasEncodedDotOrSeparator || hasDotSegment || escapedPath.Contains('\\');
     }
 
     private sealed record AllowedServer(string Scheme, string Host, int Port, string PathPrefix)

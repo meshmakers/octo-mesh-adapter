@@ -1,11 +1,23 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- $egress := .Values.networkPolicy.egress | default dict }}
 {{- range $cidr := $egress.cidrs | default list }}
-{{- if not (regexMatch "^[0-9a-fA-F:.]+/[0-9]{1,3}$" (toString $cidr)) }}
-{{- fail (printf "networkPolicy.egress.cidrs: '%s' is not a CIDR" (toString $cidr)) }}
+{{- $cidrText := toString $cidr }}
+{{- if not (regexMatch "^[0-9a-fA-F:.]+/(0|[1-9][0-9]{0,2})$" $cidrText) }}
+{{- fail (printf "networkPolicy.egress.cidrs: '%s' is not a CIDR" $cidrText) }}
 {{- end }}
-{{- if hasSuffix "/0" (toString $cidr) }}
-{{- fail (printf "networkPolicy.egress.cidrs: '%s' opens every address; name the hosts" (toString $cidr)) }}
+{{- $prefixLength := atoi (last (splitList "/" $cidrText)) }}
+{{- $minimumPrefixLength := ternary 16 8 (contains ":" $cidrText) }}
+{{- if lt $prefixLength $minimumPrefixLength }}
+{{- fail (printf "networkPolicy.egress.cidrs: '%s' opens too wide a range (shorter than /%d); name the hosts" $cidrText $minimumPrefixLength) }}
+{{- end }}
+{{- end }}
+{{- $namespacePattern := "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" }}
+{{- if not (regexMatch $namespacePattern (toString ($egress.dnsNamespace | default "kube-system"))) }}
+{{- fail "networkPolicy.egress.dnsNamespace must be a namespace name" }}
+{{- end }}
+{{- range $namespace := $egress.namespaces | default list }}
+{{- if not (regexMatch $namespacePattern (toString $namespace)) }}
+{{- fail "networkPolicy.egress.namespaces: every entry must be a namespace name" }}
 {{- end }}
 {{- end }}
 apiVersion: networking.k8s.io/v1

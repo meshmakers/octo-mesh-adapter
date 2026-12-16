@@ -1,7 +1,8 @@
 {{/*
 A probe built only from typed fields: one handler, httpGet (path, port, scheme) or tcpSocket (port), and the timing
 fields. Any other handler (exec, grpc) or key fails the render: the pod holds installation-wide credentials, so no
-workload value may run a command in it or send the kubelet elsewhere.
+probe value may run a command in it or send the kubelet elsewhere. Other values (image, volumes, annotations) are
+limited by the communication operator's value-key allow-list, not here.
 Arguments: dict "name" <values key> "probe" <the probe map>.
 */}}
 {{- define "octo-mesh.probe" -}}

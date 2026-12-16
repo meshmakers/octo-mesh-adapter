@@ -5,8 +5,10 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.MeshAdapter.Common;
+using Meshmakers.Octo.Sdk.MeshAdapter.Configuration;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services;
+using Microsoft.Extensions.Options;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 
@@ -16,8 +18,10 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 /// </summary>
 /// <remarks>
 ///     Order of the checks is part of the contract (tests <c>McpToolCallNodeTests</c>): configuration and
-///     allowlist are validated first, then the arguments (plus the execution id, AB#8703), then the endpoint — all before a token is
-///     requested or any request is sent. Only the call itself is subject to <c>continueOnError</c>.
+///     allowlist are validated first, then the arguments (plus the execution id, AB#8703), then the service account
+///     (it must be linked to the pipeline) and the endpoint (the AiConfiguration's URL, on the adapter's MCP server
+///     allow-list) — all before a token is requested or any request is sent. Only the call itself is subject to
+///     <c>continueOnError</c>.
 /// </remarks>
 [NodeConfiguration(typeof(McpToolCallNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
@@ -25,7 +29,8 @@ internal class McpToolCallNode(
     NodeDelegate next,
     IMeshEtlContext etlContext,
     IHttpClientFactory httpClientFactory,
-    IServiceAccountTokenService serviceAccountTokenService)
+    IServiceAccountTokenService serviceAccountTokenService,
+    IOptions<MeshAdapterConfiguration> meshAdapterConfiguration)
     : IPipelineNode
 {
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
@@ -38,7 +43,9 @@ internal class McpToolCallNode(
         EnsureAllowed(config, toolName, nodeContext);
         var arguments = ResolveArguments(config, dataContext, nodeContext);
         ApplyExecutionId(config, arguments, etlContext.PipelineExecutionId, nodeContext);
-        var endpoint = ResolveEndpoint(config, etlContext, nodeContext);
+        EnsureLinkedServiceAccount(config, etlContext.GlobalConfiguration, nodeContext);
+        var allowList = McpServerAllowList.Parse(meshAdapterConfiguration.Value.McpServerAllowList);
+        var endpoint = ResolveEndpoint(config, etlContext, allowList, nodeContext);
 
         string? accessToken = null;
         try
@@ -102,6 +109,23 @@ internal class McpToolCallNode(
         if (hasName == hasPath)
         {
             throw ConfigurationError(nodeContext, "Set exactly one of 'toolName' and 'toolNamePath'.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(config.McpServerUrl))
+        {
+            throw ConfigurationError(nodeContext,
+                "'mcpServerUrl' is no longer supported on the node: a service-account token is sent only to the " +
+                "McpServerUrl of the AiConfiguration named by 'aiConfigurationName', and only when the adapter's MCP " +
+                $"server allow-list ({McpServerAllowList.EnvironmentVariable}, chart value " +
+                $"{McpServerAllowList.ChartValue}) contains it. Remove 'mcpServerUrl' and set 'aiConfigurationName'. " +
+                "The tool was not called.");
+        }
+
+        if (string.IsNullOrWhiteSpace(config.AiConfigurationName))
+        {
+            throw ConfigurationError(nodeContext,
+                "'aiConfigurationName' is required: the MCP server URL comes from the McpServerUrl of that " +
+                "AiConfiguration (the pipeline needs a 'Uses' association to it). The tool was not called.");
         }
 
         if (string.IsNullOrWhiteSpace(config.McpServiceAccountConfigName))
@@ -199,41 +223,119 @@ internal class McpToolCallNode(
         return (JsonObject)arguments.DeepClone();
     }
 
-    internal static Uri ResolveEndpoint(McpToolCallNodeConfiguration config, IMeshEtlContext etlContext,
-        INodeContext nodeContext)
+    /// <summary>
+    ///     The service account must be one the pipeline links: a <c>ServiceAccountConfiguration</c> in the
+    ///     pipeline's configuration list (its <c>Uses</c> association, or the adapter default the controller hands
+    ///     to a pipeline that links none). Any other name is refused before a token is requested.
+    /// </summary>
+    internal static void EnsureLinkedServiceAccount(McpToolCallNodeConfiguration config,
+        IGlobalConfiguration globalConfiguration, INodeContext nodeContext)
     {
-        string? baseUrl = null;
-        if (!string.IsNullOrWhiteSpace(config.AiConfigurationName))
-        {
-            if (etlContext.GlobalConfiguration.IsDefined(config.AiConfigurationName) &&
-                etlContext.GlobalConfiguration.GetRawJson(config.AiConfigurationName) is { } rawJson)
-            {
-                baseUrl = JsonNode.Parse(rawJson)?["mcpServerUrl"]?.GetValue<string>();
-            }
-
-            if (string.IsNullOrWhiteSpace(baseUrl))
-            {
-                nodeContext.Warning(
-                    $"AiConfiguration '{config.AiConfigurationName}' not found or has no McpServerUrl. Ensure the " +
-                    "pipeline has a 'Uses' association to it; falling back to the node's mcpServerUrl.");
-            }
-        }
-
-        if (string.IsNullOrWhiteSpace(baseUrl))
-        {
-            baseUrl = config.McpServerUrl;
-        }
-
-        if (string.IsNullOrWhiteSpace(baseUrl) ||
-            !Uri.TryCreate($"{baseUrl.TrimEnd('/')}/{etlContext.TenantId}/mcp", UriKind.Absolute, out var endpoint) ||
-            (endpoint.Scheme != Uri.UriSchemeHttps && endpoint.Scheme != Uri.UriSchemeHttp))
+        var accountName = config.McpServiceAccountConfigName!;
+        if (!globalConfiguration.IsDefined(accountName))
         {
             throw ConfigurationError(nodeContext,
-                "No usable MCP server URL: set McpServerUrl on the AiConfiguration named by 'aiConfigurationName' " +
-                "or 'mcpServerUrl' on the node (absolute http(s) URL).");
+                $"ServiceAccountConfiguration '{accountName}' is not linked to this pipeline. McpToolCall@1 runs " +
+                "only as a service account the pipeline uses: add a 'Uses' association from the pipeline to the " +
+                $"{ServiceAccountConfigurationTypeName} '{accountName}' (it takes effect after the pipeline is " +
+                "redeployed). The tool was not called.");
+        }
+
+        if (!IsOfType(globalConfiguration, accountName, ServiceAccountConfigurationTypeName))
+        {
+            throw ConfigurationError(nodeContext,
+                $"Configuration '{accountName}' is not a {ServiceAccountConfigurationTypeName}; " +
+                "'mcpServiceAccountConfigName' must name one. The tool was not called.");
+        }
+    }
+
+    /// <summary>
+    ///     The endpoint is the <c>McpServerUrl</c> of the AiConfiguration plus <c>/{tenantId}/mcp</c>. Fail closed:
+    ///     no AiConfiguration, no URL, a URL that breaks the https rule or one that is not on the adapter's MCP server
+    ///     allow-list stops the node. There is no fallback.
+    /// </summary>
+    internal static Uri ResolveEndpoint(McpToolCallNodeConfiguration config, IMeshEtlContext etlContext,
+        McpServerAllowList allowList, INodeContext nodeContext)
+    {
+        var configurationName = config.AiConfigurationName!;
+        var globalConfiguration = etlContext.GlobalConfiguration;
+        if (!globalConfiguration.IsDefined(configurationName))
+        {
+            throw ConfigurationError(nodeContext,
+                $"AiConfiguration '{configurationName}' is not available to this pipeline. The pipeline needs a " +
+                $"'Uses' association to the {AiConfigurationTypeName} with that well-known name. The tool was not " +
+                "called; there is no fallback URL.");
+        }
+
+        if (!IsOfType(globalConfiguration, configurationName, AiConfigurationTypeName))
+        {
+            throw ConfigurationError(nodeContext,
+                $"Configuration '{configurationName}' is not a {AiConfigurationTypeName}; 'aiConfigurationName' " +
+                "must name one. The tool was not called.");
+        }
+
+        var attributes = ConfigurationSettingsReader.TryGetAttributes(globalConfiguration, configurationName);
+        var baseUrl = ConfigurationSettingsReader.ReadString(attributes, "McpServerUrl");
+        if (baseUrl == null)
+        {
+            throw ConfigurationError(nodeContext,
+                $"AiConfiguration '{configurationName}' has no McpServerUrl. The tool was not called; there is no " +
+                "fallback URL.");
+        }
+
+        if (!LlmBaseUrl.TryParse(baseUrl, "the MCP calls", out _, out var rule) ||
+            !Uri.TryCreate($"{baseUrl.TrimEnd('/')}/{etlContext.TenantId}/mcp", UriKind.Absolute, out var endpoint))
+        {
+            throw ConfigurationError(nodeContext,
+                $"The McpServerUrl of AiConfiguration '{configurationName}' is not allowed: " +
+                $"{rule ?? "it is not an absolute URL"}. The tool was not called.");
+        }
+
+        var hostName = endpoint.IsDefaultPort ? endpoint.Host : $"{endpoint.Host}:{endpoint.Port}";
+        if (allowList.IgnoredEntryCount > 0)
+        {
+            nodeContext.Warning(
+                $"{allowList.IgnoredEntryCount} entries of the adapter's MCP server allow-list " +
+                $"({McpServerAllowList.EnvironmentVariable}) break the URL rule (https, plain http only on a " +
+                "loopback address, no user info, query or fragment) and are ignored.");
+        }
+
+        if (allowList.IsEmpty)
+        {
+            throw ConfigurationError(nodeContext,
+                $"No MCP server is allowed on this adapter: its MCP server allow-list " +
+                $"({McpServerAllowList.EnvironmentVariable}, chart value {McpServerAllowList.ChartValue}) is empty, " +
+                $"so no service-account token is sent to host '{hostName}'. Add the installation's MCP service URL " +
+                "there. The tool was not called.");
+        }
+
+        if (!allowList.Allows(endpoint))
+        {
+            throw ConfigurationError(nodeContext,
+                $"The MCP server host '{hostName}' of AiConfiguration '{configurationName}' is not on this " +
+                $"adapter's MCP server allow-list ({McpServerAllowList.EnvironmentVariable}, chart value " +
+                $"{McpServerAllowList.ChartValue}). No service-account token is sent to it; add the server there " +
+                "only if it is the installation's MCP service. The tool was not called.");
         }
 
         return endpoint;
+    }
+
+    private const string AiConfigurationTypeName = "System.Communication/AiConfiguration";
+
+    private const string ServiceAccountConfigurationTypeName = "System.Communication/ServiceAccountConfiguration";
+
+    private static bool IsOfType(IGlobalConfiguration globalConfiguration, string configurationName,
+        string expectedTypeName)
+    {
+        var typeId = globalConfiguration.GetConfigurationTypeId(configurationName);
+        if (typeId == null || typeId.IsEmpty)
+        {
+            return false;
+        }
+
+        var actualTypeName = $"{typeId.ModelId}/{typeId.ElementId.Name}";
+        return string.Equals(actualTypeName, expectedTypeName, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Defence in depth: the token must never reach a message, even if a server echoed it.</summary>

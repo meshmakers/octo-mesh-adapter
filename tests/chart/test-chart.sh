@@ -410,6 +410,17 @@ else
   pass
 fi
 
+echo "octo-mesh-adapter chart: MCP server allow-list"
+
+# Default: no variable, so McpToolCall@1 sends no service-account token anywhere (fail closed).
+expect_absent "mcpServerAllowList default" "$dedicated" "OCTO_ADAPTER__MCPSERVERALLOWLIST"
+
+# Set: rendered as one plain value on the adapter.
+with_mcp_allow_list="$(render dedicated -f "$here/dedicated-values.yaml" \
+  --set 'mcpServerAllowList=https://mcp.example.com')"
+expect_contains "mcpServerAllowList set" "$with_mcp_allow_list" "OCTO_ADAPTER__MCPSERVERALLOWLIST"
+expect_contains "mcpServerAllowList set" "$with_mcp_allow_list" '"https://mcp.example.com"'
+
 echo "octo-mesh-adapter chart: asset repository URI (AB#9563)"
 
 # 8. Default: no variable, so DeployPipeline@1 keeps the REST call of the communication controller.

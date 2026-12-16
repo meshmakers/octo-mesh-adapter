@@ -61,7 +61,7 @@ public class LlmQueryEngineTests
     {
         _keys.Add(key);
         return _chat;
-    });
+    }, McpServerAllowList.Parse("https://mcp.example.test"));
 
     private static LlmQueryOptions Options() => new()
     {

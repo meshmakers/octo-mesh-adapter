@@ -99,6 +99,15 @@ assetRepositoryServiceUri: ""
 # adapter as a ValueOverride (Path llmGatewayUrl) on the adapter entity.
 llmGatewayUrl: ""
 
+# MCP servers McpToolCall@1 may send a service-account token to: base URLs separated
+# by comma, semicolon or space, e.g. the installation's MCP service
+# "https://mcp.example.com". https only (plain http only on a loopback address), no
+# user info, query or fragment. Empty (default) = no token is sent to any MCP server
+# and every McpToolCall@1 node fails closed, including the shipped System.Ai.Knowledge
+# pipelines. Tenant data cannot extend the list. Set it per adapter as a ValueOverride
+# (Path mcpServerAllowList) on the adapter entity.
+mcpServerAllowList: ""
+
 # The public uri of the oauth service. Feeds BOTH directions (AB#5072):
 #  - OCTO_ADAPTER__AUTHORITYURL: the issuer secured trigger nodes accept on
 #    tokens presented TO the adapter (inbound),

@@ -611,6 +611,15 @@ expect_contains "NetworkPolicy allows a named namespace" "$policy_render" "kuber
 expect_contains "NetworkPolicy allows a named CIDR" "$policy_render" "cidr: 203.0.113.10/32"
 expect_absent "NetworkPolicy allows no open egress" "$policy_render" "0.0.0.0/0"
 expect_probe_refused "NetworkPolicy CIDR that opens everything" $'networkPolicy:\n  enabled: true\n  egress:\n    cidrs: ["0.0.0.0/0"]' "networkPolicy.egress.cidrs"
+expect_probe_refused "NetworkPolicy /00 spelled with a leading zero" $'networkPolicy:\n  enabled: true\n  egress:\n    cidrs: ["0.0.0.0/00"]' "networkPolicy.egress.cidrs"
+expect_probe_refused "NetworkPolicy IPv6 /000" $'networkPolicy:\n  enabled: true\n  egress:\n    cidrs: ["::/000"]' "networkPolicy.egress.cidrs"
+expect_probe_refused "NetworkPolicy IPv4 half of every address" $'networkPolicy:\n  enabled: true\n  egress:\n    cidrs: ["0.0.0.0/1", "128.0.0.0/1"]' "networkPolicy.egress.cidrs"
+expect_probe_refused "NetworkPolicy IPv6 prefix shorter than /16" $'networkPolicy:\n  enabled: true\n  egress:\n    cidrs: ["2000::/3"]' "networkPolicy.egress.cidrs"
+expect_probe_refused "NetworkPolicy namespace carrying a second peer" $'networkPolicy:\n  enabled: true\n  egress:\n    namespaces: ["octo\\n        - ipBlock:\\n            cidr: 0.0.0.0/0"]' "networkPolicy.egress.namespaces"
+expect_probe_refused "NetworkPolicy DNS namespace carrying a second peer" $'networkPolicy:\n  enabled: true\n  egress:\n    dnsNamespace: "kube-system\\n    - to: []"' "networkPolicy.egress.dnsNamespace"
+narrow_policy="$(render_probe_output $'networkPolicy:\n  enabled: true\n  egress:\n    cidrs: ["10.0.0.0/8", "fd00:abcd::/16"]')"
+expect_contains "NetworkPolicy allows an IPv4 /8" "$narrow_policy" "cidr: 10.0.0.0/8"
+expect_contains "NetworkPolicy allows an IPv6 /16" "$narrow_policy" "cidr: fd00:abcd::/16"
 
 echo "  $((checks - failures))/$checks checks passed"
 if ((failures > 0)); then

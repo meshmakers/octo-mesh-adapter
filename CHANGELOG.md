@@ -11,15 +11,19 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   (`path`, `port`, `scheme` HTTP or HTTPS) or `tcpSocket` (`port`), plus `initialDelaySeconds`, `periodSeconds`,
   `timeoutSeconds`, `successThreshold` and `failureThreshold` as numbers. Any other key fails the render naming it:
   `exec`, `grpc`, `httpGet.host`, `httpGet.httpHeaders`, a path outside `^/[A-Za-z0-9._~/-]*$`, a non-numeric timing
-  value, or a probe without a handler. Before, both probes were copied verbatim with `toYaml`, so an `exec` probe set by
-  ValuesYaml or a ValueOverride ran in the pod. The defaults render as before.
+  value, or a probe without a handler. Setting a probe to null or `{}`, which used to omit it, now fails the render too.
+  Before, both probes were copied verbatim with `toYaml`, so an `exec` probe set by ValuesYaml or a ValueOverride ran
+  in the pod. The defaults render as before. Only the probes are guarded here; `image`, `volumes`, `volumeMounts`,
+  `podAnnotations` and the other copied values are limited by the communication operator's value-key allow-list, and
+  only for workloads with cluster secrets.
 - AB#11199: new opt-in `networkPolicy` (`enabled: false` by default, so existing deployments keep their egress). When
   on, the pod's egress is limited to DNS in `networkPolicy.egress.dnsNamespace` (default `kube-system`), the namespaces
-  in `networkPolicy.egress.namespaces` and the addresses in `networkPolicy.egress.cidrs`; a range ending in `/0` or a
-  value that is not a CIDR fails the render. Pipelines that call other hosts need those hosts in `egress.cidrs`.
+  in `networkPolicy.egress.namespaces` and the addresses in `networkPolicy.egress.cidrs`; a range wider than /8 (IPv4)
+  or /16 (IPv6), in any spelling, a value that is not a CIDR and a namespace that is no namespace name fail the render.
+  These checks catch mistakes; a values writer can still add a host or turn the policy off. Pipelines that call other hosts need those hosts in `egress.cidrs`.
   Turning it on per cluster is a follow-up. The communication operator lets a workload with cluster secrets set
   neither `networkPolicy` nor the probes (its value-key allow-list). Tests: `tests/chart/test-chart.sh` sections 12-13
-  (14 checks red before the change, 442/442 green after).
+  (14 checks red before the change; 6 more red for the CIDR spellings and namespace names; 456/456 green).
 
 ### Fixed (security: McpToolCall@1, LlmQuery@1 and AnthropicAiQuery@1 send tokens only to allowed MCP servers)
 

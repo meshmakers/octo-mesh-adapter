@@ -11,15 +11,21 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   `OCTO_ADAPTER__MCPSERVERALLOWLIST`, chart value `mcpServerAllowList`, set **only by the cluster**: the
   communication operator passes `operator.mcpServerAllowList` (octo-helm-core) to every mesh adapter as
   `--set mcpServerAllowList`, also when it is empty, so no ValueOverride or ValuesYaml of an adapter entity can set
-  it. Base URLs separated by comma, semicolon or white space, e.g. the installation's MCP service
+  it. The chart always renders the variable (empty included, a value that is not a string renders empty), and the
+  SDK (`AddOctoMeshAdapter`, so every adapter that hosts these nodes) reads the list only from
+  `OCTO_ADAPTER__MCPSERVERALLOWLIST`: a value from an appsettings file a workload mounts, or from any other
+  configuration source, is dropped. An adapter that gets no such variable, such as the EDA adapter, sends no MCP
+  token. Base URLs separated by comma, semicolon or white space, e.g. the installation's MCP service
   `https://mcp.<domain>`. The list is **empty by default, and empty means no token is sent to any URL**: until a cluster
   sets it, every `McpToolCall@1` node fails closed, including the shipped System.Ai.Knowledge pipelines (lint,
   platform-updates, write-page, apply-proposal), and `LlmQuery@1` / `AnthropicAiQuery@1` with an MCP identity run
   without their MCP tools (System.Ai.Knowledge generate-agentic, MeshmakersAccounting ai-prompt and document-ingest).
-  Neither helm-core nor the operator sets a default. **Release order:** octo-helm-core and the communication
-  operator first, then this adapter. An adapter of this version under an older operator reads a list that the
-  adapter entity's ValueOverride or ValuesYaml can set; that is still narrower than before (no list at all), and
-  the first reconciliation by the new operator replaces it with the cluster's list. Before, the nodes accepted any http(s) URL from the pipeline
+  Neither helm-core nor the operator sets a default. **Release order:** this adapter (image and chart) first, then
+  octo-helm-core and the communication operator. The new operator refuses every mesh adapter release whose rendered
+  `OCTO_ADAPTER__MCPSERVERALLOWLIST` is missing or is not the cluster's value, so a workload pinned to an older
+  adapter chart is refused on its next deploy until it moves to this chart. Under an older operator this adapter
+  reads a list that the adapter entity's ValueOverride or ValuesYaml can set; that is still narrower than before
+  (no list at all), and the first reconciliation by the new operator replaces it with the cluster's list. Before, the nodes accepted any http(s) URL from the pipeline
   definition, its AiConfiguration or an McpConfiguration and sent the service-account (or delegated caller) token
   there, so a pipeline editor (or a restored archive) could send it to a host of their choice.
   - The URL comes only from the `McpServerUrl` of the `System.Communication/AiConfiguration` named by

@@ -109,6 +109,8 @@ llmGatewayUrl: ""
 # without MCP tools. Set only by the cluster: the communication operator passes its
 # operator.mcpServerAllowList (octo-helm-core) as --set mcpServerAllowList to every mesh
 # adapter, also when empty, which beats any ValueOverride or ValuesYaml of the adapter entity.
+# Always rendered as OCTO_ADAPTER__MCPSERVERALLOWLIST (empty included), the only source
+# the adapter reads the list from; the operator refuses a release that renders another value.
 mcpServerAllowList: ""
 
 # The public uri of the oauth service. Feeds BOTH directions (AB#5072):

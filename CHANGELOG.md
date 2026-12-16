@@ -63,6 +63,16 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
     `LlmQueryEngineMcpAllowListTests`, `AnthropicAiQueryNodeMcpIdentityTests`, `LlmQueryNodeSecretMaskingTests`,
     `McpToolCallNodeIntegrationTests`, `tests/chart/test-chart.sh`.
 
+### Fixed (bounded folder-root lookup of the file nodes)
+
+- AB#11191 (Feature AB#10603): `CreateZipArchive@1` (with `persistAsFileSystemItem: true`) and
+  `CreateFileSystemUpdate@1` read their folder root (`System.Files/FolderRoot`, fallback
+  `System.Reporting/FolderRoot`) by well-known name with an explicit bound (skip 0, take 2) instead of no take. The
+  runtime read guard no longer logs event 41001 for these nodes (e.g. every BMD handover export) and Enforce does not
+  refuse the read. The well-known name is unique, so the result is the same root as before; take 2 keeps a duplicate
+  root detected as ambiguous. The item lookups behind `GetFileSystemContent@1` and `ToDiscord@1` read by RtId and
+  were already bounded. No pipeline configuration or CK model change. Tests: `FileSystemTransitionTests`.
+
 ### Added (chart: lower bound of the node read guard mode)
 
 - AB#11142 (Feature AB#10603): the chart reads `runtimeReadGuard.minimumMode`, the lower bound the communication

@@ -14,6 +14,7 @@ using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.ConstructionKit.Contracts.Services;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.MeshAdapter.Common;
+using Meshmakers.Octo.Sdk.MeshAdapter.Nodes;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Extract;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 
@@ -307,6 +308,85 @@ public class FileSystemTransitionTests : SessionNodeTestBase
         GivenRoots(TypeState.Unknown, TypeState.Hit);
 
         Assert.Equal([new RtCkId<CkTypeId>(OldItem)], await RunPersistZipAsync());
+    }
+
+    // ---------------------------------------------------------------- AB#11191: bounded folder-root lookup
+
+    /// <summary>
+    ///     Asserts that every folder-root read of the run went to <paramref name="ckTypeId"/> with the explicit
+    ///     bound skip 0 / take 2, and that no read of that type went without it (event 41001 under Warn,
+    ///     RUNTIME_READ_UNBOUNDED under Enforce).
+    /// </summary>
+    private void AssertRootReadBounded(string ckTypeId)
+    {
+        var type = new RtCkId<CkTypeId>(ckTypeId);
+        A.CallTo(() => TenantRepository.GetRtEntitiesByTypeAsync(A<IOctoSession>._, type,
+                A<RtEntityQueryOptions>._, 0, FileSystemCkTypes.FolderRootLookupTake))
+            .MustHaveHappenedOnceExactly();
+        A.CallTo(() => TenantRepository.GetRtEntitiesByTypeAsync(A<IOctoSession>._, type,
+                A<RtEntityQueryOptions>._, A<int?>._,
+                A<int?>.That.Not.IsEqualTo(FileSystemCkTypes.FolderRootLookupTake)))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public void FolderRootLookupTake_IsTwo_SoADuplicateRootStaysVisible()
+    {
+        // take 1 would hide a duplicate root; more is never needed for a unique well-known name.
+        Assert.Equal(2, FileSystemCkTypes.FolderRootLookupTake);
+    }
+
+    [Fact]
+    public async Task CreateFileSystemUpdate_FolderRootLookup_ReadsBothRootTypesWithExplicitTake()
+    {
+        // Empty System.Files root -> fallback to System.Reporting: both types are read.
+        GivenRoots(TypeState.Empty, TypeState.Hit);
+
+        await RunCreateFileSystemUpdateAsync();
+
+        AssertRootReadBounded(NewRoot);
+        AssertRootReadBounded(OldRoot);
+    }
+
+    [Fact]
+    public async Task CreateZipArchive_Persist_FolderRootLookup_ReadsBothRootTypesWithExplicitTake()
+    {
+        GivenRoots(TypeState.Empty, TypeState.Hit);
+
+        await RunPersistZipAsync();
+
+        AssertRootReadBounded(NewRoot);
+        AssertRootReadBounded(OldRoot);
+    }
+
+    [Fact]
+    public async Task FindFolderRoot_WithTakeTwo_StillDetectsAnAmbiguousRoot()
+    {
+        // The bounded read returns 2 entities for a duplicate root: the helper reports no root and does not
+        // fall back to System.Reporting.
+        GivenRoots(TypeState.Ambiguous, TypeState.Hit);
+
+        var resolved = await FileSystemCkTypes.FindFolderRootAsync(TenantRepository, A.Fake<IOctoSession>(),
+            "Documents");
+
+        Assert.Null(resolved);
+        AssertRootReadBounded(NewRoot);
+        A.CallTo(() => TenantRepository.GetRtEntitiesByTypeAsync(A<IOctoSession>._,
+                new RtCkId<CkTypeId>(OldRoot), A<RtEntityQueryOptions>._, A<int?>._, A<int?>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task FindFolderRoot_RootInSystemFiles_ReadsOnlySystemFilesWithExplicitTake()
+    {
+        GivenRoots(TypeState.Hit, TypeState.Hit);
+
+        var resolved = await FileSystemCkTypes.FindFolderRootAsync(TenantRepository, A.Fake<IOctoSession>(),
+            "Documents");
+
+        Assert.NotNull(resolved);
+        Assert.Equal(new RtCkId<CkTypeId>(NewItem), resolved.ItemCkTypeId);
+        AssertRootReadBounded(NewRoot);
     }
 
     // ---------------------------------------------------------------- GetFileSystemContent@1

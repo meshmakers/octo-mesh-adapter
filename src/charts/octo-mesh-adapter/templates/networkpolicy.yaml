@@ -2,11 +2,31 @@
 {{- $egress := .Values.networkPolicy.egress | default dict }}
 {{- range $cidr := $egress.cidrs | default list }}
 {{- $cidrText := toString $cidr }}
-{{- if not (regexMatch "^[0-9a-fA-F:.]+/(0|[1-9][0-9]{0,2})$" $cidrText) }}
+{{- $cidrParts := splitList "/" $cidrText }}
+{{- if or (ne (len $cidrParts) 2) (not (regexMatch "^(0|[1-9][0-9]{0,2})$" (last $cidrParts))) }}
 {{- fail (printf "networkPolicy.egress.cidrs: '%s' is not a CIDR" $cidrText) }}
 {{- end }}
-{{- $prefixLength := atoi (last (splitList "/" $cidrText)) }}
-{{- $minimumPrefixLength := ternary 16 8 (contains ":" $cidrText) }}
+{{- $address := first $cidrParts }}
+{{- $prefixLength := atoi (last $cidrParts) }}
+{{- $isIpv6 := contains ":" $address }}
+{{- $isValidAddress := false }}
+{{- if $isIpv6 }}
+{{- $groups := splitList ":" $address }}
+{{- $nonEmptyGroups := without $groups "" }}
+{{- $compressionCount := len (regexFindAll "::" $address -1) }}
+{{- $hasOnlyHexGroups := regexMatch "^[0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4})*$" (join ":" $nonEmptyGroups | default "0") }}
+{{- $hasValidStart := or (not (hasPrefix ":" $address)) (hasPrefix "::" $address) }}
+{{- $hasValidEnd := or (not (hasSuffix ":" $address)) (hasSuffix "::" $address) }}
+{{- $hasValidGroupCount := ternary (le (len $nonEmptyGroups) 7) (eq (len $nonEmptyGroups) 8) (eq $compressionCount 1) }}
+{{- $isValidAddress = and $hasOnlyHexGroups $hasValidStart $hasValidEnd (le $compressionCount 1) (not (contains ":::" $address)) $hasValidGroupCount (le $prefixLength 128) }}
+{{- else }}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" }}
+{{- $isValidAddress = and (regexMatch (printf "^%s(\\.%s){3}$" $octet $octet) $address) (le $prefixLength 32) }}
+{{- end }}
+{{- if not $isValidAddress }}
+{{- fail (printf "networkPolicy.egress.cidrs: '%s' is not a CIDR" $cidrText) }}
+{{- end }}
+{{- $minimumPrefixLength := ternary 16 8 $isIpv6 }}
 {{- if lt $prefixLength $minimumPrefixLength }}
 {{- fail (printf "networkPolicy.egress.cidrs: '%s' opens too wide a range (shorter than /%d); name the hosts" $cidrText $minimumPrefixLength) }}
 {{- end }}

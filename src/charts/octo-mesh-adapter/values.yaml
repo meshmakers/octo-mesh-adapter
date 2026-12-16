@@ -424,7 +424,8 @@ tolerations: []
 # only DNS, the pods of the namespaces in egress.namespaces (MongoDB, RabbitMQ, CrateDB, identity, the communication
 # controller) and the addresses in egress.cidrs (hosts outside the cluster such as the MCP host or an external
 # identity). Pipelines that call other hosts (HTTP nodes, external APIs) need those hosts in egress.cidrs too.
-# A range wider than /8 (IPv4) or /16 (IPv6), and a namespace that is no namespace name, fail the render.
+# A CIDR that is no dotted-quad IPv4 (/0-/32) or hex-group IPv6 (/0-/128, no embedded IPv4), a range wider than /8
+# (IPv4) or /16 (IPv6), and a namespace that is no namespace name, fail the render.
 # These checks guard against mistakes, not against a values writer: whoever can set these values can also add
 # a host or turn the policy off. Workloads with cluster secrets cannot set networkPolicy at all (the
 # communication operator's value-key allow-list).

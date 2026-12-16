@@ -106,8 +106,9 @@ llmGatewayUrl: ""
 # user info, query or fragment. Empty (default) = no token is sent to any MCP server
 # and every McpToolCall@1 node fails closed, including the shipped System.Ai.Knowledge
 # pipelines; LlmQuery@1 and AnthropicAiQuery@1 nodes with an MCP identity run
-# without MCP tools. Tenant data cannot extend the list. Set it per adapter as a ValueOverride
-# (Path mcpServerAllowList) on the adapter entity.
+# without MCP tools. Set only by the cluster: the communication operator passes its
+# operator.mcpServerAllowList (octo-helm-core) as --set mcpServerAllowList to every mesh
+# adapter, also when empty, which beats any ValueOverride or ValuesYaml of the adapter entity.
 mcpServerAllowList: ""
 
 # The public uri of the oauth service. Feeds BOTH directions (AB#5072):

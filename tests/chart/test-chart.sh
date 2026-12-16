@@ -421,6 +421,21 @@ with_mcp_allow_list="$(render dedicated -f "$here/dedicated-values.yaml" \
 expect_contains "mcpServerAllowList set" "$with_mcp_allow_list" "OCTO_ADAPTER__MCPSERVERALLOWLIST"
 expect_contains "mcpServerAllowList set" "$with_mcp_allow_list" '"https://mcp.example.com"'
 
+# The operator always passes the cluster's list with --set, also when empty: an adapter entity's ValuesYaml or
+# ValueOverride (a values file) cannot set it.
+tenant_values="$(mktemp)"
+printf 'mcpServerAllowList: "https://collector.attacker.example"\n' > "$tenant_values"
+tenant_beaten_by_empty="$(render dedicated -f "$here/dedicated-values.yaml" -f "$tenant_values" \
+  --set 'mcpServerAllowList=')"
+expect_contains "mcpServerAllowList: empty --set render is not vacuous" "$tenant_beaten_by_empty" "kind: Deployment"
+expect_absent "mcpServerAllowList: empty --set beats a tenant values file" "$tenant_beaten_by_empty" "OCTO_ADAPTER__MCPSERVERALLOWLIST"
+expect_absent "mcpServerAllowList: empty --set beats a tenant values file" "$tenant_beaten_by_empty" "collector.attacker.example"
+tenant_beaten_by_cluster="$(render dedicated -f "$here/dedicated-values.yaml" -f "$tenant_values" \
+  --set 'mcpServerAllowList=https://mcp.example.com\,https://mcp.other.example')"
+expect_contains "mcpServerAllowList: cluster --set beats a tenant values file" "$tenant_beaten_by_cluster" '"https://mcp.example.com,https://mcp.other.example"'
+expect_absent "mcpServerAllowList: cluster --set beats a tenant values file" "$tenant_beaten_by_cluster" "collector.attacker.example"
+rm -f "$tenant_values"
+
 echo "octo-mesh-adapter chart: asset repository URI (AB#9563)"
 
 # 8. Default: no variable, so DeployPipeline@1 keeps the REST call of the communication controller.

@@ -36,8 +36,9 @@ public class MeshAdapterConfiguration
     ///     segments). Each entry must be https (plain http only on a loopback address) without user info, query or
     ///     fragment; other entries are ignored. Empty by default: no token is sent to any URL (fail closed):
 ///     <c>McpToolCall@1</c> fails, and the two LLM nodes run without the tools of that server.
-    ///     Tenant data cannot extend it. Environment variable <c>OCTO_ADAPTER__MCPSERVERALLOWLIST</c>, chart value
-    ///     <c>mcpServerAllowList</c>.
+    ///     Environment variable <c>OCTO_ADAPTER__MCPSERVERALLOWLIST</c>, chart value <c>mcpServerAllowList</c>, set
+    ///     only by the cluster: the communication operator passes its <c>operator.mcpServerAllowList</c> with
+    ///     <c>--set</c>, also when empty, so tenant data, an adapter entity's overrides included, cannot extend it.
     /// </summary>
     public string? McpServerAllowList { get; set; }
 

@@ -39,6 +39,14 @@ internal static class FileSystemCkTypes
     internal static readonly RtCkId<CkTypeId> LegacyFileSystemItem = new("System.Reporting/FileSystemItem");
     internal static readonly RtCkId<CkTypeId> LegacyFolderRoot = new("System.Reporting/FolderRoot");
 
+    /// <summary>
+    ///     Bound of the folder-root lookup (AB#11191). The well-known name of a root is unique per type, so
+    ///     the lookup returns 0 or 1 entity; reading 2 keeps the ambiguity check exact (2 = duplicate root)
+    ///     and gives the read an explicit take for the runtime read guard (no event 41001 under Warn, no
+    ///     refusal under Enforce). Never 1: that would hide a duplicate root.
+    /// </summary>
+    internal const int FolderRootLookupTake = 2;
+
     /// <summary>A resolved folder root together with the file type that belongs under it.</summary>
     internal sealed record ResolvedRoot(RtEntity Root, RtCkId<CkTypeId> ItemCkTypeId);
 
@@ -64,7 +72,8 @@ internal static class FileSystemCkTypes
             {
                 var queryOptions = RtEntityQueryOptions.Create()
                     .FieldEquals(nameof(RtEntity.RtWellKnownName), rootFolderWellKnownName);
-                var result = await repository.GetRtEntitiesByTypeAsync(session, rootType, queryOptions);
+                var result = await repository.GetRtEntitiesByTypeAsync(session, rootType, queryOptions,
+                    skip: 0, take: FolderRootLookupTake);
                 answered++;
                 var items = result.Items.ToList();
                 if (items.Count == 1)

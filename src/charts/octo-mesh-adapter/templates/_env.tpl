@@ -145,6 +145,39 @@
 {{- end }}
 
 
+{{/*
+  The node read guard mode an adapter runs (OCTO_RUNTIMEREADGUARD__MODE): the higher of
+  runtimeReadGuard.mode (unset, null or "" = Warn, the engine default) and the lower bound runtimeReadGuard.minimumMode
+  (unset, null or "" = no bound), in the order Off < Warn < Enforce. The communication operator projects the cluster's
+  mode as runtimeReadGuard.mode (lowest layer) and passes it as the bound with --set, so neither the
+  workload's values nor a ValueOverride can lower it. Both accept Off, Warn or Enforce in any letter case (the engine
+  binds the enum case-insensitively) and render the canonical spelling; an unquoted Off/On in a values file is the
+  YAML 1.1 boolean false/true and renders as Off/Warn. Anything else fails the render: the engine would run an unknown
+  mode as Warn, which would silently undercut an Enforce bound.
+  Argument: the runtimeReadGuard map. Output: Off, Warn or Enforce.
+*/}}
+{{- define "octo-mesh.runtimeReadGuardMode" -}}
+{{- $readGuard := . }}
+{{- $canonical := dict "off" "Off" "warn" "Warn" "enforce" "Enforce" }}
+{{- $rank := dict "Off" 0 "Warn" 1 "Enforce" 2 }}
+{{- $mode := $readGuard.mode }}
+{{- if kindIs "bool" $mode }}{{- $mode = ternary "Warn" "Off" $mode }}{{- end }}
+{{- if or (kindIs "invalid" $mode) (and (kindIs "string" $mode) (eq (trim $mode) "")) }}{{- $mode = "Warn" }}{{- end }}
+{{- if not (and (kindIs "string" $mode) (hasKey $canonical (lower (trim $mode)))) }}
+{{- fail (printf "runtimeReadGuard.mode must be Off, Warn or Enforce, got '%v'" $mode) }}
+{{- end }}
+{{- $mode = get $canonical (lower (trim $mode)) }}
+{{- $bound := $readGuard.minimumMode }}
+{{- if kindIs "bool" $bound }}{{- $bound = ternary "Warn" "Off" $bound }}{{- end }}
+{{- if not (or (kindIs "invalid" $bound) (and (kindIs "string" $bound) (eq (trim $bound) ""))) }}
+{{- if not (and (kindIs "string" $bound) (hasKey $canonical (lower (trim $bound)))) }}
+{{- fail (printf "runtimeReadGuard.minimumMode must be Off, Warn or Enforce, got '%v' (the communication operator sets it)" $bound) }}
+{{- end }}
+{{- $bound = get $canonical (lower (trim $bound)) }}
+{{- if lt (get $rank $mode) (get $rank $bound) }}{{- $mode = $bound }}{{- end }}
+{{- end }}
+{{- $mode }}
+{{- end }}
 {{- /*
   A runtime read guard number (maxTake, defaultTake, maxResultTake) as the engine binds it: a whole number
   from 1 to 2147483647 (Int32). Anything else fails the render: a fractional value (250.5) would be cut by int64, a
@@ -365,13 +398,13 @@
   runtime-entity reads (no take or take above maxTake), Off does nothing. Without the caps
   of AB#8911 (below) it never changes a read; Enforce (AB#8911) refuses a capped node read
   above its limit. Always rendered so the mode is readable in `kubectl describe pod`.
+  The communication operator passes the cluster's mode as the lower bound runtimeReadGuard.minimumMode
+  with --set, which no values file overrides; the adapter runs the higher of mode and bound
+  (octo-mesh.runtimeReadGuardMode), so a per-adapter ValueOverride may raise the mode, never lower it.
 */}}
 {{- $readGuard := .Values.runtimeReadGuard | default dict }}
-{{- /* An unquoted `mode: Off` in a values file is the YAML 1.1 bool false: render it as Off (true as Warn) instead of letting `default` turn it into Warn. */}}
-{{- $readGuardMode := $readGuard.mode }}
-{{- if kindIs "bool" $readGuardMode }}{{- $readGuardMode = ternary "Warn" "Off" $readGuardMode }}{{- end }}
 - name: OCTO_RUNTIMEREADGUARD__MODE
-  value: {{ $readGuardMode | default "Warn" | toString | quote }}
+  value: {{ include "octo-mesh.runtimeReadGuardMode" $readGuard | quote }}
 {{- /* A missing or null maxTake is the default 1000. Anything that is not a whole number from 1 to 2147483647 fails
   the render (octo-mesh.runtimeReadGuardNumber): int64 would turn 'abc' or 0 into 0, and with MaxTake 0 every read
   counts as unbounded. */}}

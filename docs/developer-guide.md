@@ -2641,6 +2641,15 @@ A pipeline runs with system rights and reads the repository directly, so the Gra
 | `DefaultTake` | int | unset | Take of a capped node read without `take`; the result may be incomplete and warning 41003 says so. Unset keeps the whole result (env `OCTO_RUNTIMEREADGUARD__DEFAULTTAKE`, rendered only when set). Never above the effective maximum (`MaxResultTake`, else in `Enforce` `MaxTake`): with `Enforce`, `MaxTake` 1000 and `DefaultTake` 2000 an omitted take reads at most 1000; a larger value is logged at startup (warning 41002) |
 | `MaxResultTake` | int | unset | AB#8911: largest `take` of a capped node read; a higher `take` is cut in `Warn` (warning 41003) and refused in `Enforce`. In `Warn` a read without `take` is cut only by `DefaultTake`; under `targetTenants` the limit applies per tenant. Not `MaxTake`, which stays the guard's bound and the page size (env `OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE`, rendered only when set) |
 
+**Cluster mode and lower bound.** The communication operator projects the cluster's mode
+(`operator.runtimeReadGuardMode`) as `runtimeReadGuard.mode` and the caps as `runtimeReadGuard.defaultTake` /
+`runtimeReadGuard.maxResultTake` (lowest layer, a ValueOverride may change them), and passes the mode again as the lower
+bound `runtimeReadGuard.minimumMode` with `--set`, which no values file overrides. The chart renders the higher of
+`runtimeReadGuard.mode` and the bound (`Off` < `Warn` < `Enforce`): a per-adapter ValueOverride may raise the mode,
+never lower it. Both values accept `Off`, `Warn` or `Enforce` in any letter case and render the canonical spelling;
+an unquoted `Off` in a values file (YAML boolean `false`) renders `Off`; any other value fails the render (the engine
+would run it as `Warn` and undercut an `Enforce` bound). Unset bound: no bound, the chart renders the mode as before.
+
 **Configuration errors.** The adapter validates the section when it starts (hosted service
 `RuntimeReadGuardStartupValidation`: warning or error 41002 before the first read). The chart refuses every `runtimeReadGuard` number that is not a whole number from
 1 to 2147483647 (a fractional `250.5`, a value above Int32, text) when it renders. Should such a value still reach the

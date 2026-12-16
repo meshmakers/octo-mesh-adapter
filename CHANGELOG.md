@@ -4,6 +4,16 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Added (chart: lower bound of the node read guard mode)
+
+- AB#11142 (Feature AB#10603): the chart reads `runtimeReadGuard.minimumMode`, the lower bound the communication
+  operator passes with `--set` from the cluster's read guard mode (AB#11141), and renders the higher of
+  `runtimeReadGuard.mode` and the bound as `OCTO_RUNTIMEREADGUARD__MODE` (`Off` < `Warn` < `Enforce`), so a per-adapter
+  ValueOverride can raise the mode but never lower it below the cluster's. `runtimeReadGuard.mode` and the bound now
+  fail the render for anything but `Off`, `Warn` or `Enforce` (any letter case, rendered canonically; an unquoted
+  `Off` stays `Off`); before, an unknown mode was rendered and the engine ran it as `Warn`. Without the bound the
+  chart renders what it rendered before (default `Warn`, `maxTake` 1000, no caps). Tests: `tests/chart/test-chart.sh`.
+
 ### Fixed (FromHttpRequest@2 JSON media types)
 
 - AB#10889: **FromHttpRequest@2: JSON bodies with media-type parameters or +json are now parsed (was: raw string).**

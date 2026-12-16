@@ -198,6 +198,54 @@ fi
 fraction_error="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" -f "$here/read-guard-fraction-values.yaml" 2>&1 >/dev/null || true)"
 expect_contains "read guard fractional defaultTake (error names the key)" "$fraction_error" "runtimeReadGuard.defaultTake must be a whole number from 1 to 2147483647"
 
+# Lower bound of the read guard mode: the communication operator projects the cluster's mode as
+# runtimeReadGuard.mode (context values, lowest layer) and passes it as runtimeReadGuard.minimumMode with --set.
+# The adapter runs the higher of the two (Off < Warn < Enforce): a ValueOverride may raise it, never lower it.
+for label in member dedicated; do
+  [[ "$label" == member ]] && out="$member_operator" || out="$dedicated"
+  expect_absent "$label (read guard bound default: nothing rendered)" "$out" "MINIMUMMODE"
+done
+for case in "Enforce||Enforce" "Enforce|Off|Enforce" "Enforce|Warn|Enforce" "Enforce|Enforce|Enforce" \
+            "Warn|Off|Warn" "Warn||Warn" "Warn|Enforce|Enforce" "Off|Off|Off" "Off||Warn" "Off|Enforce|Enforce" \
+            "|Off|Off" "|Warn|Warn" "|Enforce|Enforce" "||Warn"; do
+  IFS='|' read -r floor mode want <<<"$case"
+  # The operator's shape: the workload's own value (here a ValueOverride, values file) under the --set bound.
+  args=(-f "$here/dedicated-values.yaml")
+  [[ -n "$mode" ]] && args+=(-f /dev/stdin)
+  [[ -n "$floor" ]] && args+=(--set-string "runtimeReadGuard.minimumMode=$floor")
+  out="$(render dedicated "${args[@]}" <<<"runtimeReadGuard: {\"mode\": \"$mode\", \"minimumMode\": \"Off\"}")"
+  expect_env "dedicated (read guard bound '$floor', adapter '$mode')" "$out" OCTO_RUNTIMEREADGUARD__MODE "$want"
+  if [[ "$(grep -c 'name: OCTO_RUNTIMEREADGUARD__MODE' <<<"$out")" == 1 ]]; then pass; else fail "read guard bound '$floor', adapter '$mode': rendered more or less than once"; fi
+done
+# The operator's full shape: cluster Enforce with both caps, a ValueOverride trying Warn.
+out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set runtimeReadGuard.minimumMode=Enforce \
+  <<<'runtimeReadGuard: {"mode": "Warn", "defaultTake": 1000, "maxResultTake": 5000}')"
+expect_env "dedicated (cluster Enforce, ValueOverride Warn)" "$out" OCTO_RUNTIMEREADGUARD__MODE Enforce
+expect_env "dedicated (cluster Enforce, ValueOverride Warn)" "$out" OCTO_RUNTIMEREADGUARD__DEFAULTTAKE 1000
+expect_env "dedicated (cluster Enforce, ValueOverride Warn)" "$out" OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE 5000
+# Unquoted Off in a values file (YAML 1.1 boolean false): as mode it renders Off, under a bound it cannot lower it.
+out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin --set runtimeReadGuard.minimumMode=Enforce <<<'runtimeReadGuard: {mode: Off}')"
+expect_env "dedicated (unquoted Off under bound Enforce)" "$out" OCTO_RUNTIMEREADGUARD__MODE Enforce
+out="$(render dedicated -f "$here/dedicated-values.yaml" -f /dev/stdin <<<'runtimeReadGuard: {mode: Warn, minimumMode: Off}')"
+expect_env "dedicated (unquoted Off as bound)" "$out" OCTO_RUNTIMEREADGUARD__MODE Warn
+# The engine binds the mode case-insensitively; the chart accepts any case and renders the canonical spelling.
+out="$(render dedicated -f "$here/dedicated-values.yaml" --set runtimeReadGuard.mode=warn --set runtimeReadGuard.minimumMode=ENFORCE)"
+expect_env "dedicated (letter case)" "$out" OCTO_RUNTIMEREADGUARD__MODE Enforce
+out="$(render dedicated -f "$here/dedicated-values.yaml" --set runtimeReadGuard.mode=enforce)"
+expect_env "dedicated (letter case, no bound)" "$out" OCTO_RUNTIMEREADGUARD__MODE Enforce
+# An unknown mode or bound fails the render (the engine would run it as Warn and undercut an Enforce bound).
+for key in mode minimumMode; do
+  for bad in Enforced Strict Audit AuditOnly 1 0; do
+    if helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set "runtimeReadGuard.$key=$bad" >/dev/null 2>&1; then
+      fail "read guard $key=$bad: the render must fail"
+    else
+      pass
+    fi
+  done
+  err="$(helm template dedicated "$chart" -f "$here/dedicated-values.yaml" --set-string "runtimeReadGuard.$key=Enforced" 2>&1 >/dev/null || true)"
+  expect_contains "read guard $key=Enforced (error names the key)" "$err" "runtimeReadGuard.$key must be Off, Warn or Enforce"
+done
+
 # AB#10093 - default writer mode of the runtime engine: AuditOnly by default for every adapter (also a pool member),
 # the operator's projection or a ValueOverride renders as given, anything else fails the render.
 for label in member dedicated; do

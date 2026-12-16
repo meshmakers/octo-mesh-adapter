@@ -387,10 +387,11 @@
   value: {{ . | quote }}
 {{- end }}
 {{/*
-  The MCP servers McpToolCall@1 may send a service-account token to
+  The MCP servers McpToolCall@1, LlmQuery@1 and AnthropicAiQuery@1 may send a
+  service-account or delegated caller token to
   (MeshAdapterConfiguration.McpServerAllowList): base URLs separated by comma,
   semicolon or space, e.g. the installation's MCP service. Rendered only when set:
-  without it the node sends no token anywhere (fail closed).
+  without it no node sends such a token anywhere (fail closed).
 */}}
 {{- with .Values.mcpServerAllowList }}
 - name: OCTO_ADAPTER__MCPSERVERALLOWLIST

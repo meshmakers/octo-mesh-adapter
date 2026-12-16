@@ -29,11 +29,13 @@ public class MeshAdapterConfiguration
     public string? LlmGatewayUrl { get; set; }
 
     /// <summary>
-    ///     The MCP servers <c>McpToolCall@1</c> may send a service-account token to: base URLs separated by comma,
+    ///     The MCP servers <c>McpToolCall@1</c>, <c>LlmQuery@1</c> and <c>AnthropicAiQuery@1</c> may send a
+///     service-account or delegated caller token to: base URLs separated by comma,
     ///     semicolon or white space, e.g. the installation's MCP service <c>https://mcp.example.com</c>. An endpoint
     ///     matches an entry with the same scheme, host and port whose path is a prefix of the endpoint's path (whole
     ///     segments). Each entry must be https (plain http only on a loopback address) without user info, query or
-    ///     fragment; other entries are ignored. Empty by default: no token is sent to any URL (fail closed).
+    ///     fragment; other entries are ignored. Empty by default: no token is sent to any URL (fail closed):
+///     <c>McpToolCall@1</c> fails, and the two LLM nodes run without the tools of that server.
     ///     Tenant data cannot extend it. Environment variable <c>OCTO_ADAPTER__MCPSERVERALLOWLIST</c>, chart value
     ///     <c>mcpServerAllowList</c>.
     /// </summary>

@@ -373,12 +373,25 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
     /// <summary>The data left after a run that did not go through <see cref="RunAsync" />.</summary>
     public void SetFinalData(string? finalData) => _finalData = finalData;
 
+    /// <summary>The adapter's configuration of a run: the scenario's MCP server is on the MCP server allow-list.</summary>
+    public static Microsoft.Extensions.Options.IOptions<Meshmakers.Octo.Sdk.MeshAdapter.Configuration.MeshAdapterConfiguration>
+        AdapterConfiguration(string? llmGatewayUrl = null)
+    {
+        return Microsoft.Extensions.Options.Options.Create(
+            new Meshmakers.Octo.Sdk.MeshAdapter.Configuration.MeshAdapterConfiguration
+            {
+                LlmGatewayUrl = llmGatewayUrl,
+                McpServerAllowList = McpServerUrl
+            });
+    }
+
     /// <summary>Runs the node directly, with a real data context and node context.</summary>
     public Task RunAsync(AnthropicAiQueryNodeConfiguration config)
     {
         return RunNodeAsync(config, "AnthropicAiQueryNode",
             (etlContext, factory, tokenService) =>
-                new AnthropicAiQueryNode(A.Fake<NodeDelegate>(), etlContext, factory, tokenService));
+                new AnthropicAiQueryNode(A.Fake<NodeDelegate>(), etlContext, factory, tokenService,
+                    AdapterConfiguration()));
     }
 
     /// <summary>
@@ -388,11 +401,7 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
     public Task RunCentralAsync(AnthropicAiQueryNodeConfiguration config)
     {
         ProviderHost = new Uri(GatewayBaseUrl).Host;
-        var options = Microsoft.Extensions.Options.Options.Create(
-            new Meshmakers.Octo.Sdk.MeshAdapter.Configuration.MeshAdapterConfiguration
-            {
-                LlmGatewayUrl = GatewayBaseUrl
-            });
+        var options = AdapterConfiguration(GatewayBaseUrl);
         return RunNodeAsync(config with { KeySource = LlmKeySource.Central }, "AnthropicAiQueryNode",
             (etlContext, factory, tokenService) =>
             {
@@ -417,7 +426,8 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
     {
         return RunNodeAsync(config, "LlmQueryNode",
             (etlContext, factory, tokenService) =>
-                new LlmQueryNode(A.Fake<NodeDelegate>(), etlContext, factory, tokenService));
+                new LlmQueryNode(A.Fake<NodeDelegate>(), etlContext, factory, tokenService,
+                    AdapterConfiguration()));
     }
 
     /// <summary>
@@ -433,11 +443,7 @@ internal sealed class AnthropicAiQueryGoldenScenario(string dataJson)
     public Task RunLlmQueryCentralAsync(AnthropicAiQueryNodeConfiguration config, params string[] gatewayTokens)
     {
         ProviderHost = new Uri(GatewayBaseUrl).Host;
-        var options = Microsoft.Extensions.Options.Options.Create(
-            new Meshmakers.Octo.Sdk.MeshAdapter.Configuration.MeshAdapterConfiguration
-            {
-                LlmGatewayUrl = GatewayBaseUrl
-            });
+        var options = AdapterConfiguration(GatewayBaseUrl);
         return RunNodeAsync(ToLlmQuery(config) with { KeySource = LlmKeySource.Central }, "LlmQueryNode",
             (etlContext, factory, tokenService) =>
             {

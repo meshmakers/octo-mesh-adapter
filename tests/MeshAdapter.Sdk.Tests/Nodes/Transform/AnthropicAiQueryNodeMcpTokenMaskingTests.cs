@@ -131,7 +131,8 @@ public class AnthropicAiQueryNodeMcpTokenMaskingTests
                 _logger, dataContext)
             .RegisterChildNode("AnthropicAiQueryNode", 0, config, dataContext);
 
-        var node = new AnthropicAiQueryNode(A.Fake<NodeDelegate>(), _etlContext, factory, _tokenService);
+        var node = new AnthropicAiQueryNode(A.Fake<NodeDelegate>(), _etlContext, factory, _tokenService,
+            Microsoft.Extensions.Options.Options.Create(new Meshmakers.Octo.Sdk.MeshAdapter.Configuration.MeshAdapterConfiguration { McpServerAllowList = "https://mcp.example.test" }));
         return (node, dataContext, nodeContext);
     }
 

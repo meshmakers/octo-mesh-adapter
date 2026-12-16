@@ -203,7 +203,8 @@ public class AnthropicAiQueryNodeServiceAccountIsolationTests : NodeTestBase
         A.CallTo(() => dataContext.GetKind("$.text")).Returns(DataKind.String);
         A.CallTo(() => dataContext.Get<string>("$.text")).Returns("some content");
 
-        var node = new AnthropicAiQueryNode(next, _etlContext, factory, _tokenService);
+        var node = new AnthropicAiQueryNode(next, _etlContext, factory, _tokenService,
+            Microsoft.Extensions.Options.Options.Create(new Meshmakers.Octo.Sdk.MeshAdapter.Configuration.MeshAdapterConfiguration { McpServerAllowList = "https://mcp.example.com" }));
         return (node, dataContext, nodeContext, logger);
     }
 

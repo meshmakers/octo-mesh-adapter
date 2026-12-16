@@ -387,6 +387,16 @@
   value: {{ . | quote }}
 {{- end }}
 {{/*
+  The MCP servers McpToolCall@1 may send a service-account token to
+  (MeshAdapterConfiguration.McpServerAllowList): base URLs separated by comma,
+  semicolon or space, e.g. the installation's MCP service. Rendered only when set:
+  without it the node sends no token anywhere (fail closed).
+*/}}
+{{- with .Values.mcpServerAllowList }}
+- name: OCTO_ADAPTER__MCPSERVERALLOWLIST
+  value: {{ . | quote }}
+{{- end }}
+{{/*
   AB#5628 — tenant check for client-credentials tokens. Always rendered: an
   empty value would bind as the enum's zero value, which is Enforce as well,
   but the explicit value makes the mode readable in `kubectl describe pod`.

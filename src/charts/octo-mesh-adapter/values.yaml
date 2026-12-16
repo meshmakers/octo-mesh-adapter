@@ -419,6 +419,19 @@ nodeSelector: {}
 
 tolerations: []
 
+# Egress limit of the adapter pod, which holds installation-wide credentials. Off by default, so existing deployments
+# keep their egress; a cluster turns it on once it has named what the adapters must reach. When on, the pod reaches
+# only DNS, the pods of the namespaces in egress.namespaces (MongoDB, RabbitMQ, CrateDB, identity, the communication
+# controller) and the addresses in egress.cidrs (hosts outside the cluster such as the MCP host or an external
+# identity). Pipelines that call other hosts (HTTP nodes, external APIs) need those hosts in egress.cidrs too.
+# An open range (0.0.0.0/0, ::/0) fails the render.
+networkPolicy:
+  enabled: false
+  egress:
+    dnsNamespace: kube-system
+    namespaces: []
+    cidrs: []
+
 affinity: {}
 
 # This block is for setting up the ingress for more information can be found here: https://kubernetes.io/docs/concepts/services-networking/ingress/

@@ -116,14 +116,10 @@ spec:
             protocol: TCP
         env:
           {{- include "octo-mesh.env" . | nindent 8 }}
-        {{- with .Values.livenessProbe}}
         livenessProbe:
-          {{- toYaml . | nindent 12 }}
-        {{- end }}
-        {{- with .Values.readinessProbe}}
+          {{- include "octo-mesh.probe" (dict "name" "livenessProbe" "probe" .Values.livenessProbe) | nindent 10 }}
         readinessProbe:
-          {{- toYaml . | nindent 12 }}
-        {{- end }}
+          {{- include "octo-mesh.probe" (dict "name" "readinessProbe" "probe" .Values.readinessProbe) | nindent 10 }}
         {{- with .Values.resources}}
         resources:
           {{- toYaml . | nindent 12 }}

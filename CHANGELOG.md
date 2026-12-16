@@ -4,6 +4,23 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Fixed (security, chart: probes from typed fields only, opt-in egress NetworkPolicy)
+
+- AB#11199 (security): the adapter pod holds installation-wide credentials, so a workload value must not run a
+  command in it. `livenessProbe` and `readinessProbe` are now built only from typed fields: one handler, `httpGet`
+  (`path`, `port`, `scheme` HTTP or HTTPS) or `tcpSocket` (`port`), plus `initialDelaySeconds`, `periodSeconds`,
+  `timeoutSeconds`, `successThreshold` and `failureThreshold` as numbers. Any other key fails the render naming it:
+  `exec`, `grpc`, `httpGet.host`, `httpGet.httpHeaders`, a path outside `^/[A-Za-z0-9._~/-]*$`, a non-numeric timing
+  value, or a probe without a handler. Before, both probes were copied verbatim with `toYaml`, so an `exec` probe set by
+  ValuesYaml or a ValueOverride ran in the pod. The defaults render as before.
+- AB#11199: new opt-in `networkPolicy` (`enabled: false` by default, so existing deployments keep their egress). When
+  on, the pod's egress is limited to DNS in `networkPolicy.egress.dnsNamespace` (default `kube-system`), the namespaces
+  in `networkPolicy.egress.namespaces` and the addresses in `networkPolicy.egress.cidrs`; a range ending in `/0` or a
+  value that is not a CIDR fails the render. Pipelines that call other hosts need those hosts in `egress.cidrs`.
+  Turning it on per cluster is a follow-up. The communication operator lets a workload with cluster secrets set
+  neither `networkPolicy` nor the probes (its value-key allow-list). Tests: `tests/chart/test-chart.sh` sections 12-13
+  (14 checks red before the change, 442/442 green after).
+
 ### Fixed (security: McpToolCall@1, LlmQuery@1 and AnthropicAiQuery@1 send tokens only to allowed MCP servers)
 
 - AB#11165 (security): **Behaviour change, rollout precondition.** `McpToolCall@1` sends its service-account token only

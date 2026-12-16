@@ -558,6 +558,60 @@ expect_refused "http to a bare service name with port" "http://leakhost:8080/" "
 expect_refused "http to a short *.svc name" "http://leakhost.octo.svc/" "leakhost"
 expect_refused "http to <svc>.svc.cluster.local without namespace" "http://leakhost.svc.cluster.local/" "leakhost"
 
+# 12. Probes are built only from typed fields: httpGet (path, port, scheme) or tcpSocket (port), plus the timing
+#     fields. Any other handler (exec, grpc) or key fails the render, so a workload value cannot run a command in a pod
+#     that holds installation-wide credentials.
+probe_values="$(mktemp "${TMPDIR:-/tmp}/ab-probe-values.XXXXXX")"
+trap 'rm -f "$asset_values" "$probe_values"' EXIT
+render_probe() { # $1 = values YAML; prints stderr of a failed render, exit code of helm
+  printf '%s\n' "$1" >"$probe_values"
+  helm template dedicated "$chart" -f "$here/dedicated-values.yaml" -f "$probe_values" 2>&1 >/dev/null
+}
+expect_probe_refused() { # $1 = label, $2 = values YAML, $3 = text the error must contain
+  local err
+  if err="$(render_probe "$2")"; then
+    fail "probe $1: the render must fail"
+  else
+    pass
+    expect_contains "probe $1 error" "$err" "$3"
+  fi
+}
+render_probe_output() { # $1 = values YAML; prints the render
+  printf '%s\n' "$1" >"$probe_values"
+  helm template dedicated "$chart" -f "$here/dedicated-values.yaml" -f "$probe_values" 2>/dev/null
+}
+
+default_probes="$(render dedicated -f "$here/dedicated-values.yaml")"
+expect_contains "default liveness probe" "$default_probes" "path: /healthz/live"
+expect_contains "default readiness probe" "$default_probes" "path: /healthz/ready"
+expect_probe_refused "exec liveness" $'livenessProbe:\n  exec:\n    command: ["sh", "-c", "id"]' "livenessProbe"
+expect_probe_refused "exec readiness" $'readinessProbe:\n  exec:\n    command: ["sh", "-c", "id"]' "readinessProbe"
+expect_probe_refused "exec next to httpGet" $'livenessProbe:\n  exec:\n    command: ["id"]' "exec"
+expect_probe_refused "grpc liveness" $'livenessProbe:\n  httpGet: null\n  grpc:\n    port: 8080' "grpc"
+expect_probe_refused "httpGet host" $'livenessProbe:\n  httpGet:\n    host: leakhost.example.com' "host"
+expect_probe_refused "httpGet headers" $'readinessProbe:\n  httpGet:\n    httpHeaders:\n      - name: X\n        value: y' "httpHeaders"
+expect_probe_refused "non-numeric period" $'livenessProbe:\n  periodSeconds: "sh -c id"' "periodSeconds"
+expect_probe_refused "no handler" $'livenessProbe:\n  httpGet: null' "livenessProbe"
+tcp_probe="$(render_probe_output $'livenessProbe:\n  httpGet: null\n  tcpSocket:\n    port: http')"
+expect_contains "tcpSocket liveness" "$tcp_probe" "tcpSocket:"
+expect_absent "tcpSocket liveness has no httpGet" "$(grep -A6 'livenessProbe:' <<<"$tcp_probe")" "httpGet"
+tuned_probe="$(render_probe_output $'readinessProbe:\n  httpGet:\n    path: /healthz/ready\n    port: 8080\n    scheme: HTTP\n  timeoutSeconds: 3\n  successThreshold: 1')"
+expect_contains "tuned readiness timeout" "$tuned_probe" "timeoutSeconds: 3"
+expect_contains "tuned readiness port" "$tuned_probe" "port: 8080"
+
+# 13. NetworkPolicy: opt-in (networkPolicy.enabled, default false, so existing deployments keep their egress). When on,
+#     egress goes only to DNS, the namespaces and pod selectors named for MongoDB, RabbitMQ, CrateDB, identity and the
+#     communication controller, and the CIDRs named for hosts outside the cluster (the MCP host, external identity).
+expect_absent "no NetworkPolicy by default" "$default_probes" "kind: NetworkPolicy"
+policy_render="$(render_probe_output $'networkPolicy:\n  enabled: true\n  egress:\n    namespaces: [octo, octo-infra]\n    cidrs: ["203.0.113.10/32"]')"
+expect_contains "NetworkPolicy rendered when enabled" "$policy_render" "kind: NetworkPolicy"
+expect_contains "NetworkPolicy limits egress" "$policy_render" "- Egress"
+expect_contains "NetworkPolicy allows DNS" "$policy_render" "port: 53"
+expect_contains "NetworkPolicy allows a named namespace" "$policy_render" "kubernetes.io/metadata.name: octo-infra"
+expect_contains "NetworkPolicy allows a named CIDR" "$policy_render" "cidr: 203.0.113.10/32"
+expect_absent "NetworkPolicy allows no open egress" "$policy_render" "0.0.0.0/0"
+expect_probe_refused "NetworkPolicy CIDR that opens everything" $'networkPolicy:\n  enabled: true\n  egress:\n    cidrs: ["0.0.0.0/0"]' "networkPolicy.egress.cidrs"
+
 echo "  $((checks - failures))/$checks checks passed"
 if ((failures > 0)); then
   exit 1

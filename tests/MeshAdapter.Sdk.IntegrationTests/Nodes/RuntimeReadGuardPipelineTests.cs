@@ -320,7 +320,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
                 energyMeasurementCkTypeId: {F.ReadingType}
                 timeRangeCkRecordId: Basic/TimeRange
                 amountCkRecordId: MeshAdapterIntegrationTest/Measurement
-                parentAssociationRoleId: System/ParentChild
+                parentAssociationRoleId: System/Related
                 meteringPointCkTypeId: {F.SimulationParentType}
                 producerCkTypeId: {F.SimulationParentType}
                 entityUpdatesOutputPath: $.updates

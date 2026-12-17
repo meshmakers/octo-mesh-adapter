@@ -354,7 +354,7 @@ public class RuntimeReadGuardPipelineFixture : IdentityCredentialPipelineFixture
 
     /// <summary>
     ///     AB#11254: <see cref="SimulationAnchorCount" /> <see cref="ReadingType" /> anchors, each with a
-    ///     <see cref="SimulationParentType" /> parent over System/ParentChild, once per fixture - with a read limit of 1
+    ///     <see cref="SimulationParentType" /> parent over System/Related (any entity may relate), once per fixture - with a read limit of 1
     ///     the anchors need three pages and every anchor needs its parent.
     /// </summary>
     public async Task EnsureSimulationAnchorsAsync()
@@ -368,7 +368,7 @@ public class RuntimeReadGuardPipelineFixture : IdentityCredentialPipelineFixture
         await repository.LoadCacheForTenantAsync(GetService<ICkCacheService>());
         var readingType = new RtCkId<CkTypeId>(ReadingType);
         var parentType = new RtCkId<CkTypeId>(SimulationParentType);
-        var role = new RtCkId<CkAssociationRoleId>("System/ParentChild");
+        var role = new RtCkId<CkAssociationRoleId>("System/Related");
         var inserts = new List<EntityUpdateInfo<RtEntity>>();
         var associations = new List<AssociationUpdateInfo>();
         for (var i = 0; i < SimulationAnchorCount; i++)

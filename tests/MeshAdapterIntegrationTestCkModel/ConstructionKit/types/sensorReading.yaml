@@ -2,11 +2,6 @@ $schema: https://schemas.meshmakers.cloud/construction-kit-elements.schema.json
 types:
 - typeId: SensorReading
   derivedFromCkTypeId: ${System}/Entity
-  # AB#11254: a reading may hang below a SlotBooking (System/ParentChild), so the SimulateEnergyMeasurements guard test
-  # can seed anchors with a parent.
-  associations:
-  - id: ${System}/ParentChild
-    targetCkTypeId: ${this}/SlotBooking
   attributes:
   - id: ${this}/SerialNumber
     name: SerialNumber

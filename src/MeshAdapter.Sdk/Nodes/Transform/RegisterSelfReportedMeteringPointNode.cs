@@ -41,9 +41,16 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 internal class RegisterSelfReportedMeteringPointNode(
     NodeDelegate next,
     IMeshEtlContext etlContext,
-    ICkCacheService ckCacheService) : IPipelineNode
+    ICkCacheService ckCacheService,
+    RtReadPaging? paging = null) : IPipelineNode
 {
     private const string NodeName = "RegisterSelfReportedMeteringPoint";
+    private const string NodeType = "RegisterSelfReportedMeteringPoint@1";
+
+    // AB#11213: every lookup of the node reads in bounded pages (no 41001) and stays complete - never
+    // capped, as a cut result could hide an existing metering point, customer, city or anchor and the
+    // node would then create a second one.
+    private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
 
     internal const string Validation = "VALIDATION";
     internal const string NumberReserved = "NUMBER_RESERVED";
@@ -166,7 +173,8 @@ internal class RegisterSelfReportedMeteringPointNode(
         var otherType = new RtCkId<CkTypeId>(r.Kind == CommunityMemberKind.Consumer ? c.ProducerCkTypeId : c.ConsumerCkTypeId);
         var byNumber = RtEntityQueryOptions.Create().FieldIn(c.MeteringPointNumberAttribute, new List<string> { r.Number });
 
-        var other = (await repository.GetRtEntitiesByTypeAsync(session, otherType, byNumber, 0, int.MaxValue)).Items
+        var other = (await _paging.ReadAllByTypeAsync(repository, session, otherType, byNumber,
+                PagedReadSignal.For(NodeType, nodeContext, etlContext.TenantId, otherType)))
             .FirstOrDefault(e => e.GetAttributeStringValueOrDefault(c.MeteringPointNumberAttribute) == r.Number);
         if (other is not null)
         {
@@ -174,7 +182,8 @@ internal class RegisterSelfReportedMeteringPointNode(
                 $"Metering point {r.Number} is already registered with the other direction.");
         }
 
-        var existing = (await repository.GetRtEntitiesByTypeAsync(session, ownType, byNumber, 0, int.MaxValue)).Items
+        var existing = (await _paging.ReadAllByTypeAsync(repository, session, ownType, byNumber,
+                PagedReadSignal.For(NodeType, nodeContext, etlContext.TenantId, ownType)))
             .Where(e => e.GetAttributeStringValueOrDefault(c.MeteringPointNumberAttribute) == r.Number)
             .OrderBy(e => e.RtId.ToString(), StringComparer.Ordinal)
             .FirstOrDefault();
@@ -212,9 +221,9 @@ internal class RegisterSelfReportedMeteringPointNode(
         var customerWkn = r.CustomerName is null
             ? c.DefaultCustomerWellKnownName
             : c.CustomerWellKnownNamePrefix + CustomerKey(r.CustomerName);
-        var customer = (await repository.GetRtEntitiesByTypeAsync(session, customerType,
+        var customer = (await _paging.ReadAllByTypeAsync(repository, session, customerType,
                 RtEntityQueryOptions.Create().FieldIn(nameof(RtEntity.RtWellKnownName), new List<string> { customerWkn }),
-                0, int.MaxValue)).Items
+                PagedReadSignal.For(NodeType, nodeContext, etlContext.TenantId, customerType)))
             .Where(e => e.RtWellKnownName == customerWkn)
             .OrderBy(e => e.RtId.ToString(), StringComparer.Ordinal)
             .FirstOrDefault();
@@ -294,7 +303,6 @@ internal class RegisterSelfReportedMeteringPointNode(
         RegisterSelfReportedMeteringPointNodeConfiguration c, Request r, RtCkId<CkTypeId> mpType, RtEntity existing,
         TimeZoneInfo timeZone, INodeContext nodeContext)
     {
-        var repository = etlContext.TenantRepository;
         var emType = new RtCkId<CkTypeId>(c.EnergyMeasurementCkTypeId);
         var periodType = new RtCkId<CkTypeId>(c.ParticipationPeriodCkTypeId);
         var parentRole = new RtCkId<CkAssociationRoleId>(c.ParentAssociationRoleId);
@@ -302,13 +310,13 @@ internal class RegisterSelfReportedMeteringPointNode(
         var mpId = new RtEntityId(mpType, existing.RtId);
         var obis = RawObis(c, r.Kind);
 
-        var anchors = Targets(await repository.GetRtAssociationTargetsAsync(session, [existing.RtId], mpType,
-                parentRole, emType, GraphDirections.Inbound, null, RtEntityQueryOptions.Create()))
+        var anchors = (await TargetsAsync(session, existing.RtId, mpType, parentRole, emType,
+                GraphDirections.Inbound, nodeContext))
             .Where(a => a.GetAttributeStringValueOrDefault(c.ObisCodeAttribute) == obis)
             .OrderBy(a => a.RtId.ToString(), StringComparer.Ordinal)
             .ToList();
-        var periods = Targets(await repository.GetRtAssociationTargetsAsync(session, [existing.RtId], mpType,
-                periodRole, periodType, GraphDirections.Inbound, null, RtEntityQueryOptions.Create()))
+        var periods = (await TargetsAsync(session, existing.RtId, mpType, periodRole, periodType,
+                GraphDirections.Inbound, nodeContext))
             .Select(p => (p.GetAttributeValueOrDefault(c.ParticipationTimeRangeAttribute) as RtRecord)
                 ?.GetAttributeValueOrDefault("From"))
             .Select(CommunityValues.AsUtc)
@@ -398,9 +406,10 @@ internal class RegisterSelfReportedMeteringPointNode(
                 $"{NodeName}: DefaultZipcode '{c.DefaultZipcode}' must be a positive postal code, e.g. 5020.");
         }
 
-        var matches = (await etlContext.TenantRepository.GetRtEntitiesByTypeAsync(session,
-                new RtCkId<CkTypeId>(c.CityCkTypeId),
-                RtEntityQueryOptions.Create().FieldEquals(c.CityZipcodeAttribute, zipcode), 0, int.MaxValue)).Items
+        var cityType = new RtCkId<CkTypeId>(c.CityCkTypeId);
+        var matches = (await _paging.ReadAllByTypeAsync(etlContext.TenantRepository, session, cityType,
+                RtEntityQueryOptions.Create().FieldEquals(c.CityZipcodeAttribute, zipcode),
+                PagedReadSignal.For(NodeType, nodeContext, etlContext.TenantId, cityType)))
             .Where(e => CommunityValues.AsInt(e.GetAttributeValueOrDefault(c.CityZipcodeAttribute)) == zipcode)
             .OrderBy(e => e.RtId.ToString(), StringComparer.Ordinal)
             .ToList();
@@ -432,12 +441,11 @@ internal class RegisterSelfReportedMeteringPointNode(
         RegisterSelfReportedMeteringPointNodeConfiguration c, Request r, RtCkId<CkTypeId> mpType, RtEntity existing,
         List<IEntityUpdateInfo<RtEntity>> entities, List<AssociationUpdateInfo> associations, INodeContext nodeContext)
     {
-        var repository = etlContext.TenantRepository;
         var facilityType = new RtCkId<CkTypeId>(c.FacilityCkTypeId);
         var parentRole = new RtCkId<CkAssociationRoleId>(c.ParentAssociationRoleId);
 
-        var facility = Targets(await repository.GetRtAssociationTargetsAsync(session, [existing.RtId], mpType,
-                parentRole, facilityType, GraphDirections.Outbound, null, RtEntityQueryOptions.Create()))
+        var facility = (await TargetsAsync(session, existing.RtId, mpType, parentRole, facilityType,
+                GraphDirections.Outbound, nodeContext))
             .OrderBy(f => f.RtId.ToString(), StringComparer.Ordinal)
             .FirstOrDefault();
         if (facility is null)
@@ -446,9 +454,8 @@ internal class RegisterSelfReportedMeteringPointNode(
             return;
         }
 
-        var parents = Targets(await repository.GetRtAssociationTargetsAsync(session, [facility.RtId], facilityType,
-            parentRole, new RtCkId<CkTypeId>(c.FacilityParentCkTypeId), GraphDirections.Outbound, null,
-            RtEntityQueryOptions.Create()));
+        var parents = await TargetsAsync(session, facility.RtId, facilityType, parentRole,
+            new RtCkId<CkTypeId>(c.FacilityParentCkTypeId), GraphDirections.Outbound, nodeContext);
         if (parents.Any())
         {
             return;
@@ -580,8 +587,16 @@ internal class RegisterSelfReportedMeteringPointNode(
         }
     }
 
-    private static IEnumerable<RtEntity> Targets(IMultipleOriginResultSet<RtEntity>? set)
-        => set is null ? [] : set.SelectMany(kvp => kvp.Value.Items);
+    /// <summary>Every target of one origin in one direction, read in bounded pages (AB#11213).</summary>
+    private async Task<IReadOnlyList<RtEntity>> TargetsAsync(IOctoSession session, OctoObjectId originRtId,
+        RtCkId<CkTypeId> originType, RtCkId<CkAssociationRoleId> roleId, RtCkId<CkTypeId> targetType,
+        GraphDirections direction, INodeContext nodeContext)
+    {
+        var perOrigin = await _paging.ReadAllAssociationTargetsAsync(etlContext.TenantRepository, session,
+            [originRtId], originType, roleId, targetType, direction,
+            PagedReadSignal.For(NodeType, nodeContext, etlContext.TenantId, targetType));
+        return perOrigin.SelectMany(o => o.Items).ToList();
+    }
 
     private static string RawObis(RegisterSelfReportedMeteringPointNodeConfiguration c, CommunityMemberKind kind)
         => kind == CommunityMemberKind.Consumer ? c.ConsumerInputObis : c.ProducerInputObis;

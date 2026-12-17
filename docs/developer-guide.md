@@ -2670,7 +2670,13 @@ anything is read, and the execution fails with it. Not capped: `GetRtEntitiesByW
 turn existing names into insert operations, `RtReadPaging.ReadAsync(applyCap: false)`), interface reads
 (`ckInterfaceId`, take required),
 aggregation queries (AB#10603), `GetAssociationTargets@1` (no `take` option yet) and the internal reads of other nodes
-(warn-only through the guard). Rollout: switch caps on for an environment only after the evidence showed which pipelines
+(warn-only through the guard). Internal reads that need every entity of a CK type or every target of an association
+(AB#11213: `AllocateCommunityEnergy@1`, `CommunityEnergyBalance@1`, `PrepareMeterReadings@1`,
+`GenerateDataPointMappings@1`, `ExportDataPointMappings@1`, `BuildMappingTargets@1`, the well-known-name lookup of
+`ImportFromExcel@1`, the anchor lookup of `SaveTimeRangeSeriesInArchive@1` and `RegisterSelfReportedMeteringPoint@1`)
+read in pages of at most `MaxTake` through `RtReadPaging` without a cap (`applyCap: false`): their result stays
+complete, also in `Enforce`, and the guard logs no 41001 for them; a read of more than one page logs 41101 with the
+node's type and path. Rollout: switch caps on for an environment only after the evidence showed which pipelines
 are affected and those got an explicit take - information event 41101 (`MeshAdapter.PagedRuntimeRead`: node, tenant, CK type, total, pages; logged at level Information) names every capped node read that returned more than `MaxTake` entities - a cap of at least `MaxTake` affects only those (the guard's warning 41001 does not fire for the paged node reads) - `Warn` everywhere, then `defaultTake`/`maxResultTake` per
 environment, `Enforce` last; each switch is a values change with the usual go. A take of at most 1000 with paging
 (`skip`) is the recommended page size.

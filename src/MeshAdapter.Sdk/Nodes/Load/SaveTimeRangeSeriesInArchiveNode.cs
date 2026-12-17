@@ -36,9 +36,14 @@ internal class SaveTimeRangeSeriesInArchiveNode(
     NodeDelegate next,
     IMeshEtlContext etlContext,
     ISystemContext systemContext,
-    ICkCacheService ckCacheService)
+    ICkCacheService ckCacheService,
+    RtReadPaging? paging = null)
     : IPipelineNode
 {
+    private const string NodeType = "SaveTimeRangeSeriesInArchive@1";
+
+    private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
+
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
         var c = nodeContext.GetNodeConfiguration<SaveTimeRangeSeriesInArchiveNodeConfiguration>();
@@ -212,18 +217,20 @@ internal class SaveTimeRangeSeriesInArchiveNode(
         session.StartTransaction();
         // No "take = number of names": two anchors can share a name (see below), and a page cut at
         // the name count would then hide the anchor of a later series, which would get a second one.
-        var existing = await etlContext.TenantRepository.GetRtEntitiesByTypeAsync(
+        // AB#11215: read in bounded pages (no 41001) and never capped - every matching anchor,
+        // duplicates included, as the former read with int.MaxValue.
+        var existing = await _paging.ReadAllByTypeAsync(
+            etlContext.TenantRepository,
             session,
             ckTypeId,
             RtEntityQueryOptions.Create().FieldIn(nameof(RtEntity.RtWellKnownName), wellKnownNames),
-            0,
-            int.MaxValue);
+            PagedReadSignal.For(NodeType, nodeContext, etlContext.TenantId, ckTypeId));
         await session.CommitTransactionAsync();
 
         // Duplicates are possible: a narrower identity that could not see an existing anchor inserts
         // a second one (the trade-off described above). Take the same one every time, so the archive
         // rows of a series keep landing on one anchor, and say so.
-        var existingByName = existing.Items
+        var existingByName = existing
             .Where(e => !string.IsNullOrEmpty(e.RtWellKnownName))
             .GroupBy(e => e.RtWellKnownName!, StringComparer.Ordinal)
             .ToDictionary(

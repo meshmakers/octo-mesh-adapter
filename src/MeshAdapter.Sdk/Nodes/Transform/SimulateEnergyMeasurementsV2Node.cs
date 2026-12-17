@@ -9,6 +9,7 @@ using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
+using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 using Meshmakers.Octo.Sdk.SimulationNodes.Generators;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
@@ -20,9 +21,11 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 /// </summary>
 [NodeConfiguration(typeof(SimulateEnergyMeasurementsV2NodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
-internal class SimulateEnergyMeasurementsV2Node(NodeDelegate next, IMeshEtlContext etlContext) : IPipelineNode
+internal class SimulateEnergyMeasurementsV2Node(NodeDelegate next, IMeshEtlContext etlContext,
+    RtReadPaging? paging = null) : IPipelineNode
 {
     private const string NodeLabel = "SimulateEnergyMeasurements@2";
+    private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
 
     internal const string SkipNoParent = "NoParentMeteringPoint";
     internal const string SkipNotARawChannel = "NotARawChannel";
@@ -61,22 +64,24 @@ internal class SimulateEnergyMeasurementsV2Node(NodeDelegate next, IMeshEtlConte
         var session = await etlContext.GetSessionForAsync(c.Identity);
         session.StartTransaction();
 
-        var emResult = await etlContext.TenantRepository.GetRtEntitiesByTypeAsync(
-            session, emCkType, RtEntityQueryOptions.Create(), 0, int.MaxValue);
-        var existingEms = emResult.Items.ToList();
+        // AB#11254: the anchors and their parents are read in bounded pages (no read with take int.MaxValue or
+        // without take, no event 41001) and never capped or refused - every anchor and parent, as before.
+        var existingEms = await _paging.ReadAllByTypeAsync(etlContext.TenantRepository, session, emCkType,
+            RtEntityQueryOptions.Create(), PagedReadSignal.For(NodeLabel, nodeContext, etlContext.TenantId, emCkType));
 
         var parentByEmRtId = new Dictionary<OctoObjectId, RtEntity>();
         if (existingEms.Count > 0)
         {
-            var parentResult = await etlContext.TenantRepository.GetRtAssociationTargetsAsync(
-                session, existingEms.Select(e => e.RtId).ToArray(), emCkType, roleId, meteringPointCkType,
-                GraphDirections.Outbound, null, RtEntityQueryOptions.Create());
-            foreach (var kvp in parentResult)
+            var parentResult = await _paging.ReadAllAssociationTargetsAsync(etlContext.TenantRepository, session,
+                existingEms.Select(e => e.RtId).ToArray(), emCkType, roleId, meteringPointCkType,
+                GraphDirections.Outbound,
+                PagedReadSignal.For(NodeLabel, nodeContext, etlContext.TenantId, meteringPointCkType));
+            foreach (var origin in parentResult)
             {
-                var parent = kvp.Value.Items.FirstOrDefault();
+                var parent = origin.Items.FirstOrDefault();
                 if (parent != null)
                 {
-                    parentByEmRtId[kvp.Key.RtId] = parent;
+                    parentByEmRtId[origin.Origin.RtId] = parent;
                 }
             }
         }

@@ -344,6 +344,62 @@ public class RuntimeReadGuardPipelineFixture : IdentityCredentialPipelineFixture
         return entity.RtId.ToString();
     }
 
+    /// <summary>The parent type of the simulation anchors (no other test of this fixture reads it).</summary>
+    public const string SimulationParentType = "MeshAdapterIntegrationTest/SlotBooking";
+
+    /// <summary>The number of <see cref="ReadingType" /> anchors <see cref="EnsureSimulationAnchorsAsync" /> adds.</summary>
+    public const int SimulationAnchorCount = 3;
+
+    private bool _simulationAnchors;
+
+    /// <summary>
+    ///     AB#11254: <see cref="SimulationAnchorCount" /> <see cref="ReadingType" /> anchors, each with a
+    ///     <see cref="SimulationParentType" /> parent over System/ParentChild, once per fixture - with a read limit of 1
+    ///     the anchors need three pages and every anchor needs its parent.
+    /// </summary>
+    public async Task EnsureSimulationAnchorsAsync()
+    {
+        if (_simulationAnchors)
+        {
+            return;
+        }
+
+        var repository = GetSystemContext().GetSystemTenantRepository();
+        await repository.LoadCacheForTenantAsync(GetService<ICkCacheService>());
+        var readingType = new RtCkId<CkTypeId>(ReadingType);
+        var parentType = new RtCkId<CkTypeId>(SimulationParentType);
+        var role = new RtCkId<CkAssociationRoleId>("System/ParentChild");
+        var inserts = new List<EntityUpdateInfo<RtEntity>>();
+        var associations = new List<AssociationUpdateInfo>();
+        for (var i = 0; i < SimulationAnchorCount; i++)
+        {
+            var anchor = await repository.CreateTransientRtEntityByRtCkIdAsync(readingType);
+            anchor.SetAttributeValue("SerialNumber", AttributeValueTypesDto.String, $"simulation-anchor-{i}");
+            inserts.Add(EntityUpdateInfo<RtEntity>.CreateInsert(readingType, anchor));
+
+            var parent = await repository.CreateTransientRtEntityByRtCkIdAsync(parentType);
+            parent.SetAttributeValue("SlotKey", AttributeValueTypesDto.String, $"simulation-parent-{i}");
+            parent.SetAttributeValue("BookedBy", AttributeValueTypesDto.String, "AB#11254");
+            inserts.Add(EntityUpdateInfo<RtEntity>.CreateInsert(parentType, parent));
+
+            associations.Add(AssociationUpdateInfo.CreateInsert(new RtEntityId(readingType, anchor.RtId),
+                new RtEntityId(parentType, parent.RtId), role));
+        }
+
+        using var session = await repository.GetSessionAsync();
+        session.StartTransaction();
+        var result = new OperationResult();
+        await repository.ApplyChangesAsync(session, inserts, associations, result);
+        if (result.HasErrors || result.HasFatalErrors)
+        {
+            throw new InvalidOperationException("Seeding the simulation anchors failed: " +
+                                                string.Join(", ", result.Messages.Select(m => m.MessageText)));
+        }
+
+        await session.CommitTransactionAsync();
+        _simulationAnchors = true;
+    }
+
     /// <summary>The meter factory of this host: only its meters are this fixture's guard.</summary>
     public IMeterFactory MeterFactory => GetService<IMeterFactory>();
 

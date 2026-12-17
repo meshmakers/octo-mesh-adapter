@@ -4,6 +4,18 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Fixed (SimulateEnergyMeasurements reads its anchors in bounded pages)
+
+- AB#11254 (Feature AB#10603): `SimulateEnergyMeasurements@1` and `@2` read their EnergyMeasurement anchors (before:
+  take `int.MaxValue`) and the anchors' parent metering points (before: no take) through `RtReadPaging` in pages of
+  at most `RuntimeReadGuard:MaxTake`, so the runtime read guard no longer logs event 41001 for them. The reads are
+  never capped or refused (also not in mode `Enforce` with `DefaultTake` / `MaxResultTake` below the anchor count):
+  the simulation needs every anchor, and the output is unchanged. No pipeline configuration or CK model change.
+  Tests: `SimulateEnergyMeasurementsPagedReadTests`; the integration test
+  `SimulateEnergyMeasurements_ReadsTheWholeType_WarnsOnce_AndCountsOnce` (it pinned the former 41001) is replaced by
+  `SimulateEnergyMeasurements_ReadsInBoundedPages_NeverCappedOrRefused_EveryAnchor` (Off reference against Warn and
+  Enforce, with a live-guard control in each mode).
+
 ### Fixed (SDK nodes read whole CK types and archive anchors in bounded pages)
 
 - AB#11213, AB#11215 (Feature AB#10603): nodes that need every entity of a CK type now read it in pages of at most

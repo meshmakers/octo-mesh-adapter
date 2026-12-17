@@ -503,6 +503,84 @@ public class GenerateDataPointMappingsNodeTests : SessionNodeTestBase
         Assert.Empty(captured.Value!);
     }
 
+    [Fact]
+    public async Task ProcessObjectAsync_ReadsWholeTypesInBoundedPages_AndMatchesEntitiesOnTheLastPage()
+    {
+        // AB#11213: containers, targets, controls and direct-mapping targets are read in pages of at most
+        // MaxTake (1000). Each matching entity sits on the third page behind 2,400 others: a cut result would lose it.
+        var meterType = new RtCkId<CkTypeId>("EnergyIQ/Meter");
+        var store = new PagedReadRepository(TenantRepository);
+        var space = CreateEntity(SpaceType, "5cace1", ("Name", "Wohnzimmer"));
+        var room = CreateEntity(RoomType, "100001", ("Name", "Wohnzimmer"));
+        var category = CreateEntity(CategoryType, "ca7001", ("Name", "Klima"), ("CategoryType", "climate"));
+        var control = CreateControlWithStates("c0c001", "Raumregler WZ", "IRoomControllerV2",
+            ("tempActual", "uuid-tempA"));
+        var meterCtrl = CreateControlWithStates("c0c0e6", "Verbrauch EG", "Meter", ("actual", "u-act"));
+        var meterEntity = CreateEntity(meterType, "3001a2", ("Name", "Stromzähler HG-EG"));
+
+        store.Add(RoomType.ToString(), [room]);
+        AddBehindFiller(SpaceType, space, firstId: 1);
+        AddBehindFiller(ControlType, meterCtrl, firstId: 10001);
+        AddBehindFiller(meterType, meterEntity, firstId: 20001);
+        SetupInboundAssoc(room, CategoryType, new[] { ("ca7001", category) });
+        SetupInboundAssoc(category, ControlType, new[] { ("c0c001", control) });
+
+        var config = new GenerateDataPointMappingsNodeConfiguration
+        {
+            SourceContainerCkTypeId = "Loxone/Room",
+            SourceControlCkTypeId = "Loxone/Control",
+            SourceCategoryCkTypeId = "Loxone/Category",
+            TargetCkTypeId = "EnergyIQ/Space",
+            TargetPath = "$.mappingSuggestions",
+            ContainerMatchingStrategies = new List<ContainerMatchingStrategyConfiguration>
+            {
+                new() { Kind = ContainerMatchingStrategyKind.ExactName }
+            },
+            ControlMappingRules = new List<ControlMappingRuleConfiguration>
+            {
+                new()
+                {
+                    Id = "rc-tempActual",
+                    When = new ControlMappingRuleWhen { ControlType = "IRoomControllerV2", StateName = "tempActual" },
+                    Map = new ControlMappingRuleMap { TargetAttribute = "Temperature" }
+                }
+            },
+            DirectControlMappings = new List<DirectControlMappingConfiguration>
+            {
+                new()
+                {
+                    Id = "meter-verbrauch-eg",
+                    ControlType = "Meter",
+                    ControlName = "Verbrauch EG",
+                    TargetCkTypeId = "EnergyIQ/Meter",
+                    TargetName = "Stromzähler HG-EG",
+                    States = new List<DirectStateMapping> { new() { StateName = "actual", TargetAttribute = "ActivePower" } }
+                }
+            }
+        };
+
+        var (dataContext, nodeContext, next, captured) = PrepareTestWithCapture(config);
+        await new GenerateDataPointMappingsNode(next, EtlContext, PagedReadRepository.Paging())
+            .ProcessObjectAsync(dataContext, nodeContext);
+
+        Assert.True(store.EveryReadBounded);
+        // Room: 1 read; spaces, controls, meters: 3 reads each.
+        Assert.Equal(10, store.TypeReads.Count);
+        var suggestions = captured.Value!;
+        var container = Assert.Single(suggestions, s => s.RuleId == "rc-tempActual");
+        Assert.Equal(space.RtId.ToString(), container.SpaceRtId);
+        var direct = Assert.Single(suggestions, s => s.RuleId == "meter-verbrauch-eg");
+        Assert.Equal(meterEntity.RtId.ToString(), direct.SpaceRtId);
+        Assert.Equal(meterCtrl.RtId.ToString(), direct.ControlRtId);
+
+        void AddBehindFiller(RtCkId<CkTypeId> type, RtEntity match, int firstId)
+        {
+            store.Add(type.ToString(), PagedReadRepository.Entities(type.ToString(), 2400, firstId,
+                (e, i) => e.SetAttributeRawValue("Name", $"Filler {i}")));
+            store.Add(type.ToString(), [match]);
+        }
+    }
+
     // ───────────────────────────── Test setup helpers ─────────────────────────────
 
     [Fact]

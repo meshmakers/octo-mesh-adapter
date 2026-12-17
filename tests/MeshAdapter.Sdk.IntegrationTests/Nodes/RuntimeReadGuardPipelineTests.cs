@@ -312,13 +312,13 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
             """);
 
     // BuildMappingTargets@1 reads the fixed type System.Communication/DataPointMapping, whose model lives in the
-    // communication controller and is not available here; it makes the same unbounded type read as the other
-    // mapping nodes and is verified on the lane stack (a tenant with System.Communication, AB#9824 executions
-    // 07f53948-cf01-49e9-bc37-7519437aef6f and bd6578cb-38e1-44b3-b15f-28643f6c5457: one warning and one count each).
+    // communication controller and is not available here; since AB#11213 it reads that type in bounded pages like the
+    // other mapping nodes and is verified on the lane stack (a tenant with System.Communication).
 
     [Fact]
-    public async Task ExportDataPointMappings_WarnsOnce_AndCountsOnce() =>
-        await AssertReportedOnceAsync("ExportDataPointMappings@1", $"""
+    public async Task ExportDataPointMappings_ReadsInBoundedPages_WarnAndEnforceLogNothing_SameResult() =>
+        // AB#11213: the export reads every mapping in pages of at most MaxTake - no 41001, the same result.
+        await AssertBoundedAsync("ExportDataPointMappings@1", $"""
             transformations:
               - type: ExportDataPointMappings@1
                 mappingCkTypeId: {F.ContactType}
@@ -358,8 +358,9 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     }
 
     [Fact]
-    public async Task GenerateDataPointMappings_WarnsOnce_AndCountsOnce() =>
-        await AssertReportedOnceAsync("GenerateDataPointMappings@1", $"""
+    public async Task GenerateDataPointMappings_ReadsInBoundedPages_WarnAndEnforceLogNothing_SameResult() =>
+        // AB#11213: containers, controls and targets are read in pages of at most MaxTake.
+        await AssertBoundedAsync("GenerateDataPointMappings@1", $"""
             transformations:
               - type: GenerateDataPointMappings@1
                 sourceContainerCkTypeId: {F.ReadingType}
@@ -369,11 +370,11 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
             """);
 
     [Fact]
-    public async Task RegisterSelfReportedMeteringPoint_LookupByNumberWithIntMaxValue_WarnsOnce_AndCountsOnce() =>
+    public async Task RegisterSelfReportedMeteringPoint_LookupByNumber_ReadsInBoundedPages_WarnAndEnforceLogNothing() =>
         // The producer type is pointed at TestControl, whose seeded entity carries the number: the consumer request
-        // reads the producers by number (take int.MaxValue) and is refused with a direction conflict - the same
-        // result in both modes.
-        await AssertReportedOnceAsync("RegisterSelfReportedMeteringPoint@1", $"""
+        // reads the producers by number and is refused with a direction conflict - the same result in every mode.
+        // AB#11213: the lookup reads in pages of at most MaxTake (before: take int.MaxValue, 41001).
+        await AssertBoundedAsync("RegisterSelfReportedMeteringPoint@1", $"""
             transformations:
               - type: RegisterSelfReportedMeteringPoint@1
                 requestPath: $.body
@@ -513,6 +514,55 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
         }
         finally
         {
+            fixture.GuardOptions.MaxTake = RuntimeReadGuardOptions.DefaultMaxTake;
+        }
+    }
+
+    /// <summary>
+    ///     AB#11213: a node that reads whole CK types through <c>RtReadPaging</c> without cap. Its result in mode
+    ///     <c>Off</c> with the default limit is the reference; in <c>Warn</c> and in <c>Enforce</c> (no
+    ///     <c>DefaultTake</c>) with a limit of one entity per read, so that every read with more than one match needs
+    ///     several pages, the guard logs none of the events 41001 (unbounded), 41003 (capped), 41004 (refused) and 41005
+    ///     (would refuse), counts nothing, and the result is the same.
+    /// </summary>
+    private async Task AssertBoundedAsync(string nodeType, string yaml, Action<string>? checkOutput = null,
+        JsonObject? input = null)
+    {
+        int[] guardEvents = [UnboundedReadEvent, 41003, 41004, WouldRefuseReadEvent];
+        try
+        {
+            fixture.GuardOptions.Mode = "Off";
+            fixture.GuardOptions.MaxTake = RuntimeReadGuardOptions.DefaultMaxTake;
+            var reference = await RunAsync(yaml, input);
+
+            foreach (var mode in new[] { "Warn", "Enforce" })
+            {
+                fixture.GuardOptions.Mode = mode;
+                fixture.GuardOptions.MaxTake = 1;
+                var start = GuardLogCount();
+                var count = CountFor(nodeType);
+                var wouldRefuseCount = CountFor(nodeType, WouldRefuseMode);
+
+                var output = await RunAsync(yaml, input);
+
+                List<F.GuardLogEntry> events;
+                lock (fixture.GuardLog)
+                {
+                    events = fixture.GuardLog.Skip(start).Where(e => guardEvents.Contains(e.EventId.Id)).ToList();
+                }
+
+                events.Select(e => $"{e.EventId.Id} {e.State.GetValueOrDefault("NodeType")}").Should()
+                    .BeEmpty($"every read of {nodeType} is bounded and never capped or refused (mode {mode})");
+                CountFor(nodeType).Should().Be(count, $"mode {mode} counts nothing");
+                CountFor(nodeType, WouldRefuseMode).Should().Be(wouldRefuseCount);
+                output.Should().Be(reference, $"paging does not change the result (mode {mode})");
+            }
+
+            checkOutput?.Invoke(reference);
+        }
+        finally
+        {
+            fixture.GuardOptions.Mode = "Warn";
             fixture.GuardOptions.MaxTake = RuntimeReadGuardOptions.DefaultMaxTake;
         }
     }

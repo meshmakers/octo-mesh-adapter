@@ -45,20 +45,20 @@ public class RegisterSelfReportedMeteringPointNodeTests : SessionNodeTestBase
     private readonly List<(RtEntity Entity, string MeteringPoint)> _facilities = [];
     private readonly List<(RtEntity Entity, string MeteringPoint)> _facilityParents = []; // origin = facility rtId
     private readonly List<(List<IEntityUpdateInfo<RtEntity>> Entities, List<AssociationUpdateInfo> Associations)> _writes = [];
+    private readonly List<int?> _takes = []; // the take of every read the node sent (AB#11213)
 
     public RegisterSelfReportedMeteringPointNodeTests()
     {
+        // AB#11213: the fakes honour skip and take (both overloads, and per origin for association targets) and
+        // record every take, so a test can tell a bounded, paged read from one without take or with int.MaxValue.
         A.CallTo(() => TenantRepository.GetRtEntitiesByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
                 A<RtEntityQueryOptions>._, A<int?>._, A<int?>._))
-            .ReturnsLazily((IOctoSession _, RtCkId<CkTypeId> type, RtEntityQueryOptions _, int? _, int? _) =>
-                Task.FromResult(ResultSet(type.ToString() switch
-                {
-                    ConsumerType => _consumers,
-                    ProducerType => _producers,
-                    CustomerType => _customers,
-                    CityType => _cities,
-                    _ => []
-                })));
+            .ReturnsLazily((IOctoSession _, RtCkId<CkTypeId> type, RtEntityQueryOptions _, int? skip, int? take) =>
+                Task.FromResult(TypeRead(type, skip, take)));
+        A.CallTo(() => TenantRepository.GetRtEntitiesByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
+                A<RtEntityQueryOptions>._, A<int?>._, A<int?>._, A<bool>._))
+            .ReturnsLazily((IOctoSession _, RtCkId<CkTypeId> type, RtEntityQueryOptions _, int? skip, int? take,
+                bool _) => Task.FromResult(TypeRead(type, skip, take)));
 
         A.CallTo(() => TenantRepository.GetRtAssociationTargetsAsync(A<IOctoSession>._,
                 A<IEnumerable<OctoObjectId>>._, A<RtCkId<CkTypeId>>._, A<RtCkId<CkAssociationRoleId>>._,
@@ -70,6 +70,9 @@ public class RegisterSelfReportedMeteringPointNodeTests : SessionNodeTestBase
                 var originType = call.GetArgument<RtCkId<CkTypeId>>(2)!;
                 var targetType = call.GetArgument<RtCkId<CkTypeId>>(4)!.ToString();
                 var direction = call.GetArgument<GraphDirections>(5);
+                var skip = call.GetArgument<int?>(8);
+                var take = call.GetArgument<int?>(9);
+                _takes.Add(take);
                 var source = (targetType, direction) switch
                 {
                     (EmType, GraphDirections.Inbound) => _anchors,
@@ -80,7 +83,7 @@ public class RegisterSelfReportedMeteringPointNodeTests : SessionNodeTestBase
                 };
                 var pairs = origins.Select(o => new KeyValuePair<RtEntityId, IResultSet<RtEntity>>(
                         new RtEntityId(originType, new OctoObjectId(o)),
-                        ResultSet(source.Where(s => s.MeteringPoint == o).Select(s => s.Entity).ToList())))
+                        ResultSet(source.Where(s => s.MeteringPoint == o).Select(s => s.Entity).ToList(), skip, take)))
                     .ToList();
                 var multi = A.Fake<IMultipleOriginResultSet<RtEntity>>();
                 A.CallTo(() => multi.GetEnumerator()).ReturnsLazily(() => pairs.GetEnumerator());
@@ -119,10 +122,25 @@ public class RegisterSelfReportedMeteringPointNodeTests : SessionNodeTestBase
         return facility;
     }
 
-    private static IResultSet<RtEntity> ResultSet(List<RtEntity> entities)
+    private IResultSet<RtEntity> TypeRead(RtCkId<CkTypeId> type, int? skip, int? take)
+    {
+        _takes.Add(take);
+        return ResultSet(type.ToString() switch
+        {
+            ConsumerType => _consumers,
+            ProducerType => _producers,
+            CustomerType => _customers,
+            CityType => _cities,
+            _ => []
+        }, skip, take);
+    }
+
+    /// <summary>One page of <paramref name="entities" />; the total is the count of all of them.</summary>
+    private static IResultSet<RtEntity> ResultSet(List<RtEntity> entities, int? skip = null, int? take = null)
     {
         var rs = A.Fake<IResultSet<RtEntity>>();
-        A.CallTo(() => rs.Items).Returns(entities.ToList());
+        A.CallTo(() => rs.Items)
+            .Returns(entities.Skip(skip ?? 0).Take(take is { } t and >= 0 ? t : int.MaxValue).ToList());
         A.CallTo(() => rs.TotalCount).Returns(entities.Count);
         return rs;
     }
@@ -138,7 +156,8 @@ public class RegisterSelfReportedMeteringPointNodeTests : SessionNodeTestBase
             .Where(call => call.Method.Name == nameof(IDataContext.Set) && (string)call.Arguments[0]! == TargetPath)
             .Invokes(call => result = (JsonObject)call.Arguments[1]!);
 
-        var node = new RegisterSelfReportedMeteringPointNode(next, EtlContext, ckCache ?? ReplacedCreateTestSupport.LoadedCacheWithoutReplacedTypes())
+        var node = new RegisterSelfReportedMeteringPointNode(next, EtlContext,
+            ckCache ?? ReplacedCreateTestSupport.LoadedCacheWithoutReplacedTypes(), PagedReadRepository.Paging())
         {
             Clock = new FakeTimeProvider(new DateTimeOffset(now ?? new DateTime(2026, 11, 20, 12, 0, 0, DateTimeKind.Utc),
                 TimeSpan.Zero))
@@ -692,6 +711,75 @@ public class RegisterSelfReportedMeteringPointNodeTests : SessionNodeTestBase
     {
         var result = await RunAsync(new JsonArray());
         Assert.Equal(RegisterSelfReportedMeteringPointNode.Validation, result["code"]!.GetValue<string>());
+    }
+
+    // ==================================================================== bounded pages (AB#11213)
+
+    private const int Filler = 2500; // 2,500 entities with MaxTake 1000 = 3 pages
+
+    private static List<RtEntity> Fillers(string type, int firstId, Action<RtEntity, int> configure)
+        => PagedReadRepository.Entities(type, Filler, firstId, configure);
+
+    [Fact]
+    public async Task NewRegistration_ReadsEveryTypeInBoundedPages_AndFindsTheCityAndCustomerOnPageThree()
+    {
+        // Other metering points, customers and cities ahead of the ones the node must find: the default customer
+        // and the 5020 city are the 2,501st entity of their type, on page 3.
+        _consumers.AddRange(Fillers(ConsumerType, 1,
+            (e, i) => e.SetAttributeValue("MeteringPointNumber", AttributeValueTypesDto.String, $"AT00999800000000101{i + 50_000:D14}")));
+        _producers.AddRange(Fillers(ProducerType, 10_001,
+            (e, i) => e.SetAttributeValue("MeteringPointNumber", AttributeValueTypesDto.String, $"AT00999800000000202{i:D14}")));
+        _customers.AddRange(Fillers(CustomerType, 20_001, (e, i) => e.RtWellKnownName = $"other-customer-{i}"));
+        var defaultCustomer = new RtEntity(new RtCkId<CkTypeId>(CustomerType),
+            new OctoObjectId(PagedReadRepository.Id(29_999))) { RtWellKnownName = "self-reported-default-customer" };
+        _customers.Add(defaultCustomer);
+        _cities.InsertRange(0, Fillers(CityType, 30_001, (e, _) =>
+        {
+            e.SetAttributeValue("Zipcode", AttributeValueTypesDto.Int, 9999);
+            e.SetAttributeValue("Name", AttributeValueTypesDto.String, "Elsewhere");
+        }));
+
+        var result = await RunAsync(new JsonObject
+        {
+            ["meteringPointNumber"] = Number, ["direction"] = "production", ["participationFrom"] = "2026-11-13"
+        });
+
+        Assert.Equal("ok", result["status"]!.GetValue<string>());
+        Assert.True(result["created"]!.GetValue<bool>());
+        Assert.All(_takes, t => Assert.InRange(t ?? int.MaxValue, 1, PagedReadRepository.MaxTake));
+        // Consumers, producers, customers and cities: 3 pages each.
+        Assert.Equal(12, _takes.Count);
+        var chain = Assert.Single(_writes);
+        Assert.Equal(defaultCustomer.RtId, chain.Associations[0].Origin.RtId);
+        var city = Assert.Single(chain.Associations, a => a.Target.CkTypeId.ToString() == CityType);
+        Assert.Equal(SalzburgRtId, city.Target.RtId.ToString());
+    }
+
+    [Fact]
+    public async Task ReRegister_FindsThePointAnchorAndPeriodBeyondTheFirstPage_AndCreatesNothing()
+    {
+        _consumers.AddRange(Fillers(ConsumerType, 1,
+            (e, i) => e.SetAttributeValue("MeteringPointNumber", AttributeValueTypesDto.String, $"AT00999800000000101{i + 50_000:D14}")));
+        var mp = ExistingSelfReportedConsumer(); // the 2,501st consumer, on page 3
+        // 1,500 anchors with another OBIS code ahead of the raw anchor: its targets need two pages of their own.
+        _anchors.InsertRange(0, PagedReadRepository.Entities(EmType, 1500, 40_001,
+                (e, _) => e.SetAttributeValue("ObisCode", AttributeValueTypesDto.String, "1-1:2.9.0 G.03"))
+            .Select(a => (a, mp.RtId.ToString())));
+        var facility = AddFacility(mp.RtId.ToString(), "0000000000000000000000f1", 4020, "Linz");
+        _facilityParents.Add((new RtEntity(new RtCkId<CkTypeId>(CityType), new OctoObjectId("0000000000000000000004b0")),
+            facility.RtId.ToString()));
+
+        var result = await RunAsync(new JsonObject { ["meteringPointNumber"] = Number, ["direction"] = "consumption" });
+
+        Assert.Equal("ok", result["status"]!.GetValue<string>());
+        Assert.False(result["created"]!.GetValue<bool>());
+        var point = result["meteringPoint"]!;
+        Assert.Equal(mp.RtId.ToString(), point["rtId"]!.GetValue<string>());
+        Assert.Equal("0000000000000000000000d1", point["anchors"]![0]!["rtId"]!.GetValue<string>());
+        Assert.Equal("2026-11-01", point["participation"]!["from"]!.GetValue<string>());
+        Assert.Empty(_writes);
+        Assert.All(_takes, t => Assert.InRange(t ?? int.MaxValue, 1, PagedReadRepository.MaxTake));
+        Assert.True(_takes.Count > 6, $"expected paged reads, got {_takes.Count}");
     }
 
     [Fact]

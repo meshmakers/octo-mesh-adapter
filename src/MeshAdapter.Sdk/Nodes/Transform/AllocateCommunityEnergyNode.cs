@@ -12,6 +12,7 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.CommunityAllocation;
+using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 
@@ -30,8 +31,11 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 internal class AllocateCommunityEnergyNode(
     NodeDelegate next,
     IMeshEtlContext etlContext,
-    ISystemContext systemContext) : IPipelineNode
+    ISystemContext systemContext,
+    RtReadPaging? paging = null) : IPipelineNode
 {
+    private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
+
     private const string NodeName = "AllocateCommunityEnergy";
 
     /// <summary>Rows read per archive page. The repository applies no default cap; paging bounds each read.</summary>
@@ -301,7 +305,7 @@ internal class AllocateCommunityEnergyNode(
         var session = await etlContext.GetSessionForAsync(c.Identity);
         session.StartTransaction();
         var members = await CommunityMemberLoader.LoadAsync(etlContext.TenantRepository, session,
-            CommunityModelSchema.From(c), timeZone, nodeContext, NodeName);
+            CommunityModelSchema.From(c), timeZone, nodeContext, NodeName, _paging, etlContext.TenantId);
         await session.CommitTransactionAsync();
         return members;
     }

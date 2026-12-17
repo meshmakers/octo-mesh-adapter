@@ -161,6 +161,25 @@ public class ExportDataPointMappingsNodeTests : SessionNodeTestBase
         Assert.Equal("On", exported.Name);
     }
 
+    [Fact]
+    public async Task ProcessObjectAsync_ReadsMappingsInBoundedPages_AndExportsAllOfThem()
+    {
+        // AB#11213: 2,500 mappings with MaxTake 1000 are three bounded reads, and the backup export stays complete.
+        var store = new PagedReadRepository(TenantRepository);
+        store.Add(MappingType.ToString(), PagedReadRepository.Entities(MappingType.ToString(), 2500,
+            configure: (e, i) => e.SetAttributeRawValue("Name", $"M{i}")));
+
+        var config = new ExportDataPointMappingsNodeConfiguration { TargetPath = "$.export" };
+        var (dataContext, nodeContext, next, captured) = PrepareTestWithCapture(config);
+
+        await new ExportDataPointMappingsNode(next, EtlContext, PagedReadRepository.Paging())
+            .ProcessObjectAsync(dataContext, nodeContext);
+
+        Assert.True(store.EveryReadBounded);
+        Assert.Equal([1000, 1000, 1000], store.TypeReads.Select(r => r.Take ?? -1));
+        Assert.Equal(Enumerable.Range(0, 2500).Select(i => $"M{i}"), captured.Value!.Mappings.Select(m => m.Name));
+    }
+
     // ───────────────────────────── Test setup helpers ─────────────────────────────
 
     private static RtEntity CreateEntity(RtCkId<CkTypeId> ckTypeId, string rtId,

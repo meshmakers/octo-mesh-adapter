@@ -422,7 +422,7 @@ fi
 
 echo "octo-mesh-adapter chart: MCP server allow-list"
 
-# Default: no variable, so McpToolCall@1 sends no service-account token anywhere (fail closed).
+# Default: an empty variable, so McpToolCall@1 sends no service-account token anywhere (fail closed).
 expect_allow_list_value "mcpServerAllowList default renders an empty variable" "$dedicated" 'value: ""'
 
 # Set: rendered as one plain value on the adapter.

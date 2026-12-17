@@ -41,6 +41,10 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
     acquired. A refused server gets no token and no call; one warning names the host and the setting, and the query
     runs without its tools, as it does for an MCP URL without an identity. An McpConfiguration's own `AccessToken` and a
     public server are not platform identities and stay unrestricted.
+  - MCP calls of all three nodes follow no redirect: a 307 would repeat the tool arguments and the session id at a
+    host the allow-list never saw. A 3xx now fails `McpToolCall@1` with its status and leaves a query without that
+    server's tools. octo-mcp-service sends none; an McpConfiguration whose server redirects (for example to a trailing
+    slash) needs the final URL in `ServerUrl`. Tests: `McpHttpClientTests`.
   - Residual limit: whoever may edit a tenant's AiConfiguration and pipeline still picks which listed server and which
     linked service account a node uses. Tests: `McpToolCallNodeEndpointTests`, `McpServerAllowListTests`,
     `LlmQueryEngineMcpAllowListTests`, `AnthropicAiQueryNodeMcpIdentityTests`, `LlmQueryNodeSecretMaskingTests`,

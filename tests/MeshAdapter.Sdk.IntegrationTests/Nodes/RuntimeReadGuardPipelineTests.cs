@@ -300,8 +300,9 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     ///     in Enforce, with MaxTake 1 (three anchors, three pages) and DefaultTake / MaxResultTake 1 (below the anchor
     ///     count), the node logs none of 41001, 41003, 41004 and 41005, counts nothing, simulates every anchor and
     ///     returns the reference output. Positive controls in the same settings show the guard is live: in Warn an
-    ///     unbounded node (ImportDataPointMappings@1) logs 41001; in Enforce a capped node (GetRtEntitiesByType@1
-    ///     without take) is refused with 41004.
+    ///     unbounded node (ImportDataPointMappings@1) logs 41001; in Enforce a node read with a take above MaxResultTake
+    ///     (GetRtEntitiesByType@1 with take 5) is refused with 41004 (a read without take would only be capped to
+    ///     DefaultTake, 41003).
     /// </summary>
     [Theory]
     [InlineData(1)]
@@ -376,6 +377,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
                             transformations:
                               - type: GetRtEntitiesByType@1
                                 ckTypeId: {F.ControlType}
+                                take: 5
                                 targetPath: $.controls
                             """, null);
                     }
@@ -386,7 +388,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
 
                     GuardEvents(controlStart, [41004]).Should().Contain(
                         e => Equals(e.State["NodeType"], "GetRtEntitiesByType@1"),
-                        "a capped read above MaxResultTake is refused in Enforce");
+                        "a take above MaxResultTake is refused in Enforce");
                 }
             }
         }

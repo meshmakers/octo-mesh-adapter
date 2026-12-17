@@ -16,9 +16,14 @@ internal class WellKnownNameLoader(IMeshEtlContext etlContext, RtReadPaging? pag
 
     private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
 
+    public Task<IDictionary<string, RtEntity>> LoadAsync(
+        IEnumerable<string> wellKnownNames,
+        RtCkId<CkTypeId> rtCkTypeId) => LoadAsync(wellKnownNames, rtCkTypeId, string.Empty);
+
     public async Task<IDictionary<string, RtEntity>> LoadAsync(
         IEnumerable<string> wellKnownNames,
-        RtCkId<CkTypeId> rtCkTypeId)
+        RtCkId<CkTypeId> rtCkTypeId,
+        string nodePath)
     {
         var queryOptions = RtEntityQueryOptions.Create()
             .FieldIn(nameof(RtEntity.RtWellKnownName), wellKnownNames);
@@ -33,7 +38,7 @@ internal class WellKnownNameLoader(IMeshEtlContext etlContext, RtReadPaging? pag
         // guard, and well-known names can have duplicates, so "take = number of names" could cut one off.
         var entities = await _paging.ReadAllByTypeAsync(etlContext.TenantRepository, session, rtCkTypeId,
             queryOptions,
-            new PagedReadSignal(NodeType, string.Empty, etlContext.TenantId, rtCkTypeId.ToString()));
+            new PagedReadSignal(NodeType, nodePath, etlContext.TenantId, rtCkTypeId.ToString()));
 
         await session.CommitTransactionAsync();
 

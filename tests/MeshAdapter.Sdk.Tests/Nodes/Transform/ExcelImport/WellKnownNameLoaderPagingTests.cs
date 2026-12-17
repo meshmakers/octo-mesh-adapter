@@ -1,5 +1,6 @@
 using MeshAdapter.Sdk.Tests.Helpers;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.ExcelImport;
 
 namespace MeshAdapter.Sdk.Tests.Nodes.Transform.ExcelImport;
@@ -32,5 +33,22 @@ public class WellKnownNameLoaderPagingTests : SessionNodeTestBase
         Assert.Equal(2500, result.Count);
         Assert.Equal(entities[1999].RtId, result["n1999"].RtId);
         Assert.Equal(duplicate.RtId, result["n0"].RtId);
+    }
+
+    [Fact]
+    public async Task LoadAsync_WithNodePath_NamesTheNodePathInThePagedReadEvent()
+    {
+        GivenSystemSessionIsExpected();
+        var store = new PagedReadRepository(TenantRepository);
+        var entities = PagedReadRepository.Entities(Type, 2500, configure: (e, i) => e.RtWellKnownName = $"N{i}");
+        store.Add(Type, entities);
+        var logs = new RecordingLoggerProvider();
+        var paging = new RtReadPaging(() => PagedReadRepository.MaxTake, logs.CreateLogger("paging"));
+
+        await new WellKnownNameLoader(EtlContext, paging)
+            .LoadAsync(entities.Select(e => e.RtWellKnownName!), new RtCkId<CkTypeId>(Type), "pipeline/import-1");
+
+        var entry = Assert.Single(logs.Entries);
+        Assert.Contains("ImportFromExcel@1 at pipeline/import-1", entry.Message);
     }
 }

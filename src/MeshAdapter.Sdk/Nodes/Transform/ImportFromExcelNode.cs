@@ -75,7 +75,7 @@ public class ImportFromExcelNode(
                 return;
             }
 
-            var entitiesByWellKnownName = await GetEntitiesByWellKnownName(data, columnContext);
+            var entitiesByWellKnownName = await GetEntitiesByWellKnownName(data, columnContext, nodeContext);
             ParseTreeByColumns(data, columnContext, entities, entitiesByWellKnownName);
             await StoreTreeInDatabase(entities, rootNodeId, nodeContext);
         }
@@ -89,7 +89,7 @@ public class ImportFromExcelNode(
     }
 
     private async Task<Dictionary<int, IDictionary<string, RtEntity>>> GetEntitiesByWellKnownName(JsonArray data,
-        ColumnContext columnContext)
+        ColumnContext columnContext, INodeContext nodeContext)
     {
         Dictionary<int, IDictionary<string, RtEntity>> entities = new();
         var maxLayers = columnContext.GetMaxLayer();
@@ -123,7 +123,8 @@ public class ImportFromExcelNode(
 
                 var ckTypeId = columnContext.GetCkTypeId(iLayer);
                 var wellKnownNames = values.Distinct().ToList();
-                var loadedEntities = await wellKnownNameLoader.LoadAsync(wellKnownNames, ckTypeId);
+                var loadedEntities = await wellKnownNameLoader.LoadAsync(wellKnownNames, ckTypeId,
+                    nodeContext.NodePath.ToString());
                 if (!loadedEntities.Any())
                 {
                     throw MeshAdapterPipelineExecutionException.NoWellKnownNamesFound(iLayer);

@@ -15,12 +15,15 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   participation periods, input anchors; the association targets of periods and anchors are paged per origin as in
   `GetAssociationTargets@1`), `GenerateDataPointMappings@1` (containers, targets, controls, direct-mapping targets),
   `ExportDataPointMappings@1` and `BuildMappingTargets@1` (all DataPointMappings), `ImportFromExcel@1` (well-known-name
-  lookup) and `SaveTimeRangeSeriesInArchive@1` (anchor lookup by well-known name; duplicates of a name stay visible
-  and resolve to the same anchor, the lowest RtId, as before). Pages are read in a total order (the engine's `_id`
+  lookup), `SaveTimeRangeSeriesInArchive@1` (anchor lookup by well-known name; duplicates of a name stay visible
+  and resolve to the same anchor, the lowest RtId, as before) and `RegisterSelfReportedMeteringPoint@1` (metering
+  point by number in both directions, customer by well-known name, city by zip code; the anchors, participation
+  periods, facility and facility parents of an existing point paged per origin). Pages are read in a total order (the engine's `_id`
   tiebreak); a read that needs more than one page logs the information event 41101. No pipeline configuration, CK
   model or archive change. Tests: `PagedReadRepository` (helper), `CommunityMemberLoaderPagingTests`,
   `GenerateDataPointMappingsNodeTests`, `ExportDataPointMappingsNodeTests`, `BuildMappingTargetsNodePagingTests`,
-  `WellKnownNameLoaderPagingTests`, `SaveTimeRangeSeriesInArchivePagedAnchorTests`.
+  `WellKnownNameLoaderPagingTests`, `SaveTimeRangeSeriesInArchivePagedAnchorTests`,
+  `RegisterSelfReportedMeteringPointNodeTests`.
 
 ### Fixed (bounded folder-root lookup of the file nodes)
 

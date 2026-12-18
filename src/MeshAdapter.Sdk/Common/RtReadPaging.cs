@@ -1,5 +1,6 @@
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Runtime.Contracts;
+using Meshmakers.Octo.Runtime.Contracts.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Runtime.Engine.MongoDb.RuntimeQueries;
@@ -32,14 +33,19 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Common;
 ///     </para>
 ///     <para>
 ///         Large totals stay visible: a read that needed more than one page logs one information event
-///         (<see cref="PagedReadEvent" />) with node, tenant, CK type, total and pages. It is not the guard's warning;
-///         the cap on the total (AB#8911) is decided before the read by <see cref="RuntimeReadCapPolicy" />
-///         (<see cref="ApplyCap" />): <c>RuntimeReadGuard:DefaultTake</c>, <c>RuntimeReadGuard:MaxResultTake</c> and mode
-///         <c>Enforce</c>; unset (default) it changes nothing.
+///         (<see cref="PagedReadEvent" />) with node, pipeline, tenant, CK type, total and pages. It is not the guard's
+///         warning.
+///     </para>
+///     <para>
+///         <b>A result is complete or the read fails</b> (AB#11347). <see cref="RuntimeReadCapPolicy" /> decides before
+///         the read: in mode <c>Enforce</c> a read without take is refused (<see cref="RuntimeReadUnboundedException" />)
+///         or limited, and a limited read fails with <see cref="RuntimeReadLimitExceededException" /> as soon as more
+///         entities match than the limit; at most one entity more than the limit is read. In <c>Off</c> and <c>Warn</c>
+///         the limits change nothing. Every judged read is reported to the policy when its hits are known.
 ///     </para>
 ///     <para>
 ///         A host that configures mode <c>Enforce</c> but did not register the policy
-///         (<c>AddRuntimeReadGuard</c>) gets no silent read without cap: a node read without take or with a take above
+///         (<c>AddRuntimeReadGuard</c>) gets no silent read without limit: a node read without take or with a take above
 ///         the page size is refused with <see cref="RuntimeReadUnboundedException" /> and one error (event
 ///         <see cref="CapPolicyMissingEvent" />) is logged; a configured cap in <c>Warn</c> without the policy is logged
 ///         once as a warning. A section that cannot be bound never fails a read through the page size: the page size
@@ -166,10 +172,11 @@ public sealed class RtReadPaging
     }
 
     /// <summary>
-    ///     Reads a result of runtime entities (or graph items) in pages. AB#8911: the caller's take is first decided by
-    ///     the read cap (<see cref="RuntimeReadCapPolicy" />, when registered): the read then runs with the capped take
-    ///     (default or maximum), so the pages never sum beyond it, or it is refused in mode Enforce with
-    ///     <see cref="RuntimeReadUnboundedException" /> before anything is read.
+    ///     Reads a result of runtime entities (or graph items) in pages. The policy
+    ///     (<see cref="RuntimeReadCapPolicy" />, when registered) decides first: in mode Enforce the read may be refused
+    ///     with <see cref="RuntimeReadUnboundedException" /> before anything is read, and a read without take fails with
+    ///     <see cref="RuntimeReadLimitExceededException" /> when more entities match than the limit (AB#11347). A result
+    ///     that is returned is complete, or has the caller's take.
     /// </summary>
     /// <param name="skip">The caller's skip, or null.</param>
     /// <param name="take">The caller's take, or null for all.</param>
@@ -180,29 +187,32 @@ public sealed class RtReadPaging
     /// </param>
     /// <param name="signal">Who reads what, for the paged-read event.</param>
     /// <param name="applyCap">
-    ///     False for a read whose result is bounded by its input and must never be cut: <c>GetRtEntitiesByWellKnownName@1</c>
-    ///     reads exactly the entities of the names it was given, and a cut result would turn the missing ones into insert
-    ///     operations (duplicates). Such a read is paged as before, but neither capped nor refused.
+    ///     False for a read whose result must stay complete in every mode: <c>GetRtEntitiesByWellKnownName@1</c> reads
+    ///     exactly the entities of the names it was given, and the internal reads of other nodes
+    ///     (<see cref="RtReadPagingExtensions" />) need every entity. Such a read is paged, but not judged: it is never
+    ///     refused, limited or reported.
     /// </param>
     public async Task<IResultSet<TEntity>> ReadAsync<TEntity>(int? skip, int? take, RtEntityQueryOptions queryOptions,
         Func<int?, int?, bool, Task<IResultSet<TEntity>>> readPage, PagedReadSignal signal, bool applyCap = true)
     {
-        if (applyCap)
+        var decision = applyCap ? Decide(take, signal) : null;
+        var limit = LimitOf(decision);
+        if (limit is null && !NeedsPaging(take))
         {
-            take = ApplyCap(take, signal);
-        }
-        if (!NeedsPaging(take))
-        {
-            return await readPage(skip, take, true);
+            var single = await readPage(skip, take, true);
+            ReportRead(decision, signal, Math.Max(single.TotalCount - (skip ?? 0), 0), 1);
+            return single;
         }
 
         var pageSize = PageSize;
         EnsureTiebreak(queryOptions);
 
         var offset = skip ?? 0;
-        long? remaining = take;
+        // A limited read has no take of its own: one entity above the limit is enough to fail it.
+        long? remaining = limit is { } l ? l + 1L : take;
         var items = new List<TEntity>();
         long totalCount = 0;
+        long hits = 0;
         var pages = 0;
         while (true)
         {
@@ -215,6 +225,14 @@ public sealed class RtReadPaging
             if (first)
             {
                 totalCount = page.TotalCount;
+            }
+
+            // The total of the first page decides; the entities read are the backstop should it be too low.
+            hits = Math.Max(totalCount - (skip ?? 0), items.Count);
+            if (limit is { } max && hits > max)
+            {
+                ReportRead(decision, signal, hits, pages);
+                throw RuntimeReadLimitExceededException.ForRead(signal, max, hits);
             }
 
             if (pageItems.Count < pageTake)
@@ -233,6 +251,7 @@ public sealed class RtReadPaging
         }
 
         Report(signal, totalCount, pages, pageSize);
+        ReportRead(decision, signal, hits, pages);
         return new ResultSet<TEntity>(items, totalCount, null, null);
     }
 
@@ -269,12 +288,34 @@ public sealed class RtReadPaging
     /// <param name="queryOptions">The query options of the targets.</param>
     /// <param name="readRounds">Per direction, in merge order: reads one round with skip and take per origin.</param>
     /// <param name="signal">Who reads what, for the paged-read event.</param>
-    public async Task<IReadOnlyList<PagedOriginResult>> ReadPerOriginAsync(
+    public Task<IReadOnlyList<PagedOriginResult>> ReadPerOriginAsync(
         IReadOnlyCollection<OctoObjectId> originRtIds, RtEntityQueryOptions queryOptions,
         IReadOnlyList<Func<IReadOnlyCollection<OctoObjectId>, int, int, Task<IMultipleOriginResultSet<RtEntity>>>>
             readRounds,
-        PagedReadSignal signal)
+        PagedReadSignal signal) =>
+        ReadPerOriginAsync(originRtIds, queryOptions, readRounds, signal, null);
+
+    /// <summary>
+    ///     As <see cref="ReadPerOriginAsync(IReadOnlyCollection{OctoObjectId}, RtEntityQueryOptions, IReadOnlyList{Func{IReadOnlyCollection{OctoObjectId}, int, int, Task{IMultipleOriginResultSet{RtEntity}}}}, PagedReadSignal)" />,
+    ///     judged by the policy (AB#11347): in mode Enforce the read fails with
+    ///     <see cref="RuntimeReadLimitExceededException" /> when one origin has more targets than the limit, all
+    ///     directions together. Only for a node whose author decides about the result
+    ///     (<c>GetAssociationTargets@1</c>); internal reads that need every target use the method without limit.
+    /// </summary>
+    internal Task<IReadOnlyList<PagedOriginResult>> ReadPerOriginWithLimitAsync(
+        IReadOnlyCollection<OctoObjectId> originRtIds, RtEntityQueryOptions queryOptions,
+        IReadOnlyList<Func<IReadOnlyCollection<OctoObjectId>, int, int, Task<IMultipleOriginResultSet<RtEntity>>>>
+            readRounds,
+        PagedReadSignal signal) =>
+        ReadPerOriginAsync(originRtIds, queryOptions, readRounds, signal, _capPolicy?.DecidePerOrigin());
+
+    private async Task<IReadOnlyList<PagedOriginResult>> ReadPerOriginAsync(
+        IReadOnlyCollection<OctoObjectId> originRtIds, RtEntityQueryOptions queryOptions,
+        IReadOnlyList<Func<IReadOnlyCollection<OctoObjectId>, int, int, Task<IMultipleOriginResultSet<RtEntity>>>>
+            readRounds,
+        PagedReadSignal signal, RuntimeReadCapDecision? decision)
     {
+        var limit = LimitOf(decision);
         var pageSize = PageSize;
         EnsureTiebreak(queryOptions);
 
@@ -283,13 +324,16 @@ public sealed class RtReadPaging
         var directions = new List<List<PagedOriginResult>>();
         foreach (var readRound in readRounds)
         {
-            var (results, rounds) = await ReadDirectionAsync(originRtIds, queryOptions, readRound, pageSize);
-            directions.Add(results);
+            var (results, rounds) = await ReadDirectionAsync(originRtIds, queryOptions, readRound, pageSize,
+                limit);
             reads += rounds;
+            EnsureWithinLimit(results, limit, decision, signal, reads);
+            directions.Add(results);
             paged |= rounds > 1;
         }
 
         var merged = directions.Count == 1 ? directions[0] : Merge(directions);
+        EnsureWithinLimit(merged, limit, decision, signal, reads);
         // Only a read that needed more than one page in a direction is a paged read: one read per direction of
         // GraphDirections.Any is not. The total of the event is the sum of the origins' totals, not the targets read.
         if (paged)
@@ -297,7 +341,22 @@ public sealed class RtReadPaging
             Report(signal, merged.Sum(r => r.TotalCount), reads, pageSize);
         }
 
+        var largest = merged.MaxBy(r => r.Items.Count);
+        ReportRead(decision, signal, largest?.Items.Count ?? 0, paged ? reads : 1, largest?.Origin.RtId.ToString());
         return merged;
+    }
+
+    private void EnsureWithinLimit(List<PagedOriginResult> results, int? limit, RuntimeReadCapDecision? decision,
+        PagedReadSignal signal, int reads)
+    {
+        if (limit is not { } max || results.Find(r => r.Items.Count > max) is not { } exceeded)
+        {
+            return;
+        }
+
+        var origin = exceeded.Origin.RtId.ToString();
+        ReportRead(decision, signal, exceeded.Items.Count, reads, origin);
+        throw RuntimeReadLimitExceededException.ForOrigin(signal, max, exceeded.Items.Count, origin);
     }
 
     /// <summary>
@@ -305,12 +364,13 @@ public sealed class RtReadPaging
     ///     the association order is not total, so skip-based pages could repeat or miss a target: the origins that need
     ///     more than one page are read again from the start in <c>rtId</c> order (the sort is added to
     ///     <paramref name="queryOptions" /> for those rounds and removed afterwards). Origins whose targets fit into one
-    ///     page keep the association order of the former single read.
+    ///     page keep the association order of the former single read. With <paramref name="limit" /> an origin is read up
+    ///     to one target above it, and the method returns as soon as one origin is above it; the caller fails the read.
     /// </summary>
     private static async Task<(List<PagedOriginResult> Results, int Rounds)> ReadDirectionAsync(
         IReadOnlyCollection<OctoObjectId> originRtIds, RtEntityQueryOptions queryOptions,
         Func<IReadOnlyCollection<OctoObjectId>, int, int, Task<IMultipleOriginResultSet<RtEntity>>> readRound,
-        int pageSize)
+        int pageSize, int? limit)
     {
         var results = new List<PagedOriginResult>();
         var byOrigin = new Dictionary<OctoObjectId, PagedOriginResult>();
@@ -323,9 +383,15 @@ public sealed class RtReadPaging
         {
             while (pending.Count > 0)
             {
-                var next = await ReadRoundAsync(pending, offset, round == 0);
+                var roundTake = limit is { } max ? (int)Math.Min(pageSize, max + 1L - offset) : pageSize;
+                var next = await ReadRoundAsync(pending, offset, roundTake, round == 0);
                 round++;
-                offset += pageSize;
+                offset += roundTake;
+                if (limit is { } most && results.Exists(r => r.Items.Count > most))
+                {
+                    break;
+                }
+
                 if (round == 1 && unsorted && next.Count > 0)
                 {
                     // Every origin still pending needs more than one page: start it again in rtId order.
@@ -361,10 +427,10 @@ public sealed class RtReadPaging
         return (results, round);
 
         async Task<HashSet<OctoObjectId>> ReadRoundAsync(IReadOnlyCollection<OctoObjectId> origins, int skip,
-            bool firstRound)
+            int take, bool firstRound)
         {
             var requested = origins as HashSet<OctoObjectId> ?? origins.ToHashSet();
-            var roundResult = await readRound(origins, skip, pageSize);
+            var roundResult = await readRound(origins, skip, take);
             var next = new HashSet<OctoObjectId>();
             foreach (var (key, page) in roundResult)
             {
@@ -390,7 +456,7 @@ public sealed class RtReadPaging
                 result.Items.AddRange(pageItems);
                 // A full page is followed by the next one unless the origin's total says it is complete (a total that
                 // contradicts a full page never ends the read early).
-                if (pageItems.Count == pageSize && result.Items.Count != result.TotalCount)
+                if (pageItems.Count == take && result.Items.Count != result.TotalCount)
                 {
                     next.Add(key.RtId);
                 }
@@ -426,40 +492,51 @@ public sealed class RtReadPaging
     }
 
     /// <summary>
-    ///     The take the read runs with after the read cap of AB#8911: unchanged without a cap policy or when it leaves
-    ///     the take alone, the default or maximum when it caps; throws <see cref="RuntimeReadUnboundedException" /> when
-    ///     it refuses (mode Enforce).
+    ///     The policy's decision for a read with <paramref name="take" />, or null without a policy; throws
+    ///     <see cref="RuntimeReadUnboundedException" /> when the read is refused (mode Enforce).
     /// </summary>
-    internal int? ApplyCap(int? take, PagedReadSignal signal)
+    internal RuntimeReadCapDecision? Decide(int? take, PagedReadSignal signal)
     {
         if (_capPolicy is null)
         {
-            return ApplyWithoutPolicy(take, signal);
+            CheckWithoutPolicy(take, signal);
+            return null;
         }
 
         var decision = _capPolicy.Apply(signal.TenantId, signal.CkTypeId, signal.NodeType, signal.NodePath, take);
-        return decision.Outcome switch
+        return decision.Outcome == RuntimeReadCapOutcome.Refused
+            ? throw new RuntimeReadUnboundedException(signal.NodeType, signal.NodePath, signal.CkTypeId, take,
+                decision.Limit)
+            : decision;
+    }
+
+    /// <summary>The limit of a read the policy limited, else null.</summary>
+    private static int? LimitOf(RuntimeReadCapDecision? decision) =>
+        decision is { Outcome: RuntimeReadCapOutcome.Limited } ? decision.Limit : null;
+
+    private void ReportRead(RuntimeReadCapDecision? decision, PagedReadSignal signal, long hits, int pages,
+        string? origin = null)
+    {
+        if (decision is not null)
         {
-            RuntimeReadCapOutcome.Refused => throw new RuntimeReadUnboundedException(signal.NodeType, signal.NodePath,
-                signal.CkTypeId, take, decision.Limit),
-            RuntimeReadCapOutcome.Capped => decision.Take,
-            _ => take
-        };
+            _capPolicy?.Report(decision, signal.TenantId, signal.CkTypeId, signal.NodeType, signal.NodePath, hits, pages,
+                origin);
+        }
     }
 
     /// <summary>
     ///     The host did not register <see cref="RuntimeReadCapPolicy" />. Without options (nodes created
     ///     without dependency injection) nothing changes. With mode <c>Enforce</c> - from the options, or from the raw
     ///     <c>Mode</c> when the section cannot be bound - a read without take or with a take above the page size is
-    ///     refused (fail-closed, never a silent read without cap) and one error is logged; a take of at most the page
+    ///     refused (fail-closed, never a silent read without limit) and one error is logged; a take of at most the page
     ///     size runs. A <c>DefaultTake</c> or <c>MaxResultTake</c> in another mode is logged once as a warning: it is not
     ///     applied.
     /// </summary>
-    private int? ApplyWithoutPolicy(int? take, PagedReadSignal signal)
+    private void CheckWithoutPolicy(int? take, PagedReadSignal signal)
     {
         if (_options is null)
         {
-            return take;
+            return;
         }
 
         string? modeText;
@@ -488,17 +565,15 @@ public sealed class RtReadPaging
                     pageSize);
             }
 
-            return take;
+            return;
         }
 
         if (capsConfigured)
         {
             ReportMissingPolicy(ref _missingPolicyWarningReported, () => _logger.LogWarning(CapPolicyMissingEvent,
                 "RuntimeReadGuard DefaultTake or MaxResultTake is configured, but the host did not register the read " +
-                "cap (AddRuntimeReadGuard): node reads are not capped. Register the read guard in the host."));
+                "cap (AddRuntimeReadGuard): node reads are not judged by them. Register the read guard in the host."));
         }
-
-        return take;
     }
 
     private static bool IsEnforce(string? modeText)
@@ -549,9 +624,10 @@ public sealed class RtReadPaging
         {
             _logger.LogInformation(PagedReadEvent,
                 "Paged runtime-entity read on CK type {CkTypeId} in tenant {TenantId}: {TotalCount} entities in " +
-                "{Pages} reads of at most {PageSize}; node {NodeType} at {NodePath}. Each read was bounded; the whole " +
-                "result was loaded into the adapter.",
-                signal.CkTypeId, signal.TenantId, totalCount, pages, pageSize, signal.NodeType, signal.NodePath);
+                "{Pages} reads of at most {PageSize}; node {NodeType} at {NodePath}, pipeline {PipelineId}. Each read was " +
+                "bounded; the whole result was loaded into the adapter.",
+                signal.CkTypeId, signal.TenantId, totalCount, pages, pageSize, signal.NodeType, signal.NodePath,
+                RuntimeReadScope.Current?.Execution?.PipelineId ?? "unknown");
         }
         catch
         {

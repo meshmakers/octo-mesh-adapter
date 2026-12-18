@@ -71,7 +71,7 @@ public class GetRtEntitiesByWellKnownNameTypeNode(NodeDelegate next, IMeshEtlCon
         var session = targetSession ?? await etlContext.GetSessionForAsync(c.Identity);
         session.StartTransaction();
         // AB#10354: bounded pages when take is missing or above the read guard's limit.
-        // AB#8911: never capped - the read is bounded by the names collected above, and a cut result would turn the
+        // AB#8911: never limited - the read is bounded by the names collected above, and an incomplete result would turn the
         // names it left out into insert operations (duplicates on ApplyChanges).
         var r = await _paging.ReadAsync(c.Skip, c.Take, queryOptions,
             (skip, take, countTotal) => countTotal

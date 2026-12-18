@@ -2626,16 +2626,30 @@ public class GetQueryByIdNodeTests : SessionNodeTestBase
         return result;
     }
 
-    [Fact]
-    public async Task SimpleQuery_Cap_Enforce_DefaultTakeAboveMaxTake_AnOmittedTakeReadsAtMostMaxTake()
+    [Theory]
+    [InlineData(1499, true)]
+    [InlineData(1500, true)]
+    [InlineData(1501, false)]
+    public async Task SimpleQuery_Enforce_WithoutTake_IsCompleteUpToTheLimit_AndFailsAboveIt(int entities,
+        bool complete)
     {
-        var calls = GivenGraphWithItems(2500);
+        // AB#11347: the result has no total, so a cut result could not be noticed by the next nodes.
+        var calls = GivenGraphWithItems(entities);
+        var options = new RuntimeReadGuardOptions
+        {
+            Mode = "Enforce", MaxTake = 1000, DefaultTake = 1500, MaxResultTake = 5000
+        };
 
-        var result = await RunSimpleQueryWithCapAsync(
-            new RuntimeReadGuardOptions { Mode = "Enforce", MaxTake = 1000, DefaultTake = 2000 }, null);
+        if (complete)
+        {
+            Assert.Equal(entities, (await RunSimpleQueryWithCapAsync(options, null))!.Rows.Count);
+            return;
+        }
 
-        Assert.Equal(1000, result!.Rows.Count);
-        Assert.Equal([((int?)null, (int?)1000)], calls);
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => RunSimpleQueryWithCapAsync(options, null));
+        Assert.StartsWith("RUNTIME_READ_LIMIT_EXCEEDED:", error.Message);
+        Assert.Contains("GetQueryById@1", error.Message);
+        Assert.Single(calls);
     }
 
     [Theory]
@@ -2653,14 +2667,37 @@ public class GetQueryByIdNodeTests : SessionNodeTestBase
         Assert.Equal(1000, error.Limit);
     }
 
-    [Fact]
-    public async Task SimpleQuery_Cap_Warn_DefaultTake_CapsTheReadWithoutTake()
+    [Theory]
+    [InlineData(null, 2500)]
+    [InlineData(2400, 2400)]
+    public async Task SimpleQuery_Warn_WithPlannedLimits_ChangesNoResult(int? take, int expected)
     {
-        var calls = GivenGraphWithItems(2500);
+        GivenGraphWithItems(2500);
 
-        var result = await RunSimpleQueryWithCapAsync(new RuntimeReadGuardOptions { DefaultTake = 250 }, null);
+        var result = await RunSimpleQueryWithCapAsync(
+            new RuntimeReadGuardOptions { DefaultTake = 250, MaxResultTake = 300 }, take);
 
-        Assert.Equal(250, result!.Rows.Count);
-        Assert.Equal(250, calls.Sum(c => c.Take));
+        Assert.Equal(expected, result!.Rows.Count);
+    }
+
+    [Theory]
+    [InlineData(RuntimeAggregationLimitKind.Entities, "entities")]
+    [InlineData(RuntimeAggregationLimitKind.Groups, "groups")]
+    public async Task AggregationAboveItsBound_FailsWithTheCodedError(RuntimeAggregationLimitKind kind, string what)
+    {
+        // AB#11308: the engine's exception has no pipeline error code; the node translates it.
+        A.CallTo(() => TenantRepository.GetRtEntitiesGraphByTypeAsync(A<IOctoSession>._, A<RtCkId<CkTypeId>>._,
+                A<RtEntityQueryOptions>._, A<ICollection<NavigationPair>>._, A<int?>._, A<int?>._))
+            .ThrowsAsync(new RuntimeAggregationLimitExceededException("TestModel/TestType", kind, 10));
+        var (dataContext, nodeContext, next) = PrepareTest<GetQueryByIdNodeConfiguration>(CreateConfig());
+        SetupAggregationQuery(CreateTestAggregationQuery("Amount", RtAggregationTypesEnum.Count));
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() =>
+            CreateNode(next).ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.StartsWith("RUNTIME_READ_LIMIT_EXCEEDED:", error.Message);
+        Assert.Contains("more than 10 " + what, error.Message);
+        Assert.Contains("GetQueryById@1", error.Message);
+        Assert.IsType<RuntimeAggregationLimitExceededException>(error.InnerException);
     }
 }

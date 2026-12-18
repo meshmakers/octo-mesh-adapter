@@ -54,7 +54,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
               - type: GetRtEntitiesByType@1
                 ckTypeId: {F.ControlType}
                 targetPath: $.controls
-            """, output => output.Should().Contain("control-1"), expectedWouldRefuse: 2);
+            """, output => output.Should().Contain("control-1"));
 
     [Fact]
     public async Task GetRtEntitiesByType_NonUniqueSortKey_ReturnsEveryEntityExactlyOnceAcrossPages()
@@ -71,7 +71,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
                 targetPath: $.controls
             """;
 
-        var paged = await AssertPagedSilentAsync("GetRtEntitiesByType@1", F.ControlType, yaml, expectedWouldRefuse: 2);
+        var paged = await AssertPagedSilentAsync("GetRtEntitiesByType@1", F.ControlType, yaml);
 
         var rtIds = JsonNode.Parse(paged)!["controls"]!["Items"]!.AsArray()
             .Select(i => i!["RtId"]!.GetValue<string>()).ToList();
@@ -102,7 +102,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
               - type: GetQueryById@1
                 queryRtId: '{queryRtId}'
                 targetPath: $.result
-            """, output => output.Should().Contain("control-1"), expectedWouldRefuse: 2);
+            """, output => output.Should().Contain("control-1"));
     }
 
     [Fact]
@@ -301,7 +301,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     ///     count), the node logs none of 41001, 41003, 41004 and 41005, counts nothing, simulates every anchor and
     ///     returns the reference output. Positive controls in the same settings show the guard is live: in Warn an
     ///     unbounded node (ImportDataPointMappings@1) logs 41001; in Enforce a node read with a take above MaxResultTake
-    ///     (GetRtEntitiesByType@1 with take 5) is refused with 41004 (a read without take would only be capped to
+    ///     (GetRtEntitiesByType@1 with take 5) is refused with 41004 (a read without take would fail only above
     ///     DefaultTake, 41003).
     /// </summary>
     [Theory]
@@ -399,6 +399,151 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
             fixture.GuardOptions.DefaultTake = null;
             fixture.GuardOptions.MaxResultTake = null;
         }
+    }
+
+    // ------------------------------------------------------------------------------- AB#11347, AB#11348, AB#11308
+
+    /// <summary>
+    ///     AB#11347: without take the result is complete at the limit, and one entity above it the node fails with
+    ///     <c>RUNTIME_READ_LIMIT_EXCEEDED</c> and event 41003. AB#11348: in Warn the same limits change nothing, and the
+    ///     read that would fail is named with pipeline and hits.
+    /// </summary>
+    [Theory]
+    [InlineData("GetRtEntitiesByType@1")]
+    [InlineData("GetQueryById@1")]
+    [InlineData("GetAssociationTargets@1")]
+    public async Task WithoutTake_CompleteAtTheLimit_FailsAboveIt_AndWarnOnlyReports(string nodeType)
+    {
+        var yaml = await PipelineWithoutTakeAsync(nodeType);
+        int[] caseEvents = [41003, 41004, WouldRefuseReadEvent, 41007, 41008];
+        try
+        {
+            SetGuard("Off", null, null);
+            var reference = await RunAsync(yaml, null);
+            var hits = CountItems(nodeType, reference);
+            hits.Should().BeGreaterThan(3, "the read needs more than one page of two");
+
+            // Exactly at the limit: complete, in both modes.
+            foreach (var mode in new[] { "Warn", "Enforce" })
+            {
+                SetGuard(mode, hits, hits + 10);
+                var atLimit = GuardLogCount();
+                var paged = CaseCount(nodeType, "paged");
+                (await RunAsync(yaml, null)).Should().Be(reference);
+                GuardEvents(atLimit, caseEvents).Should().BeEmpty($"the read is complete (mode {mode})");
+                CaseCount(nodeType, "paged").Should().Be(paged + 1);
+            }
+
+            // One above, Warn: the result is unchanged, the read is named once.
+            SetGuard("Warn", hits - 1, hits + 10);
+            var warnStart = GuardLogCount();
+            var wouldFail = CaseCount(nodeType, "would_fail");
+            (await RunAsync(yaml, null)).Should().Be(reference);
+            var warning = GuardEvents(warnStart, caseEvents).Should().ContainSingle().Subject;
+            warning.EventId.Id.Should().Be(41007);
+            warning.State["NodeType"].Should().Be(nodeType);
+            warning.State["PipelineId"].Should().Be(PipelineId.ToString());
+            warning.State["Hits"].Should().Be((long)hits);
+            warning.State["EnforceLimit"].Should().Be(hits - 1);
+            CaseCount(nodeType, "would_fail").Should().Be(wouldFail + 1);
+
+            // One above, Enforce: the node fails with the coded error.
+            SetGuard("Enforce", hits - 1, hits + 10);
+            var enforceStart = GuardLogCount();
+            var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(yaml, null));
+            error.ToString().Should().Contain("RUNTIME_READ_LIMIT_EXCEEDED").And.Contain(nodeType);
+            GuardEvents(enforceStart, caseEvents).Should().ContainSingle().Which.EventId.Id.Should().Be(41003);
+        }
+        finally
+        {
+            ResetGuard();
+        }
+    }
+
+    /// <summary>AB#11308: an aggregation above its entity bound fails in Enforce and is only reported in Warn.</summary>
+    [Fact]
+    public async Task GetQueryById_Aggregation_AboveTheBound_FailsInEnforce_AndIsUnchangedInWarn()
+    {
+        var yaml = $"""
+            transformations:
+              - type: GetQueryById@1
+                queryRtId: '{await fixture.CreateControlAggregationQueryAsync()}'
+                targetPath: $.result
+            """;
+        try
+        {
+            SetGuard("Off", null, null);
+            var reference = await RunAsync(yaml, null);
+
+            SetGuard("Enforce", null, null);
+            (await RunAsync(yaml, null)).Should().Be(reference, "the default bound is 10000 entities");
+
+            SetGuard("Warn", null, 1);
+            var start = GuardLogCount();
+            (await RunAsync(yaml, null)).Should().Be(reference);
+            var warning = GuardEvents(start, [41006]).Should().ContainSingle().Subject;
+            warning.State["NodeType"].Should().Be("GetQueryById@1");
+            warning.State["PipelineId"].Should().Be(PipelineId.ToString());
+
+            SetGuard("Enforce", null, 1);
+            var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(yaml, null));
+            error.ToString().Should().Contain("RUNTIME_READ_LIMIT_EXCEEDED").And.Contain("more than 1 entities");
+        }
+        finally
+        {
+            ResetGuard();
+        }
+    }
+
+    private void SetGuard(string mode, int? defaultTake, int? maxResultTake)
+    {
+        fixture.GuardOptions.Mode = mode;
+        fixture.GuardOptions.MaxTake = 2;
+        fixture.GuardOptions.DefaultTake = defaultTake;
+        fixture.GuardOptions.MaxResultTake = maxResultTake;
+    }
+
+    private void ResetGuard()
+    {
+        SetGuard("Warn", null, null);
+        fixture.GuardOptions.MaxTake = RuntimeReadGuardOptions.DefaultMaxTake;
+    }
+
+    private async Task<string> PipelineWithoutTakeAsync(string nodeType) => nodeType switch
+    {
+        "GetRtEntitiesByType@1" => $"""
+            transformations:
+              - type: GetRtEntitiesByType@1
+                ckTypeId: {F.ControlType}
+                targetPath: $.result
+            """,
+        "GetQueryById@1" => $"""
+            transformations:
+              - type: GetQueryById@1
+                queryRtId: '{await fixture.CreateControlQueryAsync()}'
+                targetPath: $.result
+            """,
+        _ => $"""
+            transformations:
+              - type: GetAssociationTargets@1
+                originRtId: '{await fixture.EnsureRelatedControlsAsync()}'
+                originCkTypeId: {F.ControlType}
+                targetCkTypeId: {F.ControlType}
+                associationRoleId: {F.RelatedRoleId}
+                graphDirection: Any
+                targetPath: $.result
+            """
+    };
+
+    private static int CountItems(string nodeType, string output)
+    {
+        var result = JsonNode.Parse(output)!["result"]!;
+        return nodeType switch
+        {
+            "GetRtEntitiesByType@1" => result["Items"]!.AsArray().Count,
+            "GetQueryById@1" => result["Rows"]!.AsArray().Count,
+            _ => result.AsArray().Single()!["Items"]!.AsArray().Count
+        };
     }
 
     private const string ImportDataPointMappingsYaml = """
@@ -623,13 +768,11 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     ///     <paramref name="pageSize" /> (so that the seeded data needs more than one page) the guard logs and counts
     ///     nothing, the result is the same, and the small limit emits the paged-read event (41101) with node type, CK
     ///     type and total. Returns the output of the paged run.
-    ///     A capped node read (GetRtEntitiesByType@1, GetQueryById@1) without take and without
-    ///     <c>DefaultTake</c> is one that <c>Enforce</c> would refuse, so in <c>Warn</c> it logs the dry-run warning
-    ///     41005 and counts <c>mode=would_refuse</c> once per execution: <paramref name="expectedWouldRefuse" /> is
-    ///     that number for the two runs (0 for nodes that are not capped and for reads with take).
+    ///     Without planned limits (no <c>DefaultTake</c>, no <c>MaxResultTake</c>) a read is never reported as one
+    ///     <c>Enforce</c> would refuse (AB#11348).
     /// </summary>
     private async Task<string> AssertPagedSilentAsync(string nodeType, string ckTypeId, string yaml,
-        Action<string>? checkOutput = null, int pageSize = 1, JsonObject? input = null, int expectedWouldRefuse = 0)
+        Action<string>? checkOutput = null, int pageSize = 1, JsonObject? input = null)
     {
         fixture.GuardOptions.Mode = "Warn";
         var start = GuardWarningCount();
@@ -650,10 +793,8 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
             GuardWarnings(start).Should().BeEmpty("every read of the node is bounded (AB#10354)");
             CountFor(nodeType).Should().Be(count);
             var dryRun = WouldRefuseWarnings(start);
-            dryRun.Should().HaveCount(expectedWouldRefuse, "one dry-run warning per execution and node");
-            dryRun.Should().OnlyContain(e => e.Level == LogLevel.Warning && Equals(e.State["NodeType"], nodeType));
-            (CountFor(nodeType, WouldRefuseMode) - wouldRefuseCount).Should().Be(expectedWouldRefuse,
-                "mode=would_refuse is counted with the dry-run warning");
+            dryRun.Should().BeEmpty("without planned limits a read is not judged (AB#11348)");
+            CountFor(nodeType, WouldRefuseMode).Should().Be(wouldRefuseCount);
             paged.Should().Be(singlePage, "paging does not change the result");
             var signal = PagedReadEvents(pagedStart).Should().ContainSingle().Subject;
             signal.Level.Should().Be(LogLevel.Information);
@@ -775,14 +916,21 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     ///     <paramref name="mode" /> all modes except the dry run <c>would_refuse</c> are summed, with it only
     ///     that mode. The first collection of a new series is 0 by design, so the second one is read.
     /// </summary>
-    private long CountFor(string nodeType, string? mode = null)
+    private long CountFor(string nodeType, string? mode = null) => Collect(MetricName, nodeType, "mode",
+        measured => mode is null ? measured != WouldRefuseMode : measured == mode);
+
+    /// <summary>The count of one case of <c>octo.engine.runtime_read.node_reads</c> for the node type (AB#11348).</summary>
+    private long CaseCount(string nodeType, string readCase) =>
+        Collect("octo.engine.runtime_read.node_reads", nodeType, "case", measured => measured == readCase);
+
+    private long Collect(string metric, string nodeType, string label, Func<string?, bool> matches)
     {
         var meterFactory = fixture.MeterFactory;
         long total = 0;
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, l) =>
         {
-            if (instrument.Name == MetricName && ReferenceEquals(instrument.Meter.Scope, meterFactory))
+            if (instrument.Name == metric && ReferenceEquals(instrument.Meter.Scope, meterFactory))
             {
                 l.EnableMeasurementEvents(instrument);
             }
@@ -790,21 +938,20 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
         listener.SetMeasurementEventCallback<long>((_, value, tags, _) =>
         {
             var nodeMatches = false;
-            string? measuredMode = null;
+            string? measured = null;
             foreach (var tag in tags)
             {
                 if (tag.Key == "node_type" && Equals(tag.Value, nodeType))
                 {
                     nodeMatches = true;
                 }
-                else if (tag.Key == "mode")
+                else if (tag.Key == label)
                 {
-                    measuredMode = tag.Value as string;
+                    measured = tag.Value as string;
                 }
             }
 
-            var modeMatches = mode is null ? measuredMode != WouldRefuseMode : measuredMode == mode;
-            if (nodeMatches && modeMatches)
+            if (nodeMatches && matches(measured))
             {
                 total += value;
             }

@@ -2,7 +2,13 @@ using Microsoft.Extensions.Logging;
 
 namespace MeshAdapter.Sdk.Tests.Helpers;
 
-public sealed record RecordedLogEntry(string Category, LogLevel Level, string Message, Exception? Exception);
+public sealed record RecordedLogEntry(string Category, LogLevel Level, string Message, Exception? Exception)
+{
+    public EventId EventId { get; init; }
+
+    /// <summary>The structured properties of the entry.</summary>
+    public IReadOnlyList<KeyValuePair<string, object?>> Properties { get; init; } = [];
+}
 
 public sealed class RecordingLoggerProvider : ILoggerProvider
 {
@@ -44,7 +50,11 @@ public sealed class RecordingLoggerProvider : ILoggerProvider
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
-            owner.Add(new RecordedLogEntry(category, logLevel, formatter(state, exception), exception));
+            owner.Add(new RecordedLogEntry(category, logLevel, formatter(state, exception), exception)
+            {
+                EventId = eventId,
+                Properties = (state as IEnumerable<KeyValuePair<string, object?>>)?.ToList() ?? []
+            });
         }
     }
 }

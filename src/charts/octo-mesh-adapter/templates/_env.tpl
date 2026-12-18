@@ -396,7 +396,7 @@
 {{/*
   AB#9824 — runtime read guard of the pipeline nodes: Warn logs and counts unbounded
   runtime-entity reads (no take or take above maxTake), Off does nothing. Without the caps
-  of AB#8911 (below) it never changes a read; Enforce (AB#8911) refuses a capped node read
+  of AB#8911 (below) it never changes a read; Enforce (AB#8911) limits or refuses a node read
   above its limit. Always rendered so the mode is readable in `kubectl describe pod`.
   The communication operator passes the cluster's mode as the lower bound runtimeReadGuard.minimumMode
   with --set, which no values file overrides; the adapter runs the higher of mode and bound
@@ -415,9 +415,9 @@
 - name: OCTO_RUNTIMEREADGUARD__MAXTAKE
   value: {{ include "octo-mesh.runtimeReadGuardNumber" (list "maxTake" $readGuardMaxTake) | quote }}
 {{- /*
-  AB#8911 - the read cap of the node reads with a take (GetRtEntitiesByType@1, GetQueryById@1 simple queries; not
-  GetRtEntitiesByWellKnownName@1): defaultTake (take of a read without take) and maxResultTake (largest take of a
-  node read; Warn cuts, Enforce refuses with RUNTIME_READ_UNBOUNDED). Rendered only when set, so an adapter without
+  AB#8911, AB#11347 - the limits of the node reads (GetRtEntitiesByType@1, GetQueryById@1, GetAssociationTargets@1; not
+  GetRtEntitiesByWellKnownName@1): defaultTake (most entities of a read without take) and maxResultTake (largest take of
+  a node read). Warn only judges, Enforce fails or refuses, nothing is cut. Rendered only when set, so an adapter without
   them keeps every result; anything that is not a whole number from 1 to 2147483647 fails the render (also
   a fractional value and a value above Int32).
 */}}

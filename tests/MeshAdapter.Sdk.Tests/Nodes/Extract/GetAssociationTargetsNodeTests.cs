@@ -15,6 +15,7 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.MeshAdapter;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Extract;
+using Meshmakers.Octo.Runtime.Engine.MongoDb.RuntimeQueries;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace MeshAdapter.Sdk.Tests.Nodes.Extract;
@@ -366,5 +367,133 @@ public class GetAssociationTargetsNodeTests : SessionNodeTestBase
         var nodeContext = rootNodeContext.RegisterChildNode(nodeName, 0, config!, dataContext);
         var next = A.Fake<NodeDelegate>();
         return (nodeContext, next);
+    }
+
+    // ---- AB#11347: the limit per origin ---------------------------------------------------------------------------
+
+    private static List<RtEntity> TargetEntities(int count, int offset) => Enumerable.Range(offset, count)
+        .Select(i => new RtEntity(TestTargetCkTypeId, new OctoObjectId(i.ToString("x24")))).ToList();
+
+    /// <summary>Runs the node on origins a1, a2, ... with the given inbound and outbound target counts.</summary>
+    private async Task<(JsonArray? Groups, List<(int? Skip, int? Take)> Reads)> RunWithLimitAsync(
+        RuntimeReadGuardOptions options, (int Inbound, int Outbound)[] origins, GraphDirectionsDto direction)
+    {
+        var ids = origins.Select((_, i) => new OctoObjectId((0xa1 + i).ToString("x24"))).ToArray();
+        var reads = new List<(int? Skip, int? Take)>();
+        A.CallTo(() => TenantRepository.GetRtAssociationTargetsAsync(Session, A<IEnumerable<OctoObjectId>>._,
+                A<RtCkId<CkTypeId>>._, A<RtCkId<CkAssociationRoleId>>._, A<RtCkId<CkTypeId>>._,
+                A<GraphDirections>._, A<IReadOnlyList<OctoObjectId>?>._, A<RtEntityQueryOptions>._, A<int?>._,
+                A<int?>._))
+            .ReturnsLazily(call =>
+            {
+                var skip = call.Arguments.Get<int?>(8);
+                var take = call.Arguments.Get<int?>(9);
+                reads.Add((skip, take));
+                var result = new FakeMultipleOriginResultSet();
+                foreach (var origin in call.Arguments.Get<IEnumerable<OctoObjectId>>(1)!)
+                {
+                    var counts = origins[Array.IndexOf(ids, origin)];
+                    var targets = call.Arguments.Get<GraphDirections>(5) == GraphDirections.Inbound
+                        ? TargetEntities(counts.Inbound, 10_000)
+                        : TargetEntities(counts.Outbound, 20_000);
+                    if (targets.Count > 0)
+                    {
+                        // The engine's total also counts edges to archived targets: it must not decide.
+                        result.Add(new RtEntityId(TestOriginCkTypeId, origin), new ResultSet<RtEntity>(
+                            targets.Skip(skip ?? 0).Take(take ?? int.MaxValue).ToList(), targets.Count + 7, null, null));
+                    }
+                }
+
+                return Task.FromResult<IMultipleOriginResultSet<RtEntity>>(result);
+            });
+
+        using var doc = JsonDocument.Parse(
+            $$"""{ "items": [ {{string.Join(",", ids.Select(i => $$"""{ "rtId": "{{i}}" }"""))}} ] }""");
+        using var dataContext = new DataContextImpl(doc.RootElement);
+        var (nodeContext, next) = PrepareNode(dataContext, new GetAssociationTargetsNodeConfiguration
+        {
+            OriginRtIdPath = "$.items[*].rtId",
+            OriginCkTypeId = TestOriginCkTypeId,
+            TargetCkTypeId = TestTargetCkTypeId,
+            AssociationRoleId = TestAssociationRoleId,
+            GraphDirection = direction,
+            TargetPath = "$.result"
+        }, "GetAssociationTargets");
+        using var cap = new ReadCapPaging(options, options.MaxTake);
+        await new GetAssociationTargetsNode(next, EtlContext, CkCache, cap.Paging)
+            .ProcessObjectAsync(dataContext, nodeContext);
+        return (dataContext.Get<JsonArray>("$.result"), reads);
+    }
+
+    [Theory]
+    // first origin, second origin, DefaultTake, MaxResultTake, complete
+    [InlineData(5, 24, 25, 50, true)]
+    [InlineData(5, 25, 25, 50, true)]
+    [InlineData(5, 26, 25, 50, false)]
+    [InlineData(20, 20, 25, 50, true)] // per origin, not the sum
+    [InlineData(5, 50, null, 50, true)] // no default: the maximum, never a refusal
+    [InlineData(5, 51, null, 50, false)]
+    [InlineData(5, 10, null, null, true)] // neither: MaxTake
+    [InlineData(5, 11, null, null, false)]
+    [InlineData(1, 3, 3, 50, true)] // a limit below the page size
+    [InlineData(1, 4, 3, 50, false)]
+    public async Task Enforce_IsCompleteUpToTheLimitPerOrigin_AndFailsAboveIt(int first, int second, int? defaultTake,
+        int? maxResultTake, bool complete)
+    {
+        var options = new RuntimeReadGuardOptions
+        {
+            Mode = "Enforce", MaxTake = 10, DefaultTake = defaultTake, MaxResultTake = maxResultTake
+        };
+
+        if (complete)
+        {
+            var (groups, _) = await RunWithLimitAsync(options, [(0, first), (0, second)], GraphDirectionsDto.Outbound);
+            Assert.Equal([first, second], groups!.Select(g => g!["Items"]!.AsArray().Count));
+            return;
+        }
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() =>
+            RunWithLimitAsync(options, [(0, first), (0, second)], GraphDirectionsDto.Outbound));
+        Assert.StartsWith("RUNTIME_READ_LIMIT_EXCEEDED:", error.Message);
+        Assert.Contains("GetAssociationTargets@1", error.Message);
+        Assert.Contains("0000000000000000000000a2", error.Message);
+    }
+
+    [Theory]
+    [InlineData(12, 13, true)]
+    [InlineData(13, 13, false)] // each direction within the limit, the origin above it
+    [InlineData(26, 0, false)]
+    [InlineData(0, 26, false)]
+    public async Task Enforce_DirectionAny_TheLimitHoldsForBothDirectionsTogether(int inbound, int outbound,
+        bool complete)
+    {
+        var options = new RuntimeReadGuardOptions { Mode = "Enforce", MaxTake = 10, DefaultTake = 25, MaxResultTake = 50 };
+
+        if (complete)
+        {
+            var (groups, _) = await RunWithLimitAsync(options, [(inbound, outbound)], GraphDirectionsDto.Any);
+            Assert.Equal(inbound + outbound, Assert.Single(groups!)!["Items"]!.AsArray().Count);
+            return;
+        }
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() =>
+            RunWithLimitAsync(options, [(inbound, outbound)], GraphDirectionsDto.Any));
+        Assert.StartsWith("RUNTIME_READ_LIMIT_EXCEEDED:", error.Message);
+    }
+
+    [Theory]
+    [InlineData("Warn", 3, 5)]
+    [InlineData("Warn", null, null)]
+    [InlineData("Off", 3, 5)]
+    public async Task WarnAndOff_WithAndWithoutLimits_ReturnEveryTarget(string mode, int? defaultTake,
+        int? maxResultTake)
+    {
+        var (groups, reads) = await RunWithLimitAsync(new RuntimeReadGuardOptions
+        {
+            Mode = mode, MaxTake = 10, DefaultTake = defaultTake, MaxResultTake = maxResultTake
+        }, [(0, 2), (0, 60)], GraphDirectionsDto.Outbound);
+
+        Assert.Equal([2, 60], groups!.Select(g => g!["Items"]!.AsArray().Count));
+        Assert.All(reads, r => Assert.Equal(10, r.Take));
     }
 }

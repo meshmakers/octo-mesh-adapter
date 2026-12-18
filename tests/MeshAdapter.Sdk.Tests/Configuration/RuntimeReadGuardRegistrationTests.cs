@@ -82,10 +82,10 @@ public class RuntimeReadGuardRegistrationTests
         var paging = provider.GetRequiredService<RtReadPaging>();
 
         Assert.Equal(RuntimeReadGuardOptions.DefaultMaxTake, paging.PageSize);
-        var refused = Assert.Throws<RuntimeReadUnboundedException>(() => paging.ApplyCap(null, Signal));
+        var refused = Assert.Throws<RuntimeReadUnboundedException>(() => paging.Decide(null, Signal));
         Assert.Equal(400, refused.Limit);
-        Assert.Throws<RuntimeReadUnboundedException>(() => paging.ApplyCap(401, Signal));
-        Assert.Equal(400, paging.ApplyCap(400, Signal));
+        Assert.Throws<RuntimeReadUnboundedException>(() => paging.Decide(401, Signal));
+        Assert.Equal(400, paging.Decide(400, Signal)!.Take);
     }
 
     [Fact]
@@ -99,8 +99,8 @@ public class RuntimeReadGuardRegistrationTests
         var paging = provider.GetRequiredService<RtReadPaging>();
 
         Assert.Equal(RuntimeReadGuardOptions.DefaultMaxTake, paging.PageSize);
-        Assert.Null(paging.ApplyCap(null, Signal));
-        Assert.Equal(5000, paging.ApplyCap(5000, Signal));
+        Assert.Null(paging.Decide(null, Signal)!.Take);
+        Assert.Equal(5000, paging.Decide(5000, Signal)!.Take);
     }
 
     [Fact]
@@ -142,7 +142,7 @@ public class RuntimeReadGuardRegistrationTests
         });
         var paging = provider.GetRequiredService<RtReadPaging>();
 
-        Assert.Equal(1000, paging.ApplyCap(null, Signal));
-        Assert.Throws<RuntimeReadUnboundedException>(() => paging.ApplyCap(2000, Signal));
+        Assert.Equal(1000, paging.Decide(null, Signal)!.Limit);
+        Assert.Throws<RuntimeReadUnboundedException>(() => paging.Decide(2000, Signal));
     }
 }

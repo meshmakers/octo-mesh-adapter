@@ -345,11 +345,15 @@ public class GetRtEntitiesByTypeNodeTests : SessionNodeTestBase
 
     // ---- The read cap wired into the node ---------------------------------------------------------------
 
-    private async Task<IResultSet<RtEntity>?> RunWithCapAsync(RuntimeReadGuardOptions options, int? take)
+    private async Task<IResultSet<RtEntity>?> RunWithCapAsync(RuntimeReadGuardOptions options, int? take,
+        int? skip = null)
     {
         using var cap = new ReadCapPaging(options);
         var (dataContext, nodeContext, next) = PrepareTest<GetRtEntitiesByTypeNodeConfiguration>(
-            new GetRtEntitiesByTypeNodeConfiguration { CkTypeId = TestCkTypeId, TargetPath = "$.result", Take = take });
+            new GetRtEntitiesByTypeNodeConfiguration
+            {
+                CkTypeId = TestCkTypeId, TargetPath = "$.result", Take = take, Skip = skip
+            });
         IResultSet<RtEntity>? result = null;
         A.CallTo(() => dataContext.Set("$.result", A<IResultSet<RtEntity>?>._, A<DocumentModes>._,
                 A<ValueKinds>._, A<TargetValueWriteModes>._))
@@ -361,16 +365,57 @@ public class GetRtEntitiesByTypeNodeTests : SessionNodeTestBase
         return result;
     }
 
-    [Fact]
-    public async Task Cap_Enforce_DefaultTakeAboveMaxTake_AnOmittedTakeReadsAtMostMaxTake()
+    // AB#11347: without take the result is complete up to the limit, and the node fails above it. Never a part.
+    [Theory]
+    // entities, skip, DefaultTake, MaxResultTake, complete
+    [InlineData(1499, null, 1500, 5000, true)]
+    [InlineData(1500, null, 1500, 5000, true)]
+    [InlineData(1501, null, 1500, 5000, false)]
+    [InlineData(5000, null, 1500, 5000, false)]
+    [InlineData(1510, 10, 1500, 5000, true)]
+    [InlineData(1511, 10, 1500, 5000, false)]
+    [InlineData(1000, null, 2000, null, true)] // the default is bounded by MaxTake
+    [InlineData(1001, null, 2000, null, false)]
+    [InlineData(3, null, 3, 5000, true)] // a limit below the page size
+    [InlineData(4, null, 3, 5000, false)]
+    public async Task Enforce_WithoutTake_IsCompleteUpToTheLimit_AndFailsAboveIt(int entities, int? skip,
+        int defaultTake, int? maxResultTake, bool complete)
     {
-        var calls = GivenTypeWithEntities(2500);
+        var calls = GivenTypeWithEntities(entities);
+        var options = new RuntimeReadGuardOptions
+        {
+            Mode = "Enforce", MaxTake = 1000, DefaultTake = defaultTake, MaxResultTake = maxResultTake
+        };
+
+        if (complete)
+        {
+            var result = await RunWithCapAsync(options, null, skip);
+            Assert.Equal(entities - (skip ?? 0), result!.Items.Count());
+        }
+        else
+        {
+            var error = await Assert.ThrowsAnyAsync<Exception>(() => RunWithCapAsync(options, null, skip));
+            Assert.StartsWith("RUNTIME_READ_LIMIT_EXCEEDED:", error.Message);
+            Assert.Contains("GetRtEntitiesByType@1", error.Message);
+            Assert.Contains(TestCkTypeId.ToString(), error.Message);
+            Assert.Single(calls); // the total of the first page decides
+        }
+
+        Assert.All(calls, c => Assert.True(c.Take is > 0 and <= 1000));
+    }
+
+    [Theory]
+    [InlineData("Enforce", 5)]
+    [InlineData("Enforce", 1200)]
+    [InlineData("Warn", 1200)]
+    public async Task ATakeOfTheAuthor_ReturnsAtMostThatMany_AlsoWhenMoreMatch(string mode, int take)
+    {
+        GivenTypeWithEntities(2500);
 
         var result = await RunWithCapAsync(
-            new RuntimeReadGuardOptions { Mode = "Enforce", MaxTake = 1000, DefaultTake = 2000 }, null);
+            new RuntimeReadGuardOptions { Mode = mode, DefaultTake = 1000, MaxResultTake = 1200 }, take);
 
-        Assert.Equal(1000, result!.Items.Count());
-        Assert.Equal([((int?)null, (int?)1000)], calls);
+        Assert.Equal(take, result!.Items.Count());
     }
 
     [Theory]
@@ -388,15 +433,20 @@ public class GetRtEntitiesByTypeNodeTests : SessionNodeTestBase
         Assert.Equal(1000, error.Limit);
     }
 
-    [Fact]
-    public async Task Cap_Warn_TakeAboveMaxResultTake_IsCut()
+    [Theory]
+    [InlineData(null, 300, 400)]
+    [InlineData(2400, 300, 400)]
+    [InlineData(null, null, 400)]
+    [InlineData(null, 300, null)]
+    public async Task Warn_WithPlannedLimits_ChangesNoResult(int? take, int? defaultTake, int? maxResultTake)
     {
-        var calls = GivenTypeWithEntities(2500);
+        GivenTypeWithEntities(2500);
 
-        var result = await RunWithCapAsync(new RuntimeReadGuardOptions { MaxResultTake = 300 }, 5000);
+        var result = await RunWithCapAsync(
+            new RuntimeReadGuardOptions { DefaultTake = defaultTake, MaxResultTake = maxResultTake }, take);
 
-        Assert.Equal(300, result!.Items.Count());
-        Assert.Equal(300, calls.Sum(c => c.Take));
+        Assert.Equal(Enumerable.Range(1, take ?? 2500).Select(i => new OctoObjectId(i.ToString("x24"))),
+            result!.Items.Select(e => e.RtId));
     }
 
     [Fact]

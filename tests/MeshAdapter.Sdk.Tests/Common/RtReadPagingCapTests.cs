@@ -167,6 +167,44 @@ public sealed class RtReadPagingCapTests : IDisposable
         Assert.Equal(take, result.Items.Count());
     }
 
+    /// <summary>
+    ///     Adapters of two versions run side by side on the same settings. An adapter compiled before AB#11347 takes
+    ///     <c>decision.Take</c> for <c>Capped</c>, fails for <c>Refused</c> and otherwise keeps its take. On this engine
+    ///     and in Warn it returns what the current adapter returns, whatever the planned limits are. (With its own older
+    ///     engine package it still cuts once a limit is set; that is why the limits wait for the last adapter.)
+    /// </summary>
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData(null, 3, 9)]
+    [InlineData(null, 3, null)]
+    [InlineData(null, null, 3)]
+    [InlineData(10, 3, 5)]
+    [InlineData(4, 3, 5)]
+    public async Task Warn_AnOlderAdapterAndThisOne_ReadTheSame_OnTheSameSettings(int? take, int? defaultTake,
+        int? maxResultTake)
+    {
+        _options.DefaultTake = defaultTake;
+        _options.MaxResultTake = maxResultTake;
+        var all = Entities(12);
+        var expected = all.Take(take ?? int.MaxValue).Select(e => e.RtId).ToList();
+
+        var current = await Paging(2).ReadAsync(null, take, RtEntityQueryOptions.Create(), Engine(all, []), Signal);
+
+        var decision = RuntimeReadCapPolicy.Create(() => _options, NullLogger.Instance, _meters)
+            .Apply(Signal.TenantId, Signal.CkTypeId, Signal.NodeType, Signal.NodePath, take);
+        var olderTake = decision.Outcome switch
+        {
+            RuntimeReadCapOutcome.Refused => throw new InvalidOperationException("refused in Warn"),
+            RuntimeReadCapOutcome.Capped => decision.Take,
+            _ => take
+        };
+        var older = await new RtReadPaging(() => 2, NullLogger.Instance).ReadAsync(null, olderTake,
+            RtEntityQueryOptions.Create(), Engine(all, []), Signal);
+
+        Assert.Equal(expected, current.Items.Select(e => e.RtId));
+        Assert.Equal(expected, older.Items.Select(e => e.RtId));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData(8)]

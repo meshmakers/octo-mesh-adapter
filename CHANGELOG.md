@@ -14,7 +14,7 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   The nodes that must stay complete (AB#11213, AB#11215, AB#11254, `GetRtEntitiesByWellKnownName@1`) are never limited.
 - AB#11348: in `Warn` `defaultTake` / `maxResultTake` are the planned limits and change no result. The log names the reads
   that would fail (41007) or be refused (41005) with pipeline, node and hits, says when no limits are configured (41008),
-  and proves that a node ran within them (41009). 41101 names the pipeline too. Set the limits on a cluster in `Warn` only
+  and proves that a node ran within them (41009); 41008 and 41009 are bounded per process and hour (41010). 41101 names the pipeline too. Set the limits on a cluster in `Warn` only
   when all its mesh and EDA adapters have this version: older ones cut.
 - AB#11308: an aggregation query of `GetQueryById@1` above its bound (`maxResultTake`, unset 10000 entities; 1000 groups)
   fails in `Enforce` with `RUNTIME_READ_LIMIT_EXCEEDED`; in `Warn` it is unchanged and reported (41006).

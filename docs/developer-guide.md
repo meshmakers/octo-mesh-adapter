@@ -2682,9 +2682,18 @@ the recommended page size).
 
 In `Warn` the limits are the planned ones and change no result. Each read is reported when its hits are known: 41007
 (would fail), 41005 (would be refused), 41008 (limits are not configured), 41009 (within the limits, once per pipeline
-node and hour: the proof that the node ran), and the counter `octo.engine.runtime_read.node_reads` with the label
+node and hour: the proof that the node ran; at most 5000 lines of 41008 and 41009 per process and hour, 41010 says when
+that is reached), and the counter `octo.engine.runtime_read.node_reads` with the label
 `case`. **Set the limits on a cluster in `Warn` only when every mesh and EDA adapter there has AB#11347: older versions
 cut results as soon as a limit is set, also in `Warn`.** Adapters with and without it can run side by side.
+
+How to read the signals before a switch to `Enforce`:
+
+- A missing 41009 does not prove that a pipeline did not run. Aggregation queries of `GetQueryById@1` within their bound and
+  the reads that are not judged (below) never log it: check the pipeline execution for them.
+- The counter counts a node once per execution and case, not once per read in a loop.
+- In a loop `Hits` of 41007 is the first overrun of the execution, not the largest. Do not size `DefaultTake` from it.
+- Two nodes of the same type in one sequence share `NodePath`; a 41009 of one is no proof for the other.
 
 Not judged, always complete: `GetRtEntitiesByWellKnownName@1` (its read is bounded by the names it resolves, and an
 incomplete result would turn existing names into insert operations, `RtReadPaging.ReadAsync(applyCap: false)`), interface

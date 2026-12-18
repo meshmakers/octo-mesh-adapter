@@ -417,8 +417,8 @@
 {{- /*
   AB#8911, AB#11347 - the limits of the node reads (GetRtEntitiesByType@1, GetQueryById@1, GetAssociationTargets@1; not
   GetRtEntitiesByWellKnownName@1): defaultTake (most entities of a read without take) and maxResultTake (largest take of
-  a node read). Warn only judges, Enforce fails or refuses, nothing is cut. Rendered only when set, so an adapter without
-  them keeps every result; anything that is not a whole number from 1 to 2147483647 fails the render (also
+  a node read). Warn only judges, Enforce fails or refuses, nothing is cut. Rendered only when set; an adapter without
+  them keeps every result in Off and Warn (Enforce: see values.yaml); anything that is not a whole number from 1 to 2147483647 fails the render (also
   a fractional value and a value above Int32).
 */}}
 {{- range $key, $env := dict "defaultTake" "OCTO_RUNTIMEREADGUARD__DEFAULTTAKE" "maxResultTake" "OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE" }}

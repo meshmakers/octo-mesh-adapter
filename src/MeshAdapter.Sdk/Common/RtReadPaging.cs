@@ -47,7 +47,8 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Common;
 ///         A host that configures mode <c>Enforce</c> but did not register the policy
 ///         (<c>AddRuntimeReadGuard</c>) gets no silent read without limit: a node read without take or with a take above
 ///         the page size is refused with <see cref="RuntimeReadUnboundedException" /> and one error (event
-///         <see cref="CapPolicyMissingEvent" />) is logged; a configured cap in <c>Warn</c> without the policy is logged
+///         <see cref="CapPolicyMissingEvent" />) is logged. Exception: association targets have no take and are read
+///         complete without a limit there. A configured cap in <c>Warn</c> without the policy is logged
 ///         once as a warning. A section that cannot be bound never fails a read through the page size: the page size
 ///         is then the default 1000, as the guard's.
 ///     </para>

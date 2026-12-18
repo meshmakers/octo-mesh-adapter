@@ -495,6 +495,59 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
         }
     }
 
+    /// <summary>
+    ///     AB#11308: a grouping aggregation is complete at its group bound; one above it fails in Enforce and is only
+    ///     reported in Warn.
+    /// </summary>
+    [Fact]
+    public async Task GetQueryById_Grouping_CompleteAtTheGroupBound_FailsAboveItInEnforce_AndIsUnchangedInWarn()
+    {
+        var yaml = $"""
+            transformations:
+              - type: GetQueryById@1
+                queryRtId: '{await fixture.CreateControlGroupingQueryAsync()}'
+                targetPath: $.result
+            """;
+
+        // The query has no sort order, so the order of the groups is not part of the result.
+        async Task<List<string>> GroupsAsync() =>
+            JsonNode.Parse(await RunAsync(yaml, null))!["result"]!["Rows"]!.AsArray()
+                .Select(row => row!.ToJsonString()).Order(StringComparer.Ordinal).ToList();
+
+        try
+        {
+            SetGuard("Off", null, null);
+            var reference = await GroupsAsync();
+            reference.Count.Should().BeGreaterThan(1, "one below the number of groups must still be a valid bound");
+
+            foreach (var mode in new[] { "Warn", "Enforce" })
+            {
+                SetGuard(mode, null, null);
+                fixture.GuardOptions.MaxGroups = reference.Count;
+                var atLimit = GuardLogCount();
+                (await GroupsAsync()).Should().Equal(reference);
+                GuardEvents(atLimit, [41006]).Should().BeEmpty($"the result is complete (mode {mode})");
+            }
+
+            SetGuard("Warn", null, null);
+            fixture.GuardOptions.MaxGroups = reference.Count - 1;
+            var start = GuardLogCount();
+            (await GroupsAsync()).Should().Equal(reference);
+            var warning = GuardEvents(start, [41006]).Should().ContainSingle().Subject;
+            warning.State["NodeType"].Should().Be("GetQueryById@1");
+            warning.State["PipelineId"].Should().Be(PipelineId.ToString());
+
+            SetGuard("Enforce", null, null);
+            var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(yaml, null));
+            error.ToString().Should().Contain("RUNTIME_READ_LIMIT_EXCEEDED")
+                .And.Contain($"more than {reference.Count - 1} groups");
+        }
+        finally
+        {
+            ResetGuard();
+        }
+    }
+
     private void SetGuard(string mode, int? defaultTake, int? maxResultTake)
     {
         fixture.GuardOptions.Mode = mode;
@@ -507,6 +560,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     {
         SetGuard("Warn", null, null);
         fixture.GuardOptions.MaxTake = RuntimeReadGuardOptions.DefaultMaxTake;
+        fixture.GuardOptions.MaxGroups = RuntimeReadGuardOptions.DefaultMaxGroups;
     }
 
     private async Task<string> PipelineWithoutTakeAsync(string nodeType) => nodeType switch

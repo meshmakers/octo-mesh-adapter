@@ -2638,8 +2638,9 @@ A pipeline runs with system rights and reads the repository directly, so the Gra
 |----------|------|---------|-------------|
 | `Mode` | text | `Warn` | `Off`, `Warn` or `Enforce` (`Enforce`: a judged node read without `take` is complete up to `DefaultTake` and fails above it with `RUNTIME_READ_LIMIT_EXCEEDED`; without `DefaultTake`, or with a `take` above `MaxResultTake` - else above `MaxTake` - it is refused with `RUNTIME_READ_UNBOUNDED`; every other read is reported as in `Warn`). `Warn`: a node that reads runtime entities without `take` or with a `take` above `MaxTake` logs one warning (event 41001, "Unbounded runtime-entity read") per execution and node and counts `octo.engine.runtime_read.unbounded` (labels `tenant`, `ck_type`, `node_type`, `mode`). `Off` logs and counts nothing. Any other value is logged once (event 41002) and treated as `Warn`. No mode ever cuts a result (env `OCTO_RUNTIMEREADGUARD__MODE`) |
 | `MaxTake` | int | `1000` | Largest `take` that counts as bounded; `int.MaxValue` is unbounded (env `OCTO_RUNTIMEREADGUARD__MAXTAKE`); helm fails the render for a `runtimeReadGuard.maxTake` that is not a whole number from 1 to 2147483647 (Also a fractional value, one above Int32 or a text with a leading zero) |
-| `DefaultTake` | int | unset | Most entities a judged node read without `take` may match. `Enforce`: complete up to it, the node fails above it. `Warn`: the planned limit, results are unchanged and only judged against it (AB#11348). Env `OCTO_RUNTIMEREADGUARD__DEFAULTTAKE`, rendered only when set. Never above the effective maximum (`MaxResultTake`, else `MaxTake`); a larger value is logged at startup (warning 41002) |
+| `DefaultTake` | int | unset | Most entities a judged node read without `take` may match. `Enforce`: complete up to it, the node fails above it. `Warn`: the planned limit, results are unchanged and only judged against it (AB#11348). Env `OCTO_RUNTIMEREADGUARD__DEFAULTTAKE`, rendered only when set. Never above the effective maximum (`MaxResultTake`, else `MaxTake`); a larger value is logged at startup (warning 41002), except in `Warn` without `MaxResultTake`: there the reads are judged at `MaxTake` without that warning, so set both |
 | `MaxResultTake` | int | unset | Largest `take` of a judged node read; a higher one is refused in `Enforce` and only reported in `Warn`. Under `targetTenants` the limits apply per tenant. Also the entity bound of aggregation queries (unset: 10000, AB#11308). Not `MaxTake`, which stays the guard's bound and the page size (env `OCTO_RUNTIMEREADGUARD__MAXRESULTTAKE`, rendered only when set) |
+| `MaxGroups` | int | `1000` | Most groups a grouping query of `GetQueryById@1` may yield; `Enforce`: above it the node fails with `RUNTIME_READ_LIMIT_EXCEEDED`, `Warn`: unchanged and reported (41006). Below 1 = default (env `OCTO_RUNTIMEREADGUARD__MAXGROUPS`; the chart does not render it) |
 
 **Cluster mode and lower bound.** The communication operator projects the cluster's mode
 (`operator.runtimeReadGuardMode`) as `runtimeReadGuard.mode` and the caps as `runtimeReadGuard.defaultTake` /
@@ -2659,7 +2660,8 @@ adapter keeps running; in `Off`/`Warn` the guard runs as `Warn` and the reads st
 page size 1000 instead of failing every node read (before, an unbindable section failed every paged node read,
 also in `Warn`). A host that configures `Enforce` without registering the read cap (`AddRuntimeReadGuard`) refuses node
 reads without take or above the page size (`RUNTIME_READ_UNBOUNDED`, error event 41102
-`MeshAdapter.RuntimeReadCapPolicyMissing`, once); configured caps in `Warn` without the policy log 41102 once as a
+`MeshAdapter.RuntimeReadCapPolicyMissing`, once); `GetAssociationTargets@1` has no `take` and is read complete without a
+limit there. Configured caps in `Warn` without the policy log 41102 once as a
 warning. Details: `octo-construction-kit-engine-mongodb/docs/runtime-read-guard.md`.
 
 **Limits of node reads (AB#8911, AB#11347).** A node read is complete or it fails; it is never cut. A `take` set by the

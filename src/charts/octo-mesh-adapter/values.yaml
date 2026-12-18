@@ -140,7 +140,8 @@ serviceTokenEnforcement: "Enforce"
 runtimeReadGuard:
   # Off | Warn | Enforce. Enforce: a node read without take is complete up to defaultTake and fails above it
   # (RUNTIME_READ_LIMIT_EXCEEDED); without defaultTake, or with a take above maxResultTake, else above maxTake, it is
-  # refused (RUNTIME_READ_UNBOUNDED). A result is never cut. Any other value fails
+  # refused (RUNTIME_READ_UNBOUNDED). GetAssociationTargets@1 has no take and is never refused: without defaultTake its
+  # limit is maxResultTake, else maxTake. A result is never cut. Any other value fails
   # the render (letter case is free, the canonical spelling is rendered).
   mode: "Warn"
   # Lower bound of the mode, set by the communication operator with --set from the cluster's mode
@@ -156,7 +157,8 @@ runtimeReadGuard:
   # default. In Warn they are the planned limits: no result changes, the log names the reads that would fail (41007) or
   # be refused (41005). Set them in Warn only when every mesh and EDA adapter of the cluster has AB#11347: older
   # versions cut results as soon as a limit is set. Order: limits in Warn, then Enforce.
-  # defaultTake: the most entities a node read without take may match; above it the node fails in Enforce.
+  # defaultTake: the most entities a node read without take may match; above it the node fails in Enforce. Never above
+  # maxResultTake, else maxTake: set both, defaultTake 5000 alone counts as 1000.
   # defaultTake: 5000
   # maxResultTake: the largest take a node read may have (a higher one is refused in Enforce) and the most entities of
   # an aggregation query (unset: 10000). Under targetTenants the limits apply per tenant.

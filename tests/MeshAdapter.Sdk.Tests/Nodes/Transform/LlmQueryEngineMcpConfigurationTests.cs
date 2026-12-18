@@ -19,7 +19,7 @@ namespace MeshAdapter.Sdk.Tests.Nodes.Transform;
 ///     tools) per configuration, the node's narrowing across several servers, tool name collisions, the refusal of
 ///     tools outside the effective set, and the unchanged legacy path without McpConfigurations.
 /// </summary>
-public class LlmQueryEngineMcpConfigurationTests
+public partial class LlmQueryEngineMcpConfigurationTests
 {
     private const string McpType = "System.Communication/McpConfiguration";
 
@@ -73,7 +73,10 @@ public class LlmQueryEngineMcpConfigurationTests
         _mcp.Tools["beta.example.test"] = ["D", "search"];
     }
 
-    private LlmQueryEngine Engine() => new(_etlContext, _httpClientFactory, _tokenService, _ => _chat);
+    private string? _mcpServerAllowList = "https://alpha.example.test, https://beta.example.test";
+
+    private LlmQueryEngine Engine() => new(_etlContext, _httpClientFactory, _tokenService, _ => _chat,
+        McpServerAllowList.Parse(_mcpServerAllowList));
 
     private void McpConfiguration(string name, string? serverUrl = "https://alpha.example.test",
         string? serviceAccount = "alpha-account", bool allowCallerDelegation = false, bool allowAllTools = false,

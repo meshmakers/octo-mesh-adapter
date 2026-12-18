@@ -127,6 +127,8 @@ public class LlmQueryNodeSecretMaskingTests
         }
     }
 
+    private string? _mcpServerAllowList = "https://mcp.example.test";
+
     private (LlmQueryNode Node, DataContextImpl DataContext, INodeContext NodeContext) Prepare(
         LlmQueryNodeConfiguration config)
     {
@@ -138,7 +140,8 @@ public class LlmQueryNodeSecretMaskingTests
                 _logger, dataContext)
             .RegisterChildNode("LlmQueryNode", 0, config, dataContext);
 
-        return (new LlmQueryNode(A.Fake<NodeDelegate>(), _etlContext, factory, _tokenService), dataContext,
+        return (new LlmQueryNode(A.Fake<NodeDelegate>(), _etlContext, factory, _tokenService,
+                Microsoft.Extensions.Options.Options.Create(new Meshmakers.Octo.Sdk.MeshAdapter.Configuration.MeshAdapterConfiguration { McpServerAllowList = _mcpServerAllowList })), dataContext,
             nodeContext);
     }
 
@@ -240,6 +243,26 @@ public class LlmQueryNodeSecretMaskingTests
         Assert.DoesNotContain(ApiKey, logged);
         Assert.DoesNotContain(ApiKey, recorded);
         Assert.DoesNotContain(ApiKey, dataContext.Get<JsonNode>("$")!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task CallerIdentity_WithoutTheAdapterAllowList_AcquiresNoDelegatedToken()
+    {
+        _mcpServerAllowList = null;
+        A.CallTo(() => _etlContext.CallerAccessToken).Returns(CallerToken);
+        var (node, dataContext, nodeContext) = Prepare(Config() with
+        {
+            McpServerUrl = "https://mcp.example.test",
+            McpServiceAccountConfigName = ServiceAccountConfig,
+            Identity = NodeExecutionIdentity.Caller
+        });
+
+        await node.ProcessObjectAsync(dataContext, nodeContext);
+
+        Assert.Empty(_wire.McpCredentials);
+        A.CallTo(() => _tokenService.AcquireDelegatedTokenAsync(A<ITenantRepository>._, A<string>._, A<string>._,
+            A<CancellationToken>._)).MustNotHaveHappened();
+        Assert.Contains("the answer", dataContext.Get<JsonNode>("$")!.ToJsonString());
     }
 
     [Fact]

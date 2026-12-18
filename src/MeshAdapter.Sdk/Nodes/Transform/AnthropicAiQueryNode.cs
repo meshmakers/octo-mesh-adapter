@@ -37,7 +37,8 @@ internal class AnthropicAiQueryNode(
     internal const string McpClientName = "OctoMesh-AnthropicAiQueryNode";
 
     private readonly LlmQueryEngine _engine = new(etlContext, httpClientFactory, serviceAccountTokenService,
-        apiKey => new AnthropicMessagesChatClient(httpClientFactory, apiKey));
+        apiKey => new AnthropicMessagesChatClient(httpClientFactory, apiKey),
+        McpServerAllowList.Parse(meshAdapterConfiguration?.Value.McpServerAllowList));
 
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
@@ -63,7 +64,8 @@ internal class AnthropicAiQueryNode(
         nodeContext.RegisterSecret(token);
         nodeContext.Info($"Using the central Meshmakers key through the AI service's LLM gateway ({gateway.BaseUrl})");
         var engine = new LlmQueryEngine(etlContext, httpClientFactory, serviceAccountTokenService,
-            credential => new AnthropicMessagesChatClient(httpClientFactory, credential, gateway: gateway));
+            credential => new AnthropicMessagesChatClient(httpClientFactory, credential, gateway: gateway),
+            McpServerAllowList.Parse(meshAdapterConfiguration?.Value.McpServerAllowList));
         await engine.RunAsync(ToOptions(config) with { CentralGatewayToken = token }, dataContext, nodeContext, next);
     }
 

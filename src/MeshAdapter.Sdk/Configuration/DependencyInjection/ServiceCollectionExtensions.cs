@@ -278,13 +278,26 @@ public static class ServiceCollectionExtensions
         services.AddHttpClient("Signal");
         services.AddHttpClient(VerifyCaptchaNode.HttpClientName).RemoveAllLoggers();
 
-        // Named HttpClient for OctoMesh MCP server calls — uses a long timeout because
-        // some MCP tool calls (e.g. tree queries) can take a while.
-        services.AddHttpClient("OctoMcp", c => c.Timeout = TimeSpan.FromMinutes(5));
+        services.AddMcpHttpClient();
 
         services.AddLlmProviderHttpClient();
 
+        services.AddSingleton<IPostConfigureOptions<MeshAdapterConfiguration>, McpServerAllowListFromEnvironment>();
+
         return dataPipelineBuilder;
+    }
+
+    /// <summary>
+    ///     The HTTP client of every MCP call (<c>McpToolCall@1</c>, <c>LlmQuery@1</c>, <c>AnthropicAiQuery@1</c>).
+    ///     Some tool calls (e.g. tree queries) take a while, hence 5 minutes.
+    ///     Redirects are not followed: the MCP server allow-list checks the configured URL only, and a 307 repeats
+    ///     the tool arguments and the session id at whatever host it names.
+    /// </summary>
+    internal static IServiceCollection AddMcpHttpClient(this IServiceCollection services)
+    {
+        services.AddHttpClient(McpToolClient.HttpClientName, client => client.Timeout = TimeSpan.FromMinutes(5))
+            .UseSocketsHttpHandler((handler, _) => handler.AllowAutoRedirect = false);
+        return services;
     }
 
     /// <summary>

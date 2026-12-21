@@ -34,7 +34,6 @@ public class TriggerProcessBoundGuardTests
             // The activator middleware holds the inbound request through the wake (AB#4923), so an
             // HTTP call itself is the wake signal.
             ["FromHttpRequest@1"] = "HTTP activator wakes the workload and holds the request (AB#4923).",
-            ["FromHttpRequest@2"] = "HTTP activator wakes the workload and holds the request (AB#4923).",
 
             // Cron. The per-pipeline trigger queue is Durable=true/AutoDelete=false (plain
             // ConnectReceiveEndpoint, no RabbitMQ overrides), so the trigger message buffers while

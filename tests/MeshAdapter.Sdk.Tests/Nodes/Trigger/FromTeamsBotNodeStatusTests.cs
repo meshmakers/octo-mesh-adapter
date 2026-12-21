@@ -10,7 +10,7 @@ using Meshmakers.Octo.Sdk.MeshAdapter.Services.HttpRequests;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
-using HttpRequestOptions = Meshmakers.Octo.Sdk.MeshAdapter.Services.HttpRequests.HttpRequestOptions;
+using Meshmakers.Octo.Sdk.Common.Web.HttpTriggers;
 
 namespace MeshAdapter.Sdk.Tests.Nodes.Trigger;
 
@@ -28,7 +28,7 @@ public class FromTeamsBotNodeStatusTests
         public required ITriggerContext Context { get; init; }
         public required FakeTimeProvider Clock { get; init; }
         public List<Report> Reports { get; } = [];
-        public HttpRequestOptions? Route { get; set; }
+        public HttpRouteOptions? Route { get; set; }
 
         public Task PostAsync(string? authorization = null)
         {
@@ -79,7 +79,7 @@ public class FromTeamsBotNodeStatusTests
             .WithReturnType<Task<ChannelBindingResult>>()
             .Returns(ChannelBindingResult.Anonymous);
 
-        var httpRequestService = A.Fake<IHttpRequestService>();
+        var httpRequestService = A.Fake<IHttpRouteService>();
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 10, 7, 4, 20, 0, TimeSpan.Zero));
         var harness = new Harness
         {
@@ -88,12 +88,8 @@ public class FromTeamsBotNodeStatusTests
             Context = context,
             Clock = clock
         };
-        A.CallTo(() => httpRequestService.CreateRoute(A<HttpRequestOptions>._))
-            .ReturnsLazily((HttpRequestOptions o) =>
-            {
-                harness.Route = o;
-                return new HttpRouteHandle(httpRequestService, o);
-            });
+        A.CallTo(() => httpRequestService.CreateRoute(A<HttpRouteOptions>._))
+            .Invokes((HttpRouteOptions o) => harness.Route = o);
         A.CallTo(() => context.ReportStatusAsync(A<string>._, A<bool>._, A<CancellationToken>._))
             .Invokes((string message, bool isError, CancellationToken _) => harness.Reports.Add(new Report(message, isError)))
             .Returns(Task.CompletedTask);

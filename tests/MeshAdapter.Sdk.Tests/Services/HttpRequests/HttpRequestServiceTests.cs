@@ -14,8 +14,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using HttpMethod = Meshmakers.Octo.MeshAdapter.Nodes.Trigger.HttpMethod;
-using HttpRequestOptions = Meshmakers.Octo.Sdk.MeshAdapter.Services.HttpRequests.HttpRequestOptions;
+using HttpMethod = Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers.HttpMethod;
+using Meshmakers.Octo.Sdk.Common.Web.HttpTriggers;
 
 namespace MeshAdapter.Sdk.Tests.Services.HttpRequests;
 
@@ -23,7 +23,7 @@ public class HttpRequestServiceTests
 {
     private const string TenantId = "testTenant";
     private const string TenantIdClaim = "tenant_id";
-    private readonly HttpRequestService _service;
+    private readonly HttpRouteService _service;
     private readonly RecordingAdapterEventService _eventService = new();
 
     public HttpRequestServiceTests()
@@ -31,17 +31,17 @@ public class HttpRequestServiceTests
         _service = CreateService(auditAnonymousInvocations: true);
     }
 
-    private HttpRequestService CreateService(bool auditAnonymousInvocations,
+    private HttpRouteService CreateService(bool auditAnonymousInvocations,
         ServiceTokenEnforcementMode serviceTokenEnforcement = ServiceTokenEnforcementMode.Enforce)
     {
-        return new HttpRequestService(
+        return MeshHttpTrigger.CreateRouteService(
             Options.Create(new AdapterOptions { DedicatedTenantId = TenantId }),
             Options.Create(new MeshAdapterConfiguration
             {
                 AuditAnonymousInvocations = auditAnonymousInvocations,
                 ServiceTokenEnforcement = serviceTokenEnforcement
             }),
-            _eventService, NullLogger<HttpRequestService>.Instance);
+            _eventService);
     }
 
     #region CreateRoute
@@ -62,7 +62,7 @@ public class HttpRequestServiceTests
         var options = CreateRouteOptions("/test", HttpMethod.Post);
         _service.CreateRoute(options);
 
-        Assert.Throws<Meshmakers.Octo.Sdk.MeshAdapter.Services.HttpRequests.HttpRequestException>(
+        Assert.Throws<HttpRouteException>(
             () => _service.CreateRoute(options));
     }
 
@@ -283,31 +283,6 @@ public class HttpRequestServiceTests
         var (status, _, body) = await ReadErrorResponse(context);
         Assert.Equal(StatusCodes.Status500InternalServerError, status);
         Assert.Equal("Mail folder path '' is empty", body["errorMessage"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public void ExtractNodeErrorMessage_UnwrapsToTheInnermostPipelineException()
-    {
-        var inner = MeshAdapterPipelineExecutionException.MailFolderChannelInvalid("Exchange");
-        var wrapped = new OrchestratorException(
-            $"Error in node 'ForEach[1]': Error in node 'ListMailFolders[0]': {inner.Message}",
-            new OrchestratorException($"Error in node 'ListMailFolders[0]': {inner.Message}", inner));
-
-        Assert.Equal(inner.Message, HttpRequestService.ExtractNodeErrorMessage(wrapped));
-    }
-
-    [Fact]
-    public void ExtractNodeErrorMessage_StripsThePrefixChainWhenNoPipelineExceptionIsInside()
-    {
-        var wrapped = new OrchestratorException(
-            "Error in node 'ForEach[1]': Error in node 'MakeHttpRequest[2]': Object reference not set",
-            new NullReferenceException("Object reference not set"));
-
-        Assert.Equal("Object reference not set", HttpRequestService.ExtractNodeErrorMessage(wrapped));
-        // A prefix that is not the orchestrator's stays as it is.
-        Assert.Equal("Error in node without the colon", HttpRequestService.ExtractNodeErrorMessage(
-            new OrchestratorException("Error in node without the colon")));
-        Assert.Equal("Exception", HttpRequestService.ExtractNodeErrorMessage(new Exception("")));
     }
 
     [Fact]
@@ -1024,12 +999,12 @@ public class HttpRequestServiceTests
 
     #region Helpers
 
-    private static HttpRequestOptions CreateRouteOptions(string route, HttpMethod method,
+    private static HttpRouteOptions CreateRouteOptions(string route, HttpMethod method,
         Func<JsonNode, Task<JsonNode?>>? executeFunc = null, bool allowAnonymous = true,
         string[]? requiredRoles = null, bool receivesCredentialHeaders = false)
     {
         executeFunc ??= _ => Task.FromResult<JsonNode?>(null);
-        return new HttpRequestOptions(route, method, (input, _) => executeFunc(input), allowAnonymous,
+        return new HttpRouteOptions(route, method, (input, _) => executeFunc(input), allowAnonymous,
             requiredRoles ?? [],
             receivesCredentialHeaders);
     }
@@ -1041,7 +1016,7 @@ public class HttpRequestServiceTests
         // ExecuteFunc (server-side stamp) and as the safe $.principal subset in the data root.
         VerifiedPrincipal? capturedPrincipal = null;
         JsonNode? capturedInput = null;
-        _service.CreateRoute(new HttpRequestOptions("/upload", HttpMethod.Post, (input, caller) =>
+        _service.CreateRoute(new HttpRouteOptions("/upload", HttpMethod.Post, (input, caller) =>
         {
             capturedPrincipal = caller.Principal;
             capturedInput = input;
@@ -1070,12 +1045,12 @@ public class HttpRequestServiceTests
         // The client id names the caller in the engine's write-guard lines; it is not projected into $.principal, and
         // the adapter's own authorization lines name the client, never the user's sub.
         var logger = new ListLogger();
-        var service = new HttpRequestService(
+        var service = MeshHttpTrigger.CreateRouteService(
             Options.Create(new AdapterOptions { DedicatedTenantId = TenantId }),
-            Options.Create(new MeshAdapterConfiguration()), _eventService, logger);
+            Options.Create(new MeshAdapterConfiguration()), _eventService, logger, logger);
         VerifiedPrincipal? capturedPrincipal = null;
         JsonNode? capturedInput = null;
-        service.CreateRoute(new HttpRequestOptions("/upload", HttpMethod.Post, (input, caller) =>
+        service.CreateRoute(new HttpRouteOptions("/upload", HttpMethod.Post, (input, caller) =>
         {
             capturedPrincipal = caller.Principal;
             capturedInput = input;
@@ -1101,9 +1076,9 @@ public class HttpRequestServiceTests
     public async Task SendRequestAsync_DeniedBearerCaller_LogLineNamesTheClient_NeverTheSub()
     {
         var logger = new ListLogger();
-        var service = new HttpRequestService(
+        var service = MeshHttpTrigger.CreateRouteService(
             Options.Create(new AdapterOptions { DedicatedTenantId = TenantId }),
-            Options.Create(new MeshAdapterConfiguration()), _eventService, logger);
+            Options.Create(new MeshAdapterConfiguration()), _eventService, logger, logger);
         service.CreateRoute(CreateRouteOptions("/api/roles", HttpMethod.Post, allowAnonymous: false,
             requiredRoles: ["CommunicationAdmin"]));
         var context = CreateHttpContext("POST", $"/{TenantId}/api/roles");
@@ -1127,7 +1102,7 @@ public class HttpRequestServiceTests
         VerifiedPrincipal? capturedPrincipal = new("sentinel", null, null, null, []);
         var capturedToken = "sentinel";
         JsonNode? capturedInput = null;
-        _service.CreateRoute(new HttpRequestOptions("/open", HttpMethod.Post, (input, caller) =>
+        _service.CreateRoute(new HttpRouteOptions("/open", HttpMethod.Post, (input, caller) =>
         {
             capturedPrincipal = caller.Principal;
             capturedToken = caller.RawAccessToken;
@@ -1156,7 +1131,7 @@ public class HttpRequestServiceTests
 
         string? capturedToken = null;
         JsonNode? capturedInput = null;
-        _service.CreateRoute(new HttpRequestOptions("/aiprompt", HttpMethod.Post, (input, caller) =>
+        _service.CreateRoute(new HttpRouteOptions("/aiprompt", HttpMethod.Post, (input, caller) =>
         {
             capturedToken = caller.RawAccessToken;
             capturedInput = input;
@@ -1192,7 +1167,7 @@ public class HttpRequestServiceTests
 
         string? capturedToken = null;
         JsonNode? capturedInput = null;
-        _service.CreateRoute(new HttpRequestOptions("/bot", HttpMethod.Post, (input, caller) =>
+        _service.CreateRoute(new HttpRouteOptions("/bot", HttpMethod.Post, (input, caller) =>
         {
             capturedToken = caller.RawAccessToken;
             capturedInput = input;
@@ -1216,7 +1191,7 @@ public class HttpRequestServiceTests
         // token — a delegation request built from it would fail at the identity service with an
         // unhelpful error instead of never being attempted.
         string? capturedToken = "sentinel";
-        _service.CreateRoute(new HttpRequestOptions("/basic", HttpMethod.Post, (_, caller) =>
+        _service.CreateRoute(new HttpRouteOptions("/basic", HttpMethod.Post, (_, caller) =>
         {
             capturedToken = caller.RawAccessToken;
             return Task.FromResult<JsonNode?>(null);
@@ -1246,7 +1221,7 @@ public class HttpRequestServiceTests
         ["path", "method", "principal", "headers", "body", "bodyEncoding", "query", "files", "formData",
             "contentType", "contentLength"];
 
-    private sealed class ListLogger : ILogger<HttpRequestService>
+    private sealed class ListLogger : ILogger<HttpRouteService>, ILogger<IdentityTokenCallerCheck>
     {
         public List<string> Messages { get; } = [];
 
@@ -1297,7 +1272,7 @@ public class HttpRequestServiceTests
         }
     }
 
-    private async Task<string> CallAsync(HttpRequestService service, HttpContext context)
+    private async Task<string> CallAsync(HttpRouteService service, HttpContext context)
     {
         context.Response.Body = new MemoryStream();
         Assert.True(await service.SendRequestAsync(context));
@@ -1530,9 +1505,9 @@ public class HttpRequestServiceTests
     public async Task Guard_RemovalIsLoggedOncePerRouteAndKeySet_WithKeyNamesOnly()
     {
         var logger = new ListLogger();
-        var service = new HttpRequestService(
+        var service = MeshHttpTrigger.CreateRouteService(
             Options.Create(new AdapterOptions { DedicatedTenantId = TenantId }),
-            Options.Create(new MeshAdapterConfiguration()), _eventService, logger);
+            Options.Create(new MeshAdapterConfiguration()), _eventService, logger, logger);
         service.CreateRoute(CreateRouteOptions("/api/logged", HttpMethod.Post, EchoDataRoot, allowAnonymous: false));
 
         for (var i = 0; i < 3; i++)
@@ -1559,9 +1534,9 @@ public class HttpRequestServiceTests
     public async Task Guard_ForEachResponseWithVaryingLength_IsLoggedOnce()
     {
         var logger = new ListLogger();
-        var service = new HttpRequestService(
+        var service = MeshHttpTrigger.CreateRouteService(
             Options.Create(new AdapterOptions { DedicatedTenantId = TenantId }),
-            Options.Create(new MeshAdapterConfiguration()), _eventService, logger);
+            Options.Create(new MeshAdapterConfiguration()), _eventService, logger, logger);
         var count = 1;
         service.CreateRoute(CreateRouteOptions("/api/each", HttpMethod.Post, input =>
         {
@@ -1617,9 +1592,9 @@ public class HttpRequestServiceTests
     public async Task Guard_ShapedResponse_LogsNothing()
     {
         var logger = new ListLogger();
-        var service = new HttpRequestService(
+        var service = MeshHttpTrigger.CreateRouteService(
             Options.Create(new AdapterOptions { DedicatedTenantId = TenantId }),
-            Options.Create(new MeshAdapterConfiguration()), _eventService, logger);
+            Options.Create(new MeshAdapterConfiguration()), _eventService, logger, logger);
         service.CreateRoute(CreateRouteOptions("/api/quiet", HttpMethod.Get,
             _ => Task.FromResult<JsonNode?>(new JsonObject { ["status"] = "ok" })));
 

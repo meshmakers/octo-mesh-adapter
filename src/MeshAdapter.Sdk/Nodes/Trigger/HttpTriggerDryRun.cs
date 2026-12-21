@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Communication.Contracts.MessageObjects;
-using Meshmakers.Octo.MeshAdapter.Nodes.Trigger;
+using Meshmakers.Octo.Sdk.Common.Web.HttpTriggers;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers;
 using Meshmakers.Octo.Sdk.Common.Services;
@@ -57,7 +57,7 @@ internal static class HttpTriggerDryRun
 
     /// <summary>
     ///     The reason the request is refused, or <c>null</c> when the caller may dry-run the route. Mirrors the route's
-    ///     own check (<c>HttpRequestService.IsCallerAuthorizedAsync</c>): the adapter must have a tenant of its own
+    ///     own check (<c>IdentityTokenCallerCheck.IsCallerAuthorizedAsync</c>): the adapter must have a tenant of its own
     ///     (<c>AdapterOptions.DedicatedTenantId</c>, the value the route compares with), the token tenant must be it,
     ///     then any-of the required roles, compared ordinally; a blank entry matches nobody, so a list of blank entries
     ///     refuses every caller, as on the route. Agent tokens never get here: the controller's HTTP API and CK method
@@ -211,18 +211,13 @@ internal static class HttpTriggerDryRun
     }
 }
 
-/// <summary>Registers the dry-run consumer of an HTTP-triggered pipeline (AB#10015).</summary>
-internal interface IHttpTriggerDryRunEndpoints
-{
-    /// <summary>
-    ///     Registers the consumer on <see cref="HttpTriggerDryRun.GetAddress" />; disposing the result removes it.
-    ///     <c>null</c> when another HTTP trigger of the same pipeline already holds the address (a pipeline with two
-    ///     routes dry-runs through the first one).
-    /// </summary>
-    IAsyncDisposable? Register(ITriggerContext context, FromHttpRequestNodeConfiguration2 route);
-}
-
-/// <inheritdoc />
+/// <summary>
+///     The dry run of the central mesh adapter's HTTP trigger routes, plugged into the SDK's <c>FromHttpRequest@2</c>
+///     (<see cref="IHttpTriggerDryRunEndpoints" />) before <c>AddHttpRequestTrigger()</c>. Registers the consumer on
+///     <see cref="HttpTriggerDryRun.GetAddress" />; disposing the result removes it. <c>null</c> when another HTTP
+///     trigger of the same pipeline already holds the address (a pipeline with two routes dry-runs through the first
+///     one).
+/// </summary>
 internal sealed class HttpTriggerDryRunEndpoints(
     IEventHubControl eventHubControl,
     IOptions<AdapterOptions> adapterOptions,

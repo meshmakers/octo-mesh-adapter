@@ -756,7 +756,7 @@ Lists the folders of a mailbox in exactly the syntax the channel's mail trigger 
 - Graph: display names from the root joined with `/`; inside a name `/` → `\/` and `\` → `\\` (`MailFolderPathSyntax.JoinGraphPath`; `SplitGraphPath` is the exact inverse — it consumes only those two escapes, any other `\x` stays literal — and `FromMicrosoftGraphEmail@1` resolves its folder paths with it)
 - Depth-first, in server order; `depth` 0 is a root folder
 
-**Failures** throw with an operator-worded message (no node-path prefix): IMAP authentication rejected, TLS handshake refused, host unreachable, no answer in time; Graph token refused, 401, 403 (`Mail.Read` application permission / admin consent), 404 mailbox not found. The HTTP route answers a throwing execution with **HTTP 500 and `{ "errorMessage": "<message>" }`** (`HttpRequestService.SendRequestAsync`; before that the body was empty), so the message reaches the caller.
+**Failures** throw with an operator-worded message (no node-path prefix): IMAP authentication rejected, TLS handshake refused, host unreachable, no answer in time; Graph token refused, 401, 403 (`Mail.Read` application permission / admin consent), 404 mailbox not found. The HTTP route answers a throwing execution with **HTTP 500 and `{ "errorMessage": "<message>" }`** (`HttpRouteService.SendRequestAsync` in octo-communication-sdk `Sdk.Common.Web`; before that the body was empty), so the message reaches the caller.
 
 #### ListFailedImportMailsNode / RequeueFailedImportMailsNode
 
@@ -2210,7 +2210,7 @@ Triggers pipeline via HTTP requests.
 - Base64 encoding for binary data
 - File upload handling
 
-**Body by Content-Type** (`HttpRequestService.SendRequestAsync`):
+**Body by Content-Type** (`HttpRouteService.SendRequestAsync`, octo-communication-sdk `Sdk.Common.Web/HttpTriggers`):
 
 | Content-Type | `FromHttpRequest@1`, `FromTeamsBot@1` | `FromHttpRequest@2` |
 |---|---|---|
@@ -2222,7 +2222,7 @@ Triggers pipeline via HTTP requests.
 | anything else | base64 with `bodyEncoding: base64`, `contentType`, `contentLength` | same |
 
 Version 2 compares the media type without its parameters (RFC 9110, section 8.3.1) and case-insensitively
-(`HttpRequestOptions.ParsesJsonMediaTypes`, `HttpRequestService.IsJsonMediaType`); version 1 and `FromTeamsBot@1`
+(`HttpRouteOptions.ParsesJsonMediaTypes`, `HttpRouteService.IsJsonMediaType`); version 1 and `FromTeamsBot@1`
 keep their released exact comparison. Tests: `FromHttpRequestJsonMediaTypeTests`.
 
 **Request Input Structure**:
@@ -2238,8 +2238,8 @@ keep their released exact comparison. Tests: `FromHttpRequestJsonMediaTypeTests`
 ```
 
 **Response contract**: the HTTP response is the final pipeline data root minus the
-request envelope. `HttpResponseGuard` (`src/MeshAdapter.Sdk/Services/HttpRequests/HttpResponseGuard.cs`)
-runs in `HttpRequestService.SendRequestAsync` just before the response is written, so
+request envelope. `HttpResponseGuard` (octo-communication-sdk, `src/Sdk.Common.Web/HttpTriggers/HttpResponseGuard.cs`,
+internal) runs in `HttpRouteService.SendRequestAsync` just before the response is written, so
 `FromHttpRequest@1`, `FromHttpRequest@2` and `FromTeamsBot@1` are covered alike and nodes stay unchanged:
 
 - The reserved request keys are removed from the top level of an object response: `path`, `method`,
@@ -2372,17 +2372,31 @@ The ETL context providing access to repositories and pipeline state.
 | `GlobalConfiguration` | Pipeline-wide config access |
 | `Properties` | Stage-shared data dictionary |
 
-### HttpRequestService
+### HttpRouteService (SDK)
 
-**File**: `src/MeshAdapter.Sdk/Services/HttpRequests/HttpRequestService.cs`
+**File**: `src/Sdk.Common.Web/HttpTriggers/HttpRouteService.cs` in octo-communication-sdk (`IHttpRouteService`);
+`FromHttpRequest@2` (`FromHttpRequestNode2`) is in the same folder, its configuration
+(`FromHttpRequestNodeConfiguration2`) and the `HttpMethod` enum in `Sdk.Pipeline`
+(`EtlDataPipeline/Nodes/Triggers`). `FromHttpRequest@1` and `FromTeamsBot@1` stay in this adapter and publish
+their routes through the same service.
 
 Manages dynamic HTTP route registration and request processing.
 
 | Method | Description |
 |--------|-------------|
-| `CreateRoute()` | Register HTTP endpoint |
+| `CreateRoute()` | Register HTTP endpoint (`HttpRouteOptions`), returns an `HttpRouteHandle`; a duplicate route or a route the caller check refuses throws `HttpRouteException` |
 | `RemoveRoute()` | Unregister endpoint |
 | `SendRequestAsync()` | Process incoming request |
+
+This adapter plugs its own behaviour into the SDK seams (`Configuration/DependencyInjection/ServiceCollectionExtensions.cs`,
+registered before `AddHttpRequestTrigger()`, so the SDK's `TryAdd` defaults stay unused here):
+
+| Seam (SDK) | This adapter | File |
+|------------|--------------|------|
+| `IHttpRouteCallerCheck` | `IdentityTokenCallerCheck` (bearer token, tenant, roles; see Route Authorization) | `Services/HttpRequests/IdentityTokenCallerCheck.cs` |
+| `IHttpRouteAudit` | `TenantEventHttpRouteAudit` (tenant event log; see Route audit) | `Services/HttpRequests/TenantEventHttpRouteAudit.cs` |
+| `IHttpTriggerDryRunEndpoints` | `HttpTriggerDryRunEndpoints` | `Nodes/Trigger/HttpTriggerDryRun.cs` |
+| `IHttpRouteErrorMapper` | `RuntimeRepositoryHttpRouteErrorMapper` (`RuntimeRepositoryException` → `OperationFailedErrorDto`) | `Services/HttpRequests/RuntimeRepositoryHttpRouteErrorMapper.cs` |
 
 **Supported Content Types** (by trigger version: see FromHttpRequestNode, "Body by Content-Type"):
 - JSON (parsed to `JsonNode`)
@@ -2715,7 +2729,9 @@ operator refuses a rendered release below the bound, like for `Mode`.
 
 All components are registered via `ServiceCollectionExtensions.cs`:
 - All pipeline nodes (Extract, Transform, Load, Trigger)
-- HttpRequestService (singleton)
+- The HTTP trigger of the SDK (`AddHttpRequestTrigger()`: `FromHttpRequest@2`, `IHttpRouteService`), after this
+  adapter's `IdentityTokenCallerCheck`, `TenantEventHttpRouteAudit`, `HttpTriggerDryRunEndpoints` and
+  `RuntimeRepositoryHttpRouteErrorMapper`
 - MeshContextCreatorService (singleton)
 - WellKnownNameLoader (scoped)
 - RuntimeEngine with MongoDB repository
@@ -2727,8 +2743,8 @@ All components are registered via `ServiceCollectionExtensions.cs`:
 
 ### Dynamic Route Registration
 
-- **Middleware**: `DynamicRouteMiddleware`
-- **Service**: `IHttpRequestService`
+- **Middleware**: `DynamicRouteMiddleware` (SDK, added by `UseHttpRequestTriggers()` in `ApplicationBuilderExtensions`)
+- **Service**: `IHttpRouteService` (SDK, `HttpRouteService`)
 - **Route Key**: `{TenantId}/{Path}` with uppercase HTTP method
 
 ### Request Processing Flow

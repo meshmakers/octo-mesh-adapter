@@ -187,9 +187,12 @@ and the pressure to relax it back towards the service account's own reach is exa
 feature loses its point. And **no caller must ever fall back to the service account because the caller
 has no roles** — that would hand a role-less user the account's full reach.
 
-`PipelineIdentityMatrixTests` also scans `src/MeshAdapter.Sdk/Nodes/Trigger` and pins that
-**`FromHttpRequestNode2.cs` is the only trigger that sets `VerifiedPrincipal` / `CallerAccessToken`**,
-plus the list of triggers that start an execution at all — the same house pattern
+`PipelineIdentityMatrixTests` also scans `src/MeshAdapter.Sdk/Nodes/Trigger` and pins **which triggers set
+`VerifiedPrincipal` / `CallerAccessToken`** (the channel triggers and `HttpTriggerDryRun.cs`),
+plus the list of triggers that start an execution at all. `FromHttpRequest@2` itself now lives in
+octo-communication-sdk (`Sdk.Common.Web/HttpTriggers/FromHttpRequestNode2.cs`) and is outside that scan; that it
+forwards the verified caller, and leaves it unset on an anonymous route, is pinned by this adapter's
+`FromHttpRequestNode2Tests` — the same house pattern
 `SessionIdentityClassificationTests` uses for the session call sites. A trigger that starts forwarding
 a principal changes the identity every pipeline behind it runs as, and does so invisibly: nothing
 fails, the execution just sees different data.

@@ -89,7 +89,7 @@ tests/
 │   ├── Services/
 │   │   ├── MeshEtlContextTests.cs
 │   │   ├── MeshContextCreatorServiceTests.cs
-│   │   ├── HttpRequestServiceTests.cs
+│   │   ├── HttpRequests/HttpRequestServiceTests.cs   (SDK HttpRouteService with this adapter's caller check and audit)
 │   │   └── MeshAdapterServiceTests.cs
 │   ├── Helpers/
 │   │   ├── TestDataBuilder.cs
@@ -455,12 +455,15 @@ Trigger nodes implement `ITriggerPipelineNode`. Test both `StartAsync` and `Stop
 
 **Mocking Requirements**:
 ```csharp
-var httpRequestService = A.Fake<IHttpRequestService>();
+// IHttpRouteService, HttpRouteOptions and HttpRouteHandle come from the SDK
+// (Meshmakers.Octo.Sdk.Common.Web.HttpTriggers). HttpRouteHandle is sealed: return a real one from the
+// SDK HttpRouteService, or capture the HttpRouteOptions and call its ExecuteFunc directly.
+HttpRouteOptions? capturedOptions = null;
+var httpRouteService = A.Fake<IHttpRouteService>();
 var triggerContext = A.Fake<ITriggerContext>();
-var routeHandle = A.Fake<HttpRouteHandle>();
 
-A.CallTo(() => httpRequestService.CreateRoute(A<HttpRequestOptions>._))
-    .Returns(routeHandle);
+A.CallTo(() => httpRouteService.CreateRoute(A<HttpRouteOptions>._))
+    .Invokes((HttpRouteOptions options) => capturedOptions = options);
 ```
 
 #### FromWatchRtEntityNode
@@ -515,7 +518,14 @@ A.CallTo(() => httpRequestService.CreateRoute(A<HttpRequestOptions>._))
 | `CreateEtlContext_LoadsCkCache` | CK cache loading |
 | `CreateEtlContext_WithInvalidTenant_ThrowsException` | Error handling |
 
-#### HttpRequestService
+#### HttpRouteService (SDK) with this adapter's seams
+
+The route service, `FromHttpRequest@2` and their own tests (`HttpRouteServiceTests`, `FromHttpRequestNode2Tests`,
+`SiteTokenCallerCheckTests`, `LogOnlyHttpRouteAuditTests`) are in octo-communication-sdk
+(`tests/Sdk.Common.Web.Tests/HttpTriggers`). This adapter keeps the tests of what it plugs in:
+`Services/HttpRequests/HttpRequestServiceTests` (the SDK service with `IdentityTokenCallerCheck` and
+`TenantEventHttpRouteAudit`), `Nodes/Trigger/FromHttpRequestNode2Tests`, `HttpTriggerDryRunTests` and
+`FromHttpRequestJsonMediaTypeTests`.
 
 | Test Case | Description |
 |-----------|-------------|

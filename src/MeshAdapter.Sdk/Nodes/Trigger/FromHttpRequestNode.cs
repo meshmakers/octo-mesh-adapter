@@ -8,13 +8,13 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services.HttpRequests;
 using Microsoft.Extensions.Logging;
-using HttpRequestOptions = Meshmakers.Octo.Sdk.MeshAdapter.Services.HttpRequests.HttpRequestOptions;
+using Meshmakers.Octo.Sdk.Common.Web.HttpTriggers;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Trigger;
 
 [NodeConfiguration(typeof(FromHttpRequestNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
-internal class FromHttpRequestNode(ILogger<FromHttpRequestNode> logger, IHttpRequestService httpRequestService)
+internal class FromHttpRequestNode(ILogger<FromHttpRequestNode> logger, IHttpRouteService httpRouteService)
     : ITriggerPipelineNode
 {
     private HttpRouteHandle? _routeHandle;
@@ -23,7 +23,7 @@ internal class FromHttpRequestNode(ILogger<FromHttpRequestNode> logger, IHttpReq
     {
         var c = context.NodeContext.GetNodeConfiguration<FromHttpRequestNodeConfiguration>();
 
-        var requestOptions = new HttpRequestOptions(c.Path, c.Method, async (input, _) =>
+        var requestOptions = new HttpRouteOptions(c.Path, c.Method, async (input, _) =>
         {
             try
             {
@@ -50,7 +50,7 @@ internal class FromHttpRequestNode(ILogger<FromHttpRequestNode> logger, IHttpReq
                 throw;
             }
         }, allowAnonymous: true, requiredRoles: [], receivesCredentialHeaders: false);
-        _routeHandle = httpRequestService.CreateRoute(requestOptions);
+        _routeHandle = httpRouteService.CreateRoute(requestOptions);
 
         return Task.CompletedTask;
     }

@@ -70,6 +70,7 @@
              Sdk.Common to dedicated packages in octo-communication-sdk. -->
         <PackageReference Include="Meshmakers.Octo.Sdk.Adapters" Version="$(OctoCommVersion)" />
         <PackageReference Include="Meshmakers.Octo.Sdk.Pipeline" Version="$(OctoCommVersion)" />
+        <PackageReference Include="Meshmakers.Octo.Sdk.Common.Web" Version="$(OctoCommVersion)" />
         <!-- Direct reference: the released SDK still ships the legacy IdentityModel until the next libs train. -->
         <PackageReference Include="Duende.IdentityModel" Version="8.1.0" />
         <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="10.8.3" />

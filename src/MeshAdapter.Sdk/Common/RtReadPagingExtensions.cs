@@ -13,8 +13,8 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Common;
 ///     <see cref="RtReadPaging.PageSize" />, so the engine's read guard sees no unbounded read (no event 41001), and
 ///     still get the complete result.
 ///     <para>
-///         These reads are never capped or refused (<c>applyCap: false</c>): the nodes have no <c>take</c> option, and a
-///         cut result would be wrong without notice - a member missing from an allocation, a shorter backup export, or a
+///         These reads are never limited or refused (<c>applyCap: false</c>): the nodes have no <c>take</c> option, and an
+///         incomplete result would be wrong without notice - a member missing from an allocation, a shorter backup export, or a
 ///         second anchor or entity created for one that was not read.
 ///     </para>
 /// </summary>

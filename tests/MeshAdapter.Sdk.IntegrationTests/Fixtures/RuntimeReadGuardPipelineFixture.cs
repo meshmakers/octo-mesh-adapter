@@ -316,10 +316,20 @@ public class RuntimeReadGuardPipelineFixture : IdentityCredentialPipelineFixture
     }
 
     /// <summary>Stores a <c>System/AggregationRtQuery</c> (Count of ControlName) on <see cref="ControlType" />.</summary>
-    public async Task<string> CreateControlAggregationQueryAsync()
+    public Task<string> CreateControlAggregationQueryAsync() =>
+        CreateControlAggregationQueryAsync("System/AggregationRtQuery", null);
+
+    /// <summary>
+    ///     Stores a <c>System/GroupingAggregationRtQuery</c> (Count of ControlName per ControlName) on
+    ///     <see cref="ControlType" />: one group per distinct name.
+    /// </summary>
+    public Task<string> CreateControlGroupingQueryAsync() =>
+        CreateControlAggregationQueryAsync("System/GroupingAggregationRtQuery", "ControlName");
+
+    private async Task<string> CreateControlAggregationQueryAsync(string queryTypeId, string? groupingColumn)
     {
         var repository = GetSystemContext().GetSystemTenantRepository();
-        var queryType = new RtCkId<CkTypeId>("System/AggregationRtQuery");
+        var queryType = new RtCkId<CkTypeId>(queryTypeId);
         var query = await repository.CreateTransientRtEntityByRtCkIdAsync(queryType);
         query.SetAttributeValue("Name", AttributeValueTypesDto.String, "guard-agg-" + Guid.NewGuid().ToString("N")[..8]);
         query.SetAttributeValue("QueryCkTypeId", AttributeValueTypesDto.String, ControlType);
@@ -331,6 +341,12 @@ public class RuntimeReadGuardPipelineFixture : IdentityCredentialPipelineFixture
                 ["AggregationType"] = 0 // Count
             })
         });
+        if (groupingColumn != null)
+        {
+            query.SetAttributeValue("GroupingColumns", AttributeValueTypesDto.StringArray,
+                new List<string> { groupingColumn });
+        }
+
         return await InsertAsync(queryType, query);
     }
 

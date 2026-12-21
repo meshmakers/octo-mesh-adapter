@@ -150,10 +150,12 @@ serviceTokenEnforcement: "Enforce"
 # logs one warning per pipeline execution and node ("Unbounded runtime-entity read",
 # event RuntimeReadGuard.UnboundedRead) and counts octo.engine.runtime_read.unbounded
 # (labels tenant, ck_type, node_type, mode). Off logs and counts nothing. The guard
-# itself never caps, refuses or changes a read; the optional caps below (AB#8911) do.
+# itself never refuses or changes a read; the limits below (AB#8911, AB#11347) do in mode Enforce.
 runtimeReadGuard:
-  # Off | Warn | Enforce (AB#8911: Enforce refuses a node read without take - unless defaultTake is set - or with a
-  # take above maxResultTake, else above maxTake, with the coded error RUNTIME_READ_UNBOUNDED). Any other value fails
+  # Off | Warn | Enforce. Enforce: a node read without take is complete up to defaultTake and fails above it
+  # (RUNTIME_READ_LIMIT_EXCEEDED); without defaultTake, or with a take above maxResultTake, else above maxTake, it is
+  # refused (RUNTIME_READ_UNBOUNDED). GetAssociationTargets@1 has no take and is never refused: without defaultTake its
+  # limit is maxResultTake, else maxTake. A result is never cut. Any other value fails
   # the render (letter case is free, the canonical spelling is rendered).
   mode: "Warn"
   # Lower bound of the mode, set by the communication operator with --set from the cluster's mode
@@ -162,18 +164,19 @@ runtimeReadGuard:
   # Unset = no bound. Not meant to be set by hand.
   # minimumMode: "Enforce"
   # The largest take that counts as bounded (same default as the asset repository's guard) and the page size of the
-  # paged node reads (AB#10354). Not a cap: results stay complete.
+  # paged node reads (AB#10354). Not a limit: results stay complete.
   maxTake: 1000
-  # AB#8911 — read cap of GetRtEntitiesByType@1 and GetQueryById@1 (simple queries); GetRtEntitiesByWellKnownName@1
-  # is never capped (its read is bounded by the names it resolves). Both unset by default: nothing is capped. Switch
-  # them on per environment only after the evidence showed which pipelines are affected - the information event
-  # 41101 (MeshAdapter.PagedRuntimeRead) names every node read that returned more than maxTake entities - and those
-  # got an explicit take (rollout order: Warn, then caps, Enforce last).
-  # defaultTake: the take of a node read without take (the result may be incomplete; a warning says so).
-  # defaultTake: 1000
-  # maxResultTake: the largest take a node read may have; a higher take is cut in Warn and refused in Enforce (in
-  # Warn a read without take is cut only by defaultTake; under targetTenants the limit applies per tenant).
-  # maxResultTake: 1000
+  # AB#8911, AB#11347 - limits of GetRtEntitiesByType@1, GetQueryById@1 and GetAssociationTargets@1 (per origin);
+  # GetRtEntitiesByWellKnownName@1 is never limited (its read is bounded by the names it resolves). Both unset by
+  # default. In Warn they are the planned limits: no result changes, the log names the reads that would fail (41007) or
+  # be refused (41005). Set them in Warn only when every mesh and EDA adapter of the cluster has AB#11347: older
+  # versions cut results as soon as a limit is set. Order: limits in Warn, then Enforce.
+  # defaultTake: the most entities a node read without take may match; above it the node fails in Enforce. Never above
+  # maxResultTake, else maxTake: set both, defaultTake 5000 alone counts as 1000.
+  # defaultTake: 5000
+  # maxResultTake: the largest take a node read may have (a higher one is refused in Enforce) and the most entities of
+  # an aggregation query (unset: 10000). Under targetTenants the limits apply per tenant.
+  # maxResultTake: 5000
 
 # AB#10093: mode of the runtime engine's default writer rule in this adapter (octo-construction-kit-engine
 # docs/data-permissions.md, DataPermissions:DefaultWriters:Mode): a caller without a role of the type's writer set

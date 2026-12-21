@@ -12,11 +12,10 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace MeshAdapter.Sdk.Tests.Common;
 
 /// <summary>
-///     AB#8911: the read cap in the node read path - the pages never sum beyond the capped take (abuse case A5), the
-///     default applies to a read without take, a take above MaxResultTake is cut in Warn, Enforce refuses with
-///     <c>RUNTIME_READ_UNBOUNDED</c> before anything is read, and without options the result is the full one.
-///     An omitted take gets the same bound as an explicit one, a missing policy in Enforce refuses, and an
-///     unbindable section no longer fails every read through the page size.
+///     AB#8911, AB#11347: the limits in the node read path - a read without take is complete up to the limit and fails
+///     above it, after at most one entity more; Warn changes no result; Enforce refuses with
+///     <c>RUNTIME_READ_UNBOUNDED</c> before anything is read; the reads that must stay complete are never judged. A
+///     missing policy in Enforce refuses, and an unbindable section no longer fails every read through the page size.
 /// </summary>
 public sealed class RtReadPagingCapTests : IDisposable
 {
@@ -30,8 +29,9 @@ public sealed class RtReadPagingCapTests : IDisposable
 
     public void Dispose() => _meters.Dispose();
 
-    private RtReadPaging Paging(int pageSize) => new(() => pageSize, NullLogger.Instance,
-        RuntimeReadCapPolicy.Create(() => _options, NullLogger.Instance, _meters));
+    private RtReadPaging Paging(int pageSize, Microsoft.Extensions.Logging.ILogger? policyLogger = null) => new(
+        () => pageSize, NullLogger.Instance,
+        RuntimeReadCapPolicy.Create(() => _options, policyLogger ?? NullLogger.Instance, _meters));
 
     private static List<RtEntity> Entities(int count) => Enumerable.Range(1, count)
         .Select(i => new RtEntity(CkType, new OctoObjectId(i.ToString("x24"))))
@@ -53,22 +53,93 @@ public sealed class RtReadPagingCapTests : IDisposable
     };
 
     [Theory]
-    [InlineData(null)]
-    [InlineData(5000)]
-    public async Task A5_PagesNeverSumBeyondTheCap(int? take)
+    [InlineData(5, 3)] // 2 + 2 + 1: complete
+    [InlineData(6, 1)] // the total of the first page decides
+    public async Task A5_Enforce_PagesNeverGoBeyondOneEntityAboveTheLimit(int entities, int reads)
     {
-        // Page size 2, cap 5, 12 entities: exactly 5 come back, from 3 bounded reads.
+        _options.Mode = "Enforce";
         _options.DefaultTake = 5;
         _options.MaxResultTake = 5;
-        var all = Entities(12);
+        var all = Entities(entities);
         var calls = new List<(int? Skip, int? Take)>();
 
-        var result = await Paging(2).ReadAsync(null, take, RtEntityQueryOptions.Create(), Engine(all, calls), Signal);
+        async Task<IResultSet<RtEntity>> Read() =>
+            await Paging(2).ReadAsync(null, null, RtEntityQueryOptions.Create(), Engine(all, calls), Signal);
 
-        Assert.Equal(all.Take(5).Select(e => e.RtId), result.Items.Select(e => e.RtId));
-        Assert.Equal(12, result.TotalCount);
-        Assert.Equal(5, calls.Sum(c => c.Take));
+        if (entities <= 5)
+        {
+            var result = await Read();
+            Assert.Equal(all.Select(e => e.RtId), result.Items.Select(e => e.RtId));
+            Assert.Equal(entities, result.TotalCount);
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<RuntimeReadLimitExceededException>(Read);
+            Assert.Equal(RuntimeReadLimitExceededException.ErrorCode, error.Code);
+            Assert.Equal((5, 6L), (error.Limit, error.Hits));
+        }
+
+        Assert.Equal(reads, calls.Count);
         Assert.All(calls, c => Assert.True(c.Take <= 2));
+    }
+
+    [Fact]
+    public async Task Enforce_ATotalThatIsTooLow_NeverHidesTheOverrun()
+    {
+        _options.Mode = "Enforce";
+        _options.DefaultTake = 5;
+        var all = Entities(12);
+        var calls = new List<(int? Skip, int? Take)>();
+        var engine = Engine(all, calls);
+
+        await Assert.ThrowsAsync<RuntimeReadLimitExceededException>(() => Paging(2).ReadAsync<RtEntity>(null,
+            null, RtEntityQueryOptions.Create(),
+            async (skip, take, count) => new ResultSet<RtEntity>((await engine(skip, take, count)).Items, 0, null, null),
+            Signal));
+
+        Assert.Equal(6, calls.Sum(c => c.Take));
+    }
+
+    [Fact]
+    public async Task TheError_NamesTheReadAndSaysWhatToDo()
+    {
+        _options.Mode = "Enforce";
+        _options.DefaultTake = 5;
+        using var execution = Meshmakers.Octo.Runtime.Contracts.Repositories.RuntimeReadScope.BeginExecution(
+            new Meshmakers.Octo.Runtime.Contracts.Repositories.RuntimeReadExecution("tenant", "pipeline-1", null, null,
+                "exec-1"));
+
+        var error = await Assert.ThrowsAsync<RuntimeReadLimitExceededException>(() =>
+            Paging(1000).ReadAsync(null, null, RtEntityQueryOptions.Create(), Engine(Entities(6), []), Signal));
+
+        Assert.Equal("RUNTIME_READ_LIMIT_EXCEEDED: node GetRtEntitiesByType@1 at " +
+                     "PipelineExecution/GetRtEntitiesByType@1 (pipeline pipeline-1) reads CK type TestModel/TestType in " +
+                     "tenant tenant, but more than 5 entities match (found 6); the adapter allows no more " +
+                     "(RuntimeReadGuard mode Enforce) and returned nothing. Narrow the filter of the node, or set take " +
+                     "(at most 5) and read the result in pages with skip.", error.Message);
+    }
+
+    [Theory]
+    // entities, take, DefaultTake, MaxResultTake, event (0: none), hits after skip 1
+    [InlineData(4, null, 3, 9, 41009)]
+    [InlineData(5, null, 3, 9, 41007)]
+    [InlineData(5, 10, 3, 9, 41005)]
+    [InlineData(5, null, null, null, 41008)]
+    public async Task Warn_JudgesTheReadWithItsHits_OnceAndUnchanged(int entities, int? take, int? defaultTake,
+        int? maxResultTake, int eventId)
+    {
+        _options.DefaultTake = defaultTake;
+        _options.MaxResultTake = maxResultTake;
+        using var logs = new RecordingLoggerProvider();
+        var all = Entities(entities);
+
+        var result = await Paging(2, logs.CreateLogger("policy")).ReadAsync(1, take, RtEntityQueryOptions.Create(),
+            Engine(all, []), Signal);
+
+        Assert.Equal(all.Skip(1).Select(e => e.RtId), result.Items.Select(e => e.RtId));
+        var entry = Assert.Single(logs.Entries);
+        Assert.Equal(eventId, entry.EventId.Id);
+        Assert.Contains(new KeyValuePair<string, object?>("Hits", entities - 1L), entry.Properties);
     }
 
     [Fact]
@@ -82,33 +153,56 @@ public sealed class RtReadPagingCapTests : IDisposable
         Assert.Equal(12, result.Items.Count());
     }
 
-    [Fact]
-    public async Task DefaultTake_AppliesToAReadWithoutTake_SkipKeepsItsMeaning()
-    {
-        _options.DefaultTake = 4;
-        var all = Entities(12);
-        var calls = new List<(int? Skip, int? Take)>();
-
-        var result = await Paging(1000).ReadAsync(3, null, RtEntityQueryOptions.Create(), Engine(all, calls), Signal);
-
-        Assert.Equal(all.Skip(3).Take(4).Select(e => e.RtId), result.Items.Select(e => e.RtId));
-        Assert.Equal([((int?)3, (int?)4)], calls);
-    }
-
     [Theory]
-    [InlineData(7, 7)] // take = max: unchanged
-    [InlineData(8, 7)] // take = max + 1: cut to max in Warn
-    [InlineData(3, 3)]
-    public async Task Warn_TakeAboveMaxResultTake_IsCut(int take, int expected)
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(3)]
+    public async Task Warn_KeepsTheTakeOfTheAuthor(int take)
     {
         _options.MaxResultTake = 7;
-        var all = Entities(12);
-        var calls = new List<(int? Skip, int? Take)>();
 
-        var result = await Paging(1000).ReadAsync(null, take, RtEntityQueryOptions.Create(), Engine(all, calls),
+        var result = await Paging(1000).ReadAsync(null, take, RtEntityQueryOptions.Create(), Engine(Entities(12), []),
             Signal);
 
-        Assert.Equal(expected, result.Items.Count());
+        Assert.Equal(take, result.Items.Count());
+    }
+
+    /// <summary>
+    ///     Adapters of two versions run side by side on the same settings. An adapter compiled before AB#11347 takes
+    ///     <c>decision.Take</c> for <c>Capped</c>, fails for <c>Refused</c> and otherwise keeps its take. On this engine
+    ///     and in Warn it returns what the current adapter returns, whatever the planned limits are. (With its own older
+    ///     engine package it still cuts once a limit is set; that is why the limits wait for the last adapter.)
+    /// </summary>
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData(null, 3, 9)]
+    [InlineData(null, 3, null)]
+    [InlineData(null, null, 3)]
+    [InlineData(10, 3, 5)]
+    [InlineData(4, 3, 5)]
+    public async Task Warn_AnOlderAdapterAndThisOne_ReadTheSame_OnTheSameSettings(int? take, int? defaultTake,
+        int? maxResultTake)
+    {
+        _options.DefaultTake = defaultTake;
+        _options.MaxResultTake = maxResultTake;
+        var all = Entities(12);
+        var expected = all.Take(take ?? int.MaxValue).Select(e => e.RtId).ToList();
+
+        var current = await Paging(2).ReadAsync(null, take, RtEntityQueryOptions.Create(), Engine(all, []), Signal);
+
+        var decision = RuntimeReadCapPolicy.Create(() => _options, NullLogger.Instance, _meters)
+            .Apply(Signal.TenantId, Signal.CkTypeId, Signal.NodeType, Signal.NodePath, take);
+        var olderTake = decision.Outcome switch
+        {
+            RuntimeReadCapOutcome.Refused => throw new InvalidOperationException("refused in Warn"),
+            RuntimeReadCapOutcome.Capped => decision.Take,
+            _ => take
+        };
+        var older = await new RtReadPaging(() => 2, NullLogger.Instance).ReadAsync(null, olderTake,
+            RtEntityQueryOptions.Create(), Engine(all, []), Signal);
+
+        Assert.Equal(expected, current.Items.Select(e => e.RtId));
+        Assert.Equal(expected, older.Items.Select(e => e.RtId));
     }
 
     [Theory]
@@ -147,19 +241,6 @@ public sealed class RtReadPagingCapTests : IDisposable
         Assert.Equal(7, result.Items.Count());
     }
 
-    [Fact]
-    public async Task Enforce_WithDefaultTake_CapsTheReadWithoutTake_InsteadOfRefusing()
-    {
-        _options.Mode = "Enforce";
-        _options.DefaultTake = 6;
-        var calls = new List<(int? Skip, int? Take)>();
-
-        var result = await Paging(1000).ReadAsync(null, null, RtEntityQueryOptions.Create(),
-            Engine(Entities(12), calls), Signal);
-
-        Assert.Equal(6, result.Items.Count());
-    }
-
     [Theory]
     [InlineData("Warn", null)]
     [InlineData("Warn", 5000)]
@@ -167,7 +248,7 @@ public sealed class RtReadPagingCapTests : IDisposable
     [InlineData("Enforce", 5000)]
     public async Task ApplyCapFalse_NeverCutsNorRefuses_ButStillPages(string mode, int? take)
     {
-        // GetRtEntitiesByWellKnownName@1: a cut result would turn the names left out into insert operations.
+        // GetRtEntitiesByWellKnownName@1: an incomplete result would turn the names left out into insert operations.
         _options.Mode = mode;
         _options.DefaultTake = 3;
         _options.MaxResultTake = 5;
@@ -198,20 +279,20 @@ public sealed class RtReadPagingCapTests : IDisposable
     // ---- Missing policy, unbindable section, bounded DefaultTake ----
 
     [Fact]
-    public async Task Enforce_DefaultTakeAboveMaxTake_WithoutMaxResultTake_AnOmittedTakeReadsAtMostMaxTake()
+    public async Task Enforce_DefaultTakeAboveMaxTake_WithoutMaxResultTake_AnOmittedTakeIsLimitedToMaxTake()
     {
-        // The mesh adapter's side of finding 1: MaxTake 5, DefaultTake 8, no MaxResultTake. An omitted take reads at
-        // most 5 (as an explicit take may), an explicit take of 8 is refused.
+        // MaxTake 5, DefaultTake 8, no MaxResultTake: an omitted take may match at most 5 (as an explicit take may
+        // ask for), an explicit take of 8 is refused.
         _options.Mode = "Enforce";
         _options.MaxTake = 5;
         _options.DefaultTake = 8;
-        var all = Entities(12);
-        var calls = new List<(int? Skip, int? Take)>();
+        var all = Entities(5);
 
-        var result = await Paging(2).ReadAsync(null, null, RtEntityQueryOptions.Create(), Engine(all, calls), Signal);
+        var result = await Paging(2).ReadAsync(null, null, RtEntityQueryOptions.Create(), Engine(all, []), Signal);
 
-        Assert.Equal(all.Take(5).Select(e => e.RtId), result.Items.Select(e => e.RtId));
-        Assert.Equal(5, calls.Sum(c => c.Take));
+        Assert.Equal(all.Select(e => e.RtId), result.Items.Select(e => e.RtId));
+        Assert.Equal(5, (await Assert.ThrowsAsync<RuntimeReadLimitExceededException>(() =>
+            Paging(2).ReadAsync(null, null, RtEntityQueryOptions.Create(), Engine(Entities(6), []), Signal))).Limit);
         var refused = await Assert.ThrowsAsync<RuntimeReadUnboundedException>(() =>
             Paging(2).ReadAsync(null, 8, RtEntityQueryOptions.Create(), Engine(all, []), Signal));
         Assert.Equal(5, refused.Limit);

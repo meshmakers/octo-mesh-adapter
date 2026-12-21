@@ -9,6 +9,7 @@ using Meshmakers.Octo.Runtime.Contracts.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.StreamData;
 using Meshmakers.Octo.Runtime.Engine.CrateDb;
+using Meshmakers.Octo.Runtime.Engine.MongoDb.RuntimeQueries;
 using Meshmakers.Octo.Runtime.Engine.StreamData;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
@@ -139,19 +140,20 @@ public class GetQueryByIdNode(
             context.TenantRepository.TenantId, queryCkTypeId, columnPaths, fieldFilters);
 
         // For aggregation queries, don't pass skip/take to the database — paging is not applicable
-        // or is applied in-memory for grouped aggregation results (out of scope of AB#10354: AB#10286 / AB#8917).
+        // or is applied in-memory for grouped aggregation results (out of scope of AB#10354). The engine bounds the entities and groups
+        // (AB#8917, AB#11308); above a bound in Enforce the node fails with the coded error of the other reads.
         // AB#10354: a simple query without take, or with one above the read guard's limit, reads its root entities in
         // bounded pages; a take at or below the page size is the single read as before.
+        var signal = PagedReadSignal.For(NodeType, nodeContext, context.TenantId, queryCkTypeId);
         var resultSet = isAggregationQuery
-            ? await context.TenantRepository.GetRtEntitiesGraphByTypeAsync(session, queryCkTypeId,
-                queryOptions, roleIdDirectionPairs, null, null)
+            ? await ReadAggregationAsync()
             : await _paging.ReadAsync(c.Skip, c.Take, queryOptions,
                 (skip, take, countTotal) => countTotal
                     ? context.TenantRepository.GetRtEntitiesGraphByTypeAsync(session, queryCkTypeId, queryOptions,
                         roleIdDirectionPairs, skip, take)
                     : context.TenantRepository.GetRtEntitiesGraphByTypeAsync(session, queryCkTypeId, queryOptions,
                         roleIdDirectionPairs, skip, take, includeTotalCount: false),
-                PagedReadSignal.For(NodeType, nodeContext, context.TenantId, queryCkTypeId));
+                signal);
 
         await session.CommitTransactionAsync();
 
@@ -189,6 +191,20 @@ public class GetQueryByIdNode(
         dataContext.Set(c.TargetPath, queryResult, c.DocumentMode, c.TargetValueKind, c.TargetValueWriteMode);
 
         await next(dataContext, nodeContext);
+        return;
+
+        async Task<IResultSet<RtEntityGraphItem>> ReadAggregationAsync()
+        {
+            try
+            {
+                return await context.TenantRepository.GetRtEntitiesGraphByTypeAsync(session, queryCkTypeId,
+                    queryOptions, roleIdDirectionPairs, null, null);
+            }
+            catch (RuntimeAggregationLimitExceededException e)
+            {
+                throw RuntimeReadLimitExceededException.ForAggregation(signal, e);
+            }
+        }
     }
 
     private static void ConfigureAggregationQueryOptions(RtAggregationRtQuery aggregationQuery,

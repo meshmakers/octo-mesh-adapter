@@ -94,7 +94,8 @@ internal class GetAssociationTargetsNode(NodeDelegate next, IMeshEtlContext etlC
         GraphDirections[] directions = graphDirection.Value == GraphDirections.Any
             ? [GraphDirections.Inbound, GraphDirections.Outbound]
             : [graphDirection.Value];
-        var result = await _paging.ReadPerOriginAsync(originRtIds, queryOptions,
+        // AB#11347: in Enforce an origin with more targets than the limit fails the node; the result is never cut.
+        var result = await _paging.ReadPerOriginWithLimitAsync(originRtIds, queryOptions,
             directions.Select(direction =>
                     (Func<IReadOnlyCollection<OctoObjectId>, int, int, Task<IMultipleOriginResultSet<RtEntity>>>)(
                         (origins, skip, take) => etlContext.TenantRepository.GetRtAssociationTargetsAsync(session,

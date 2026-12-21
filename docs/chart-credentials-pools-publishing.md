@@ -56,8 +56,8 @@ genuinely process-level and now say so:
 | Site | Why `DedicatedTenantId` is correct |
 |---|---|
 | `Services/ServiceAccountTokenService.ResolveTenantId` | The fallback for a service-account configuration that names no tenant — the adapter's *own* tenant, not any execution's. |
-| `Services/HttpRequests/HttpRequestService.IsCallerAuthorizedAsync` | Inbound routes are published under the adapter's own tenant prefix. |
-| `Services/HttpRequests/HttpRequestService.GetUri` | The `/{tenant}` route prefix itself. |
+| `Services/HttpRequests/IdentityTokenCallerCheck.IsCallerAuthorizedAsync` | Inbound routes are published under the adapter's own tenant prefix. |
+| `HttpRouteService.GetUri` (octo-communication-sdk, `Sdk.Common.Web`) | The `/{tenant}` route prefix itself. |
 | `Configuration/DependencyInjection/ServiceCollectionExtensions` | `CommunicationServiceClientOptions` — the `DeployDataFlow`/`DeployPipeline` node's client talks to the controller *as this adapter*, on its own tenant route. |
 
 All four are **null on a pool member**, which has no tenant of its own — so a mistaken read there

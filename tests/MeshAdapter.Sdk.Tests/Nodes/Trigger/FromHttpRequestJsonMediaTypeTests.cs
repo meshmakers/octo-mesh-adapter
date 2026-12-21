@@ -13,7 +13,9 @@ using MeshAdapter.Sdk.Tests.Services.HttpRequests;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using HttpMethod = Meshmakers.Octo.MeshAdapter.Nodes.Trigger.HttpMethod;
+using HttpMethod = Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers.HttpMethod;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers;
+using Meshmakers.Octo.Sdk.Common.Web.HttpTriggers;
 
 namespace MeshAdapter.Sdk.Tests.Nodes.Trigger;
 
@@ -28,17 +30,17 @@ public class FromHttpRequestJsonMediaTypeTests
     private const string JsonBody = "{\"name\":\"test\",\"value\":42}";
 
     private readonly RecordingAdapterEventService _eventService = new();
-    private readonly HttpRequestService _httpRequestService;
+    private readonly HttpRouteService _httpRequestService;
     private readonly INodeContext _nodeContext = A.Fake<INodeContext>();
     private readonly ITriggerContext _triggerContext = A.Fake<ITriggerContext>();
     private JsonNode? _input;
 
     public FromHttpRequestJsonMediaTypeTests()
     {
-        _httpRequestService = new HttpRequestService(
+        _httpRequestService = MeshHttpTrigger.CreateRouteService(
             Options.Create(new AdapterOptions { DedicatedTenantId = TenantId }),
             Options.Create(new MeshAdapterConfiguration { AuditAnonymousInvocations = false }),
-            _eventService, NullLogger<HttpRequestService>.Instance);
+            _eventService);
 
         A.CallTo(() => _triggerContext.TenantId).Returns(TenantId);
         A.CallTo(() => _triggerContext.NodeContext).Returns(_nodeContext);
@@ -54,7 +56,7 @@ public class FromHttpRequestJsonMediaTypeTests
             {
                 Path = "/webhook", Method = HttpMethod.Post, AllowAnonymous = true
             });
-        var node = new FromHttpRequestNode2(NullLogger<FromHttpRequestNode2>.Instance, _httpRequestService,
+        var node = MeshHttpTrigger.CreateFromHttpRequestNode2(_httpRequestService,
             _eventService, A.Fake<IHttpTriggerDryRunEndpoints>());
 
         await node.StartAsync(_triggerContext);
@@ -191,25 +193,5 @@ public class FromHttpRequestJsonMediaTypeTests
         var input = await SendToVersion1(JsonBody, "application/json");
 
         Assert.Equal(42, input["body"]?["value"]?.GetValue<int>());
-    }
-
-    [Theory]
-    [InlineData("application/json", true)]
-    [InlineData("application/json; charset=utf-8", true)]
-    [InlineData("APPLICATION/JSON ; charset=\"utf-8\"", true)]
-    [InlineData("application/ld+json", true)]
-    [InlineData("application/merge-patch+json", true)]
-    [InlineData("text/json", false)]
-    [InlineData("text/plain", false)]
-    [InlineData("application/jsonx", false)]
-    [InlineData("application/x-json-stream", false)]
-    [InlineData("application/vnd.foo+jsonx", false)]
-    [InlineData("multipart/form-data; boundary=x", false)]
-    [InlineData("", false)]
-    [InlineData(null, false)]
-    [InlineData("not a media type", false)]
-    public void IsJsonMediaType_ComparesTheMediaTypeWithoutParameters(string? contentType, bool expected)
-    {
-        Assert.Equal(expected, HttpRequestService.IsJsonMediaType(contentType));
     }
 }

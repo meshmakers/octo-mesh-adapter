@@ -24,7 +24,9 @@ using Meshmakers.Octo.Sdk.MeshAdapter.Services.HttpRequests;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using HttpMethod = Meshmakers.Octo.MeshAdapter.Nodes.Trigger.HttpMethod;
+using HttpMethod = Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers.HttpMethod;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers;
+using Meshmakers.Octo.Sdk.Common.Web.HttpTriggers;
 
 namespace MeshAdapter.Sdk.Tests.Services;
 
@@ -162,17 +164,17 @@ public class FailedOnPurposeRunLoggingTests
 
     private async Task<(int StatusCode, JsonNode Response)> SendHttpRequestAsync()
     {
-        var httpRequestService = new HttpRequestService(
+        var httpRequestService = MeshHttpTrigger.CreateRouteService(
             Microsoft.Extensions.Options.Options.Create(new AdapterOptions { DedicatedTenantId = TenantId }),
             Microsoft.Extensions.Options.Options.Create(new MeshAdapterConfiguration()),
-            _events, _logs.CreateLogger<HttpRequestService>());
+            _events, _logs.CreateLogger<IdentityTokenCallerCheck>(), _logs.CreateLogger<HttpRouteService>());
         var triggerNodeContext = A.Fake<INodeContext>();
         A.CallTo(() => triggerNodeContext.GetNodeConfiguration<FromHttpRequestNodeConfiguration2>())
             .Returns(new FromHttpRequestNodeConfiguration2
                 { Path = "/gaps", Method = HttpMethod.Post, AllowAnonymous = true });
         var triggerContext = TriggerContext(triggerNodeContext);
-        var node = new FromHttpRequestNode2(_logs.CreateLogger<FromHttpRequestNode2>(), httpRequestService, _events,
-            A.Fake<IHttpTriggerDryRunEndpoints>());
+        var node = MeshHttpTrigger.CreateFromHttpRequestNode2(httpRequestService, _events,
+            A.Fake<IHttpTriggerDryRunEndpoints>(), _logs);
         await node.StartAsync(triggerContext);
 
         var httpContext = new DefaultHttpContext();

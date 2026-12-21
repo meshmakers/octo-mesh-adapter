@@ -16,7 +16,9 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using HttpMethod = Meshmakers.Octo.MeshAdapter.Nodes.Trigger.HttpMethod;
+using HttpMethod = Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers.HttpMethod;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers;
+using Meshmakers.Octo.Sdk.Common.Web.HttpTriggers;
 
 namespace MeshAdapter.Sdk.Tests.Nodes.Trigger;
 
@@ -25,17 +27,17 @@ public class FromHttpRequestNode2Tests
     private const string TenantId = "testTenant";
 
     private readonly RecordingAdapterEventService _eventService = new();
-    private readonly HttpRequestService _httpRequestService;
+    private readonly HttpRouteService _httpRequestService;
 
     private readonly INodeContext _nodeContext = A.Fake<INodeContext>();
     private readonly ITriggerContext _triggerContext = A.Fake<ITriggerContext>();
 
     public FromHttpRequestNode2Tests()
     {
-        _httpRequestService = new HttpRequestService(
+        _httpRequestService = MeshHttpTrigger.CreateRouteService(
             Options.Create(new AdapterOptions { DedicatedTenantId = TenantId }),
             Options.Create(new MeshAdapterConfiguration { AuditAnonymousInvocations = false }),
-            _eventService, NullLogger<HttpRequestService>.Instance);
+            _eventService);
 
         A.CallTo(() => _triggerContext.TenantId).Returns(TenantId);
         A.CallTo(() => _triggerContext.NodeContext).Returns(_nodeContext);
@@ -43,7 +45,7 @@ public class FromHttpRequestNode2Tests
             .Returns(Task.FromResult<object?>(null));
     }
 
-    private FromHttpRequestNode2 CreateNode(bool allowAnonymous, params string[] requiredRoles)
+    private ITriggerPipelineNode CreateNode(bool allowAnonymous, params string[] requiredRoles)
     {
         A.CallTo(() => _nodeContext.GetNodeConfiguration<FromHttpRequestNodeConfiguration2>())
             .Returns(new FromHttpRequestNodeConfiguration2
@@ -52,7 +54,7 @@ public class FromHttpRequestNode2Tests
                 RequiredRoles = requiredRoles
             });
 
-        return new FromHttpRequestNode2(NullLogger<FromHttpRequestNode2>.Instance, _httpRequestService,
+        return MeshHttpTrigger.CreateFromHttpRequestNode2(_httpRequestService,
             _eventService, A.Fake<IHttpTriggerDryRunEndpoints>());
     }
 
@@ -202,7 +204,7 @@ public class FromHttpRequestNode2Tests
     /// AB#5031: the caller's raw bearer token has to reach <see cref="ExecutePipelineOptions" />, the
     /// per-execution side channel the delegation ("on-behalf-of") path in <c>AnthropicAiQuery@1</c>
     /// reads as <c>subject_token</c>. Without this pass-through the token is collected by
-    /// <c>HttpRequestService</c> and then dropped, and every delegating node fails closed.
+    /// <c>HttpRouteService</c> and then dropped, and every delegating node fails closed.
     /// It must NOT travel in the pipeline data: that root is echoed back in the response,
     /// persistable by <c>SetPipelineExecutionResult@1</c> and shown in the Studio debug panel.
     /// </remarks>

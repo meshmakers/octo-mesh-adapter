@@ -24,6 +24,7 @@ using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Trigger;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services.CallerBinding;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services.HttpRequests;
+using Meshmakers.Octo.Sdk.Common.Web.HttpTriggers;
 using Meshmakers.Octo.Sdk.ServiceClient.CommunicationControllerServices;
 using Meshmakers.Octo.Services.Notifications.Services;
 using Meshmakers.Octo.Sdk.PostgreSqlNodes;
@@ -46,6 +47,15 @@ public static class ServiceCollectionExtensions
         // Attention! Sequence of registration is important
         // First, we register the data pipeline nodes and services, afterward we replace
         // some services with our own implementations
+
+        // The HTTP trigger (FromHttpRequest@2, the route service and its middleware) comes from the SDK. Its caller
+        // check, audit, dry run and error mapping are registered here, before AddHttpRequestTrigger() below, so the
+        // SDK's defaults for an edge adapter (site token, log-only audit, no dry run) never apply in this adapter.
+        services.AddSingleton<IHttpRouteCallerCheck, IdentityTokenCallerCheck>();
+        services.AddSingleton<IHttpRouteAudit, TenantEventHttpRouteAudit>();
+        services.AddSingleton<IHttpTriggerDryRunEndpoints, HttpTriggerDryRunEndpoints>();
+        services.AddSingleton<IHttpRouteErrorMapper, RuntimeRepositoryHttpRouteErrorMapper>();
+
         var dataPipelineBuilder = services.AddDataPipeline()
             .AddMeshDataPipelineNodes()
             .AddSimulationNodes()
@@ -143,7 +153,7 @@ public static class ServiceCollectionExtensions
             .RegisterTriggerNode<FromMicrosoftGraphNode>()
             .RegisterTriggerNode<FromMicrosoftGraphEmailNode>()
             .RegisterTriggerNode<FromHttpRequestNode>()
-            .RegisterTriggerNode<FromHttpRequestNode2>()
+            .AddHttpRequestTrigger()
             .RegisterTriggerNode<FromPipelineTriggerEventNode>()
             .RegisterTriggerNode<FromNotificationScheduleNode>()
             .RegisterTriggerNode<FromSendNotificationNode>()
@@ -152,8 +162,6 @@ public static class ServiceCollectionExtensions
             .RegisterTriggerNode<FromSignalNode>()
             .RegisterEtlContext<IMeshEtlContext>();
 
-        services.AddSingleton<IHttpRequestService, HttpRequestService>();
-        services.AddSingleton<IHttpTriggerDryRunEndpoints, HttpTriggerDryRunEndpoints>();
         services.AddSingleton<IServiceAccountTokenService, ServiceAccountTokenService>();
         // Cross-tenant access within a tenant subtree: the registry (relation), the identity proof and the guard that
         // combines them. TryAdd, so a host can wire another identity provider.

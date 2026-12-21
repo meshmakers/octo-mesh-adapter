@@ -11,7 +11,10 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Trigger;
 using Microsoft.Extensions.Logging.Abstractions;
-using HttpMethod = Meshmakers.Octo.MeshAdapter.Nodes.Trigger.HttpMethod;
+using HttpMethod = Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers.HttpMethod;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers;
+using Meshmakers.Octo.Sdk.Common.Web.HttpTriggers;
+using MeshAdapter.Sdk.Tests.Services.HttpRequests;
 
 namespace MeshAdapter.Sdk.Tests.Nodes.Trigger;
 
@@ -235,8 +238,8 @@ public class HttpTriggerDryRunTests
         var registration = A.Fake<IAsyncDisposable>();
         A.CallTo(() => endpoints.Register(_context, A<FromHttpRequestNodeConfiguration2>._)).Returns(registration);
         A.CallTo(() => _context.NodeContext.GetNodeConfiguration<FromHttpRequestNodeConfiguration2>()).Returns(Route());
-        var http = A.Fake<Meshmakers.Octo.Sdk.MeshAdapter.Services.HttpRequests.IHttpRequestService>();
-        var node = new FromHttpRequestNode2(NullLogger<FromHttpRequestNode2>.Instance, http,
+        var http = A.Fake<IHttpRouteService>();
+        var node = MeshHttpTrigger.CreateFromHttpRequestNode2(http,
             A.Fake<Meshmakers.Octo.Sdk.MeshAdapter.Services.IAdapterEventService>(), endpoints);
 
         await node.StartAsync(_context);

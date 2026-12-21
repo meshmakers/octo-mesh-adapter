@@ -29,7 +29,9 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
-using HttpMethod = Meshmakers.Octo.MeshAdapter.Nodes.Trigger.HttpMethod;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers;
+using Meshmakers.Octo.Sdk.Common.Web.HttpTriggers;
+using HttpMethod = Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers.HttpMethod;
 
 namespace MeshAdapter.Sdk.IntegrationTests.Nodes.Trigger;
 
@@ -399,7 +401,10 @@ public sealed class FromHttpRequestNode2AuthorizationTests : IDisposable
                     services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
                     services.AddSingleton<IConfigureOptions<JwtBearerOptions>, ConfigureJwtBearerOptions>();
                     services.AddSingleton<IAdapterEventService>(_eventService);
-                    services.AddSingleton<IHttpRequestService, HttpRequestService>();
+                    // The SDK route service with the caller check and audit the mesh adapter plugs in.
+                    services.AddSingleton<IHttpRouteCallerCheck, IdentityTokenCallerCheck>();
+                    services.AddSingleton<IHttpRouteAudit, TenantEventHttpRouteAudit>();
+                    services.AddSingleton<IHttpRouteService, HttpRouteService>();
                     services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
                     {
                         // Authority makes the handler build a ConfigurationManager that would fetch
@@ -424,8 +429,8 @@ public sealed class FromHttpRequestNode2AuthorizationTests : IDisposable
                 {
                     app.UseOctoMeshAdapter();
 
-                    var node = new FromHttpRequestNode2(NullLogger<FromHttpRequestNode2>.Instance,
-                        app.ApplicationServices.GetRequiredService<IHttpRequestService>(), _eventService,
+                    var node = CreateFromHttpRequestNode2(
+                        app.ApplicationServices.GetRequiredService<IHttpRouteService>(), _eventService,
                         A.Fake<IHttpTriggerDryRunEndpoints>());
                     node.StartAsync(_triggerContext).GetAwaiter().GetResult();
                 }))
@@ -501,5 +506,32 @@ public sealed class FromHttpRequestNode2AuthorizationTests : IDisposable
         }
 
         return new JwtSecurityTokenHandler().CreateEncodedJwt(descriptor);
+    }
+
+    /// <summary>
+    ///     <c>FromHttpRequest@2</c> (internal to the SDK), created the way the pipeline creates it: through the node
+    ///     lookup of <c>AddHttpRequestTrigger()</c>, with the route service of the host and the audit, error mapping
+    ///     and dry run the mesh adapter plugs in.
+    /// </summary>
+    private static ITriggerPipelineNode CreateFromHttpRequestNode2(IHttpRouteService routeService,
+        IAdapterEventService eventService, IHttpTriggerDryRunEndpoints dryRunEndpoints)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(routeService);
+        services.AddSingleton<IHttpRouteAudit>(new TenantEventHttpRouteAudit(eventService));
+        services.AddSingleton<IHttpRouteErrorMapper, RuntimeRepositoryHttpRouteErrorMapper>();
+        services.AddSingleton(dryRunEndpoints);
+        services.AddDataPipeline().AddHttpRequestTrigger();
+
+        var provider = services.BuildServiceProvider();
+        var lookup = provider.GetRequiredService<INodeLookupService>();
+        if (!lookup.TryGetNodeConfigurationQualifiedName(typeof(FromHttpRequestNodeConfiguration2), out var name)
+            || !lookup.TryCreateInstance(provider, name, out var node))
+        {
+            throw new InvalidOperationException("FromHttpRequest@2 is not registered by AddHttpRequestTrigger().");
+        }
+
+        return node;
     }
 }

@@ -10,8 +10,8 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services.HttpRequests;
 using Microsoft.Extensions.Logging;
-using HttpMethod = Meshmakers.Octo.MeshAdapter.Nodes.Trigger.HttpMethod;
-using HttpRequestOptions = Meshmakers.Octo.Sdk.MeshAdapter.Services.HttpRequests.HttpRequestOptions;
+using HttpMethod = Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers.HttpMethod;
+using Meshmakers.Octo.Sdk.Common.Web.HttpTriggers;
 
 using Meshmakers.Octo.Sdk.MeshAdapter.Services.CallerBinding;
 
@@ -30,7 +30,7 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Trigger;
 // ReSharper disable once ClassNeverInstantiated.Global
 internal class FromTeamsBotNode(
     ILogger<FromTeamsBotNode> logger,
-    IHttpRequestService httpRequestService,
+    IHttpRouteService httpRouteService,
     IHttpClientFactory httpClientFactory,
     IChannelCallerBinder callerBinder) : ITriggerPipelineNode
 {
@@ -74,7 +74,7 @@ internal class FromTeamsBotNode(
         // so it carries no verified principal, and the Bot Framework credential in the Authorization
         // header is not an OctoMesh token — nothing here may be delegated with it (AB#5031). The
         // node reads that header itself via ReceivesCredentialHeaders, see ValidateInboundToken.
-        var requestOptions = new HttpRequestOptions(c.Route, HttpMethod.Post, async (input, _) =>
+        var requestOptions = new HttpRouteOptions(c.Route, HttpMethod.Post, async (input, _) =>
         {
             try
             {
@@ -100,7 +100,7 @@ internal class FromTeamsBotNode(
             // Bot Framework issues its own tokens, so the platform token gate cannot apply here;
             // the node validates the inbound Authorization header itself (see ValidateInboundToken).
         }, allowAnonymous: true, requiredRoles: [], receivesCredentialHeaders: true);
-        _routeHandle = httpRequestService.CreateRoute(requestOptions);
+        _routeHandle = httpRouteService.CreateRoute(requestOptions);
 
         logger.LogInformation("FromTeamsBot: listening on {Route}", c.Route);
         return Task.CompletedTask;

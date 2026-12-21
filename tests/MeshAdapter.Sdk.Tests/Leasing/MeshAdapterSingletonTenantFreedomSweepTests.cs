@@ -42,10 +42,11 @@ public class MeshAdapterSingletonTenantFreedomSweepTests
                 "Resolves the tenant repository from pipelineRegistration.TenantId on every call and "
                 + "keeps nothing between calls. The CK cache it warms is ICkCacheService, which "
                 + "CkModelCacheLeaseParticipant unloads on release.",
-            ["HttpRequestService"] =
-                "Its route prefix comes from AdapterOptions.DedicatedTenantId, which a pool member "
-                + "does not set - a member exposes no tenant-prefixed HTTP routes of its own. The "
-                + "per-request tenant check reads the route, not a field.",
+            ["IdentityTokenCallerCheck"] =
+                "The caller check of the HTTP routes. It compares the token tenant with "
+                + "AdapterOptions.DedicatedTenantId, read on every request, which a pool member does not "
+                + "set - a member exposes no tenant-prefixed HTTP routes of its own. It keeps no state "
+                + "between requests; the tenant it names is a claim name constant.",
             ["BorrowerIdentityLeaseParticipant"] =
                 "AB#4924. Holds the borrower credential only as a method parameter for the length of "
                 + "EnterLeaseAsync, and empties the token holder on leave. "

@@ -17,7 +17,8 @@ namespace MeshAdapter.Sdk.Tests.Services;
 ///     <para>
 ///         The pieces exist already — <c>PipelineIdentityResolverTests</c> covers the resolution,
 ///         <c>ServiceAccountTokenServiceTests</c> the two grants, <c>FromHttpRequestNode2Tests</c> the
-///         one trigger that carries a caller, <c>AnthropicAiQueryNodeDelegationTests</c> the AI path,
+///         HTTP trigger, one of the two triggers that carry a caller (with <c>FromExecutePipelineCommand</c>),
+///         <c>AnthropicAiQueryNodeDelegationTests</c> the AI path,
 ///         and <c>SessionIdentityIntegrationTests</c> the real session. What was missing is the join:
 ///         a single place that says which trigger produces which identity situation, and what the
 ///         effective identity is in each. That is what fails when someone adds a trigger, changes a
@@ -379,7 +380,6 @@ public class PipelineIdentityMatrixTests
 
         Assert.Equal([
             "FromEmailNode.cs",
-            "FromHttpRequestNode2.cs",
             "FromMicrosoftGraphEmailNode.cs",
             "FromMicrosoftGraphNode.cs",
             "FromSignalNode.cs",
@@ -415,7 +415,6 @@ public class PipelineIdentityMatrixTests
         [
             "FromEmailNode.cs",              // Channel
             "FromHttpRequestNode.cs",        // HttpAnonymous (deprecated @1: no caller at all)
-            "FromHttpRequestNode2.cs",       // HttpWithVerifiedCaller / HttpAnonymous
             "FromMicrosoftGraphEmailNode.cs",// Channel
             "FromMicrosoftGraphNode.cs",     // Channel
             "FromNotificationScheduleNode.cs", // CronPipelineTrigger (one tick per notification preference)

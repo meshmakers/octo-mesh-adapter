@@ -27,7 +27,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using HttpMethod = Meshmakers.Octo.MeshAdapter.Nodes.Trigger.HttpMethod;
+using HttpMethod = Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers.HttpMethod;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers;
+using Meshmakers.Octo.Sdk.Common.Web.HttpTriggers;
 
 namespace MeshAdapter.Sdk.Tests.Secrets.Captcha;
 
@@ -39,7 +41,7 @@ public class VerifyCaptchaPipelineTests : VerifyCaptchaTestBase
     private readonly RecordingLoggerProvider _logs = new();
     private readonly RecordingAdapterEventService _events = new();
     private readonly IPipelineExecutionReporter _reporter = A.Fake<IPipelineExecutionReporter>();
-    private readonly HttpRequestService _httpRequestService;
+    private readonly HttpRouteService _httpRequestService;
     private readonly MeshAdapterTriggerContext _triggerContext;
     private readonly DefaultPipelineDebugger _debugger;
 
@@ -89,10 +91,10 @@ public class VerifyCaptchaPipelineTests : VerifyCaptchaTestBase
                 { Path = "/registration", Method = HttpMethod.Post, AllowAnonymous = true });
         _triggerContext = new MeshAdapterTriggerContext(provider, SecretTestSupport.TenantId, dataFlowRtId,
             pipelineRtEntityId, triggerNodeContext, A.Fake<IGlobalConfiguration>());
-        _httpRequestService = new HttpRequestService(
+        _httpRequestService = MeshHttpTrigger.CreateRouteService(
             Microsoft.Extensions.Options.Options.Create(new AdapterOptions { DedicatedTenantId = SecretTestSupport.TenantId }),
             Microsoft.Extensions.Options.Options.Create(new MeshAdapterConfiguration { AuditAnonymousInvocations = true }),
-            _events, NullLogger<HttpRequestService>.Instance);
+            _events);
     }
 
     [Fact]
@@ -128,7 +130,7 @@ public class VerifyCaptchaPipelineTests : VerifyCaptchaTestBase
 
     private async Task<string> Post(string body)
     {
-        var node = new FromHttpRequestNode2(NullLogger<FromHttpRequestNode2>.Instance, _httpRequestService, _events,
+        var node = MeshHttpTrigger.CreateFromHttpRequestNode2(_httpRequestService, _events,
             A.Fake<IHttpTriggerDryRunEndpoints>());
         await node.StartAsync(_triggerContext);
         var context = new DefaultHttpContext();

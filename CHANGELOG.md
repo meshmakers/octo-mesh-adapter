@@ -4,6 +4,25 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Changed (HTTP trigger from the SDK)
+
+- AB#11573: `FromHttpRequest@2`, its route service, response guard and middleware, its configuration and the
+  `HttpMethod` enum come from octo-communication-sdk (`Sdk.Common.Web`, `Sdk.Pipeline`); same node name, version and
+  properties. The mesh adapter plugs in its caller check (`IdentityTokenCallerCheck`), its tenant event audit
+  (`TenantEventHttpRouteAudit`), its dry run and its `RuntimeRepositoryException` answer
+  (`RuntimeRepositoryHttpRouteErrorMapper`) before `AddHttpRequestTrigger()`. Behaviour is unchanged except that the
+  route table is now thread-safe and a replaced pipeline cannot remove the route of its successor. No site token and
+  no CORS origin is configured, so neither applies to the mesh adapter. `FromHttpRequestNodeConfiguration2` and
+  `HttpMethod` moved out of the `Meshmakers.Octo.MeshAdapter.Nodes` package into `Meshmakers.Octo.Sdk.Pipeline`
+  (`Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers`).
+- Renamed log categories (for log filters and queries): `Meshmakers.Octo.Sdk.MeshAdapter.Services.HttpRequests.HttpRequestService`
+  is now `Meshmakers.Octo.Sdk.Common.Web.HttpTriggers.HttpRouteService`,
+  `Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Trigger.FromHttpRequestNode2` is now
+  `Meshmakers.Octo.Sdk.Common.Web.HttpTriggers.FromHttpRequestNode2`, and the caller check logs as
+  `Meshmakers.Octo.Sdk.MeshAdapter.Services.HttpRequests.IdentityTokenCallerCheck`. No Dash0 rule, dashboard or
+  log-level setting used the old names. The exception of a refused or duplicate route is now the SDK's
+  `HttpRouteException` instead of `Meshmakers.Octo.Sdk.MeshAdapter.Services.HttpRequests.HttpRequestException`.
+
 ### Fixed (a node read is complete or fails, never cut)
 
 - AB#11347 (Feature AB#10603; breaking in `Enforce`): `GetRtEntitiesByType@1`, `GetQueryById@1` (simple queries) and

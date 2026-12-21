@@ -7,6 +7,7 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.CommunityAllocation;
+using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 
@@ -27,8 +28,11 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 internal class CommunityEnergyBalanceNode(
     NodeDelegate next,
     IMeshEtlContext etlContext,
-    ISystemContext systemContext) : IPipelineNode
+    ISystemContext systemContext,
+    RtReadPaging? paging = null) : IPipelineNode
 {
+    private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
+
     private const string NodeName = "CommunityEnergyBalance";
 
     /// <summary>Clock deciding which slots are closed; replaced by tests.</summary>
@@ -66,7 +70,7 @@ internal class CommunityEnergyBalanceNode(
         var session = await etlContext.GetSessionForAsync(c.Identity);
         session.StartTransaction();
         var members = await CommunityMemberLoader.LoadAsync(etlContext.TenantRepository, session,
-            CommunityModelSchema.From(c), timeZone, nodeContext, NodeName);
+            CommunityModelSchema.From(c), timeZone, nodeContext, NodeName, _paging, etlContext.TenantId);
         await session.CommitTransactionAsync();
 
         // Same deterministic member order as the final run (rtId ordinal).

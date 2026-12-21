@@ -34,6 +34,7 @@ public class AnthropicAiQueryNodeMcpIdentityTests : NodeTestBase
     private readonly ITenantRepository _tenantRepository = A.Fake<ITenantRepository>();
     private readonly IServiceAccountTokenService _tokenService = A.Fake<IServiceAccountTokenService>();
     private readonly RecordingHandler _http = new();
+    private string? _mcpServerAllowList = McpBaseUrl;
 
     public AnthropicAiQueryNodeMcpIdentityTests()
     {
@@ -88,7 +89,8 @@ public class AnthropicAiQueryNodeMcpIdentityTests : NodeTestBase
         A.CallTo(() => dataContext.GetKind("$.text")).Returns(DataKind.String);
         A.CallTo(() => dataContext.Get<string>("$.text")).Returns("some content");
 
-        var node = new AnthropicAiQueryNode(next, _etlContext, factory, _tokenService);
+        var node = new AnthropicAiQueryNode(next, _etlContext, factory, _tokenService,
+            Microsoft.Extensions.Options.Options.Create(new Meshmakers.Octo.Sdk.MeshAdapter.Configuration.MeshAdapterConfiguration { McpServerAllowList = _mcpServerAllowList }));
         return (node, dataContext, nodeContext, logger);
     }
 
@@ -182,6 +184,24 @@ public class AnthropicAiQueryNodeMcpIdentityTests : NodeTestBase
             r => Assert.Equal("service-account-token", r.Bearer));
         Assert.All(_http.McpRequests, u => Assert.Equal($"{McpBaseUrl}/testTenant/mcp", u.ToString()));
         Assert.DoesNotContain(Warnings(logger), w => w.Contains("skips MCP"));
+    }
+
+    [Fact]
+    public async Task ServiceAccountIdentity_WithoutTheAdapterAllowList_SendsNoTokenAndQueriesWithoutTools()
+    {
+        _mcpServerAllowList = null;
+        var config = Config();
+        config.McpServiceAccountConfigName = ServiceAccountConfig;
+        var (node, dataContext, nodeContext, logger) = Prepare(config);
+
+        await node.ProcessObjectAsync(dataContext, nodeContext);
+
+        Assert.Empty(_http.McpRequests);
+        Assert.Single(_http.AnthropicBodies);
+        A.CallTo(() => _tokenService.AcquireServiceAccountTokenAsync(A<ITenantRepository>._, A<string>._,
+            A<CancellationToken>._)).MustNotHaveHappened();
+        var refusal = Assert.Single(Warnings(logger), warning => warning.Contains("OCTO_ADAPTER__MCPSERVERALLOWLIST"));
+        Assert.Contains("mcp.example.com", refusal);
     }
 
     [Fact]

@@ -30,7 +30,8 @@ internal sealed class LlmQueryEngine(
     IMeshEtlContext etlContext,
     IHttpClientFactory httpClientFactory,
     IServiceAccountTokenService serviceAccountTokenService,
-    Func<string, IChatClient> chatClientFactory)
+    Func<string, IChatClient> chatClientFactory,
+    McpServerAllowList mcpServerAllowList)
 {
     /// <summary>The cap of <see cref="LlmQueryOptions.MaxToolResultChars" /> a node does not set.</summary>
     internal const int DefaultMaxToolResultChars = 50_000;
@@ -441,10 +442,23 @@ internal sealed class LlmQueryEngine(
                 nodeContext.NodePath.ToString()));
         }
 
+        var mcpRefusedByAllowList = false;
+        if (!string.IsNullOrEmpty(mcpServerUrl) && !mcpSkippedForMissingIdentity)
+        {
+            var legacyEndpointUrl = LlmMcpSession.LegacyEndpointUrl(mcpServerUrl, etlContext.TenantId);
+            var refusal = RefuseUnlistedMcpServer(legacyEndpointUrl, nodeContext);
+            if (refusal != null)
+            {
+                nodeContext.Warning($"{options.NodeDisplayName} makes no MCP call: {refusal} The query runs " +
+                                    "without tools.");
+                mcpRefusedByAllowList = true;
+            }
+        }
+
         // Load MCP tools if configured
         List<AITool>? mcpTools = null;
         var mcpAuthorized = false;
-        if (!string.IsNullOrEmpty(mcpServerUrl) && !mcpSkippedForMissingIdentity)
+        if (!string.IsNullOrEmpty(mcpServerUrl) && !mcpSkippedForMissingIdentity && !mcpRefusedByAllowList)
         {
             // Authenticate to the MCP server via a ServiceAccountConfiguration.
             // With mcpDelegateToCaller the token instead runs on the calling user's identity and
@@ -480,6 +494,49 @@ internal sealed class LlmQueryEngine(
             : McpToolSet.FromSingleServer(McpSession,
                 LlmMcpSession.LegacyEndpointUrl(mcpServerUrl!, etlContext.TenantId), mcpTools);
         return (toolSet, mcpTools, mcpNotCalled);
+    }
+
+    private bool _ignoredAllowListEntriesReported;
+
+    /// <summary>
+    ///     A service-account or delegated token reaches an MCP server only when the adapter's MCP server allow-list
+    ///     (deployment configuration, never tenant data) holds it. Returns why the server is refused, naming its host and
+    ///     the setting, or <c>null</c> when it is listed.
+    /// </summary>
+    private string? RefuseUnlistedMcpServer(string endpointUrl, INodeContext nodeContext)
+    {
+        ReportIgnoredAllowListEntries(nodeContext);
+        var setting = $"the adapter's MCP server allow-list ({McpServerAllowList.EnvironmentVariable}, chart value " +
+                      $"{McpServerAllowList.ChartValue})";
+        if (!Uri.TryCreate(endpointUrl, UriKind.Absolute, out var endpoint))
+        {
+            return $"its MCP URL is not an absolute URL, so no service-account or delegated token is sent; {setting} " +
+                   "lists the servers that may receive one.";
+        }
+
+        var hostName = endpoint.IsDefaultPort ? endpoint.Host : $"{endpoint.Host}:{endpoint.Port}";
+        if (mcpServerAllowList.IsEmpty)
+        {
+            return $"{setting} is empty, so no service-account or delegated token is sent to host '{hostName}'.";
+        }
+
+        return mcpServerAllowList.Allows(endpoint)
+            ? null
+            : $"host '{hostName}' is not on {setting}, so no service-account or delegated token is sent to it.";
+    }
+
+    private void ReportIgnoredAllowListEntries(INodeContext nodeContext)
+    {
+        if (_ignoredAllowListEntriesReported || mcpServerAllowList.IgnoredEntryCount == 0)
+        {
+            return;
+        }
+
+        _ignoredAllowListEntriesReported = true;
+        nodeContext.Warning(
+            $"{mcpServerAllowList.IgnoredEntryCount} entries of the adapter's MCP server allow-list " +
+            $"({McpServerAllowList.EnvironmentVariable}) break the URL rule (https, plain http only on a loopback " +
+            "address, no user info, query or fragment) and are ignored.");
     }
 
     /// <summary>
@@ -583,6 +640,11 @@ internal sealed class LlmQueryEngine(
         {
             return "the node runs on the caller's identity (identity: Caller), but the configuration names no " +
                    "ServiceAccountConfigurationName to delegate through.";
+        }
+
+        if (hasServiceAccount && RefuseUnlistedMcpServer(configuration.ServerUrl, nodeContext) is { } refusal)
+        {
+            return refusal;
         }
 
         var session = new LlmMcpSession(etlContext, httpClientFactory, serviceAccountTokenService);

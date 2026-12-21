@@ -293,11 +293,26 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
                 targetPath: $.users
             """);
 
+    /// <summary>
+    ///     AB#11254 (replaces <c>SimulateEnergyMeasurements_ReadsTheWholeType_WarnsOnce_AndCountsOnce</c>, which pinned
+    ///     the former unbounded read and its 41001): both versions read their anchors and the anchors' parents in pages
+    ///     of at most MaxTake and are never capped or refused. Off with the default limit is the reference. In Warn and
+    ///     in Enforce, with MaxTake 1 (three anchors, three pages) and DefaultTake / MaxResultTake 1 (below the anchor
+    ///     count), the node logs none of 41001, 41003, 41004 and 41005, counts nothing, simulates every anchor and
+    ///     returns the reference output. Positive controls in the same settings show the guard is live: in Warn an
+    ///     unbounded node (ImportDataPointMappings@1) logs 41001; in Enforce a node read with a take above MaxResultTake
+    ///     (GetRtEntitiesByType@1 with take 5) is refused with 41004 (a read without take would only be capped to
+    ///     DefaultTake, 41003).
+    /// </summary>
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
-    public async Task SimulateEnergyMeasurements_ReadsTheWholeType_WarnsOnce_AndCountsOnce(int version) =>
-        await AssertReportedOnceAsync($"SimulateEnergyMeasurements@{version}", $"""
+    public async Task SimulateEnergyMeasurements_ReadsInBoundedPages_NeverCappedOrRefused_EveryAnchor(int version)
+    {
+        await fixture.EnsureSimulationAnchorsAsync();
+        var nodeType = $"SimulateEnergyMeasurements@{version}";
+        var summaryLine = version == 2 ? "    summaryOutputPath: $.summary" : string.Empty;
+        var yaml = $"""
             transformations:
               - type: SimulateEnergyMeasurements@{version}
                 startDate: '2026-01-01T00:00:00Z'
@@ -305,20 +320,156 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
                 energyMeasurementCkTypeId: {F.ReadingType}
                 timeRangeCkRecordId: Basic/TimeRange
                 amountCkRecordId: MeshAdapterIntegrationTest/Measurement
-                parentAssociationRoleId: System/ParentChild
-                meteringPointCkTypeId: {F.ControlType}
-                producerCkTypeId: {F.ControlType}
+                parentAssociationRoleId: System/Related
+                meteringPointCkTypeId: {F.SimulationParentType}
+                producerCkTypeId: {F.SimulationParentType}
                 entityUpdatesOutputPath: $.updates
-            """);
+            {summaryLine}
+            """;
+        int[] guardEvents = [UnboundedReadEvent, 41003, 41004, WouldRefuseReadEvent];
+        try
+        {
+            fixture.GuardOptions.Mode = "Off";
+            fixture.GuardOptions.MaxTake = RuntimeReadGuardOptions.DefaultMaxTake;
+            fixture.GuardOptions.DefaultTake = null;
+            fixture.GuardOptions.MaxResultTake = null;
+            var offStart = GuardLogCount();
+            var reference = WithoutChangeTimes(await RunAsync(yaml, null));
+            GuardEvents(offStart, guardEvents).Should().BeEmpty("mode Off logs nothing");
+            AssertEveryAnchorSimulated(version, reference);
+
+            foreach (var mode in new[] { "Warn", "Enforce" })
+            {
+                fixture.GuardOptions.Mode = mode;
+                fixture.GuardOptions.MaxTake = 1;
+                fixture.GuardOptions.DefaultTake = 1;
+                fixture.GuardOptions.MaxResultTake = 1;
+                var start = GuardLogCount();
+                var count = CountFor(nodeType);
+                var wouldRefuseCount = CountFor(nodeType, WouldRefuseMode);
+
+                var output = WithoutChangeTimes(await RunAsync(yaml, null));
+
+                GuardEvents(start, guardEvents).Select(e => $"{e.EventId.Id} {e.State.GetValueOrDefault("NodeType")}")
+                    .Should().BeEmpty($"every read of {nodeType} is bounded and never capped or refused (mode {mode})");
+                CountFor(nodeType).Should().Be(count, $"mode {mode} counts nothing");
+                CountFor(nodeType, WouldRefuseMode).Should().Be(wouldRefuseCount);
+                PagedReadEvents(start).Should().Contain(e => Equals(e.State["NodeType"], nodeType) &&
+                                                             Equals(e.State["CkTypeId"], F.ReadingType),
+                    "the anchors were read in more than one page");
+                output.Should().Be(reference, $"paging does not change the result (mode {mode})");
+                AssertEveryAnchorSimulated(version, output);
+
+                // Positive control in the same settings: the guard is live.
+                var controlStart = GuardLogCount();
+                if (mode == "Warn")
+                {
+                    await RunAsync(ImportDataPointMappingsYaml, ImportDataPointMappingsInput());
+                    GuardEvents(controlStart, [UnboundedReadEvent]).Should().Contain(
+                        e => Equals(e.State["NodeType"], "ImportDataPointMappings@1"),
+                        "an unbounded read in Warn logs 41001");
+                }
+                else
+                {
+                    try
+                    {
+                        await RunAsync($"""
+                            transformations:
+                              - type: GetRtEntitiesByType@1
+                                ckTypeId: {F.ControlType}
+                                take: 5
+                                targetPath: $.controls
+                            """, null);
+                    }
+                    catch (Exception)
+                    {
+                        // The refusal may end the execution; the event below is the evidence.
+                    }
+
+                    GuardEvents(controlStart, [41004]).Should().Contain(
+                        e => Equals(e.State["NodeType"], "GetRtEntitiesByType@1"),
+                        "a take above MaxResultTake is refused in Enforce");
+                }
+            }
+        }
+        finally
+        {
+            fixture.GuardOptions.Mode = "Warn";
+            fixture.GuardOptions.MaxTake = RuntimeReadGuardOptions.DefaultMaxTake;
+            fixture.GuardOptions.DefaultTake = null;
+            fixture.GuardOptions.MaxResultTake = null;
+        }
+    }
+
+    private const string ImportDataPointMappingsYaml = """
+        transformations:
+          - type: ImportDataPointMappings@1
+            path: $.doc
+            targetPath: $.imported
+        """;
+
+    private static JsonObject ImportDataPointMappingsInput() => new()
+    {
+        ["doc"] = new JsonObject
+        {
+            ["version"] = 1,
+            ["mappingCkTypeId"] = "System.Communication/DataPointMapping",
+            ["mappings"] = new JsonArray(new JsonObject
+            {
+                ["name"] = "m1",
+                ["enabled"] = true,
+                ["sourceAttributePath"] = "ControlName",
+                ["targetAttributePath"] = "ContactName",
+                ["mappingExpression"] = "",
+                ["source"] = new JsonObject
+                    { ["ckTypeId"] = F.ControlType, ["rtId"] = OctoObjectId.GenerateNewId().ToString() },
+                ["target"] = new JsonObject
+                    { ["ckTypeId"] = F.ContactType, ["rtId"] = OctoObjectId.GenerateNewId().ToString() }
+            })
+        }
+    };
+
+    /// <summary>Every seeded anchor is in the output: @1 96 datapoints each, @2 every anchor found with its parent.</summary>
+    private static void AssertEveryAnchorSimulated(int version, string output)
+    {
+        var root = JsonNode.Parse(output)!;
+        if (version == 1)
+        {
+            root["updates"]!.AsArray().Should().HaveCount(F.SimulationAnchorCount * 96,
+                "every anchor gets the 96 slots of one day");
+            return;
+        }
+
+        // The test anchors carry no ObisCode, so @2 skips each one as not a raw channel - which it can only say after
+        // it found the anchor's parent (an anchor without parent is skipped as NoParentMeteringPoint).
+        var summary = root["summary"]!;
+        summary["AnchorsTotal"]!.GetValue<int>().Should().Be(F.SimulationAnchorCount);
+        var skipped = summary["AnchorsSkipped"]!.AsObject();
+        skipped.Select(p => p.Key).Should().Equal("NotARawChannel");
+        skipped["NotARawChannel"]!.GetValue<int>().Should().Be(F.SimulationAnchorCount);
+    }
+
+    /// <summary>The output without the change time of each datapoint (the node stamps DateTime.UtcNow).</summary>
+    private static string WithoutChangeTimes(string output) =>
+        System.Text.RegularExpressions.Regex.Replace(output, "\"RtChangedDateTime\":\"[^\"]*\"",
+            "\"RtChangedDateTime\":\"-\"");
+
+    private List<F.GuardLogEntry> GuardEvents(int start, int[] ids)
+    {
+        lock (fixture.GuardLog)
+        {
+            return fixture.GuardLog.Skip(start).Where(e => ids.Contains(e.EventId.Id)).ToList();
+        }
+    }
 
     // BuildMappingTargets@1 reads the fixed type System.Communication/DataPointMapping, whose model lives in the
-    // communication controller and is not available here; it makes the same unbounded type read as the other
-    // mapping nodes and is verified on the lane stack (a tenant with System.Communication, AB#9824 executions
-    // 07f53948-cf01-49e9-bc37-7519437aef6f and bd6578cb-38e1-44b3-b15f-28643f6c5457: one warning and one count each).
+    // communication controller and is not available here; since AB#11213 it reads that type in bounded pages like the
+    // other mapping nodes and is verified on the lane stack (a tenant with System.Communication).
 
     [Fact]
-    public async Task ExportDataPointMappings_WarnsOnce_AndCountsOnce() =>
-        await AssertReportedOnceAsync("ExportDataPointMappings@1", $"""
+    public async Task ExportDataPointMappings_ReadsInBoundedPages_WarnAndEnforceLogNothing_SameResult() =>
+        // AB#11213: the export reads every mapping in pages of at most MaxTake - no 41001, the same result.
+        await AssertBoundedAsync("ExportDataPointMappings@1", $"""
             transformations:
               - type: ExportDataPointMappings@1
                 mappingCkTypeId: {F.ContactType}
@@ -358,8 +509,9 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     }
 
     [Fact]
-    public async Task GenerateDataPointMappings_WarnsOnce_AndCountsOnce() =>
-        await AssertReportedOnceAsync("GenerateDataPointMappings@1", $"""
+    public async Task GenerateDataPointMappings_ReadsInBoundedPages_WarnAndEnforceLogNothing_SameResult() =>
+        // AB#11213: containers, controls and targets are read in pages of at most MaxTake.
+        await AssertBoundedAsync("GenerateDataPointMappings@1", $"""
             transformations:
               - type: GenerateDataPointMappings@1
                 sourceContainerCkTypeId: {F.ReadingType}
@@ -369,11 +521,11 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
             """);
 
     [Fact]
-    public async Task RegisterSelfReportedMeteringPoint_LookupByNumberWithIntMaxValue_WarnsOnce_AndCountsOnce() =>
+    public async Task RegisterSelfReportedMeteringPoint_LookupByNumber_ReadsInBoundedPages_WarnAndEnforceLogNothing() =>
         // The producer type is pointed at TestControl, whose seeded entity carries the number: the consumer request
-        // reads the producers by number (take int.MaxValue) and is refused with a direction conflict - the same
-        // result in both modes.
-        await AssertReportedOnceAsync("RegisterSelfReportedMeteringPoint@1", $"""
+        // reads the producers by number and is refused with a direction conflict - the same result in every mode.
+        // AB#11213: the lookup reads in pages of at most MaxTake (before: take int.MaxValue, 41001).
+        await AssertBoundedAsync("RegisterSelfReportedMeteringPoint@1", $"""
             transformations:
               - type: RegisterSelfReportedMeteringPoint@1
                 requestPath: $.body
@@ -513,6 +665,55 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
         }
         finally
         {
+            fixture.GuardOptions.MaxTake = RuntimeReadGuardOptions.DefaultMaxTake;
+        }
+    }
+
+    /// <summary>
+    ///     AB#11213: a node that reads whole CK types through <c>RtReadPaging</c> without cap. Its result in mode
+    ///     <c>Off</c> with the default limit is the reference; in <c>Warn</c> and in <c>Enforce</c> (no
+    ///     <c>DefaultTake</c>) with a limit of one entity per read, so that every read with more than one match needs
+    ///     several pages, the guard logs none of the events 41001 (unbounded), 41003 (capped), 41004 (refused) and 41005
+    ///     (would refuse), counts nothing, and the result is the same.
+    /// </summary>
+    private async Task AssertBoundedAsync(string nodeType, string yaml, Action<string>? checkOutput = null,
+        JsonObject? input = null)
+    {
+        int[] guardEvents = [UnboundedReadEvent, 41003, 41004, WouldRefuseReadEvent];
+        try
+        {
+            fixture.GuardOptions.Mode = "Off";
+            fixture.GuardOptions.MaxTake = RuntimeReadGuardOptions.DefaultMaxTake;
+            var reference = await RunAsync(yaml, input);
+
+            foreach (var mode in new[] { "Warn", "Enforce" })
+            {
+                fixture.GuardOptions.Mode = mode;
+                fixture.GuardOptions.MaxTake = 1;
+                var start = GuardLogCount();
+                var count = CountFor(nodeType);
+                var wouldRefuseCount = CountFor(nodeType, WouldRefuseMode);
+
+                var output = await RunAsync(yaml, input);
+
+                List<F.GuardLogEntry> events;
+                lock (fixture.GuardLog)
+                {
+                    events = fixture.GuardLog.Skip(start).Where(e => guardEvents.Contains(e.EventId.Id)).ToList();
+                }
+
+                events.Select(e => $"{e.EventId.Id} {e.State.GetValueOrDefault("NodeType")}").Should()
+                    .BeEmpty($"every read of {nodeType} is bounded and never capped or refused (mode {mode})");
+                CountFor(nodeType).Should().Be(count, $"mode {mode} counts nothing");
+                CountFor(nodeType, WouldRefuseMode).Should().Be(wouldRefuseCount);
+                output.Should().Be(reference, $"paging does not change the result (mode {mode})");
+            }
+
+            checkOutput?.Invoke(reference);
+        }
+        finally
+        {
+            fixture.GuardOptions.Mode = "Warn";
             fixture.GuardOptions.MaxTake = RuntimeReadGuardOptions.DefaultMaxTake;
         }
     }

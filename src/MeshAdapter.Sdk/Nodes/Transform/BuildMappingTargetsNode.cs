@@ -7,6 +7,7 @@ using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
+using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 
@@ -22,8 +23,12 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 /// </summary>
 [NodeConfiguration(typeof(BuildMappingTargetsNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
-internal class BuildMappingTargetsNode(NodeDelegate next, IMeshEtlContext etlContext) : IPipelineNode
+internal class BuildMappingTargetsNode(NodeDelegate next, IMeshEtlContext etlContext, RtReadPaging? paging = null)
+    : IPipelineNode
 {
+    private const string NodeType = "BuildMappingTargets@1";
+
+    private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
     private static readonly RtCkId<CkTypeId> DataPointMappingCkTypeId = new("System.Communication/DataPointMapping");
     private static readonly RtCkId<CkAssociationRoleId> MapsFromRoleId = new("System.Communication/MapsFrom");
 
@@ -37,14 +42,15 @@ internal class BuildMappingTargetsNode(NodeDelegate next, IMeshEtlContext etlCon
         using var session = await etlContext.GetSessionForAsync(c.Identity);
         session.StartTransaction();
 
-        // Load all enabled DataPointMappings
-        var mappingsResult = await etlContext.TenantRepository.GetRtEntitiesByTypeAsync(
-            session, DataPointMappingCkTypeId, RtEntityQueryOptions.Create());
+        // Load all enabled DataPointMappings. AB#11213: in bounded pages (no 41001), complete as before.
+        var mappings = await _paging.ReadAllByTypeAsync(etlContext.TenantRepository, session,
+            DataPointMappingCkTypeId, RtEntityQueryOptions.Create(),
+            PagedReadSignal.For(NodeType, nodeContext, etlContext.TenantId, DataPointMappingCkTypeId));
 
         var targets = new List<MappingTargetRecord>();
         var seen = new HashSet<string>();
 
-        foreach (var mapping in mappingsResult.Items)
+        foreach (var mapping in mappings)
         {
             var enabled = mapping.GetAttributeValueOrDefault<bool>("Enabled") ?? true;
             if (!enabled) continue;

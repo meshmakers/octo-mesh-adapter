@@ -209,6 +209,9 @@ public record AnthropicAiQueryNodeConfiguration : SourceTargetPathNodeConfigurat
     /// The AiConfiguration's McpServerUrl (via apiKeyConfigurationName) takes precedence.
     /// MCP is only called with an identity — <see cref="McpServiceAccountConfigName" /> or delegation to the
     /// caller. Without one the node skips MCP with one warning and runs the query without tools (AB#8685).
+    /// That token is sent only to a server on the adapter's MCP server allow-list
+    /// (OCTO_ADAPTER__MCPSERVERALLOWLIST, chart value mcpServerAllowList; empty by default); any other server gets
+    /// no call and the query runs without tools.
     /// </summary>
     [PropertyGroup("Connection", 1)]
     public string? McpServerUrl { get; set; }

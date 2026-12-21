@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json.Nodes;
 using FakeItEasy;
+using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.MeshAdapter.Nodes.Transform;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
@@ -8,12 +9,14 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.MeshAdapter;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
+using Meshmakers.Octo.Sdk.MeshAdapter.Configuration;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
@@ -29,6 +32,8 @@ public sealed class McpToolCallNodeIntegrationTests : IAsyncLifetime
 {
     private const string Token = "curator-test-token";
     private const string Tenant = "tenant1";
+    private const string AiConfigurationName = "knowledge-llm-mcp";
+    private const string AccountName = "knowledge-curator";
 
     private WebApplication? _app;
     private int _mcpRequests;
@@ -83,12 +88,24 @@ public sealed class McpToolCallNodeIntegrationTests : IAsyncLifetime
         A.CallTo(() => factory.CreateClient(A<string>._)).ReturnsLazily(() => new HttpClient(server.CreateHandler()));
 
         var tokenService = A.Fake<IServiceAccountTokenService>();
-        A.CallTo(() => tokenService.AcquireServiceAccountTokenAsync(A<ITenantRepository>._, "knowledge-curator",
+        A.CallTo(() => tokenService.AcquireServiceAccountTokenAsync(A<ITenantRepository>._, AccountName,
             A<CancellationToken>._)).Returns(token);
+
+        var globalConfiguration = A.Fake<IGlobalConfiguration>();
+        A.CallTo(() => globalConfiguration.IsDefined(A<string>.That.Matches(name =>
+            name == AiConfigurationName || name == AccountName))).Returns(true);
+        A.CallTo(() => globalConfiguration.GetRawJson(AiConfigurationName))
+            .Returns("""{"attributes":{"McpServerUrl":"http://localhost"}}""");
+        A.CallTo(() => globalConfiguration.GetRawJson(AccountName))
+            .Returns("""{"attributes":{"ClientId":"knowledge-curator"}}""");
+        A.CallTo(() => globalConfiguration.GetConfigurationTypeId(AiConfigurationName))
+            .Returns(new RtCkId<CkTypeId>("System.Communication/AiConfiguration"));
+        A.CallTo(() => globalConfiguration.GetConfigurationTypeId(AccountName))
+            .Returns(new RtCkId<CkTypeId>("System.Communication/ServiceAccountConfiguration"));
 
         var etlContext = A.Fake<IMeshEtlContext>();
         A.CallTo(() => etlContext.TenantId).Returns(Tenant);
-        A.CallTo(() => etlContext.GlobalConfiguration).Returns(A.Fake<IGlobalConfiguration>());
+        A.CallTo(() => etlContext.GlobalConfiguration).Returns(globalConfiguration);
 
         var dataContext = A.Fake<IDataContext>();
         A.CallTo(() => dataContext.GetKind("$.args")).Returns(DataKind.Object);
@@ -99,8 +116,12 @@ public sealed class McpToolCallNodeIntegrationTests : IAsyncLifetime
         A.CallTo(() => nodeContext.GetNodeConfiguration<McpToolCallNodeConfiguration>()).Returns(config);
         A.CallTo(() => nodeContext.NodePath).Returns("/McpToolCall@1");
 
-        return (new McpToolCallNode(A.Fake<NodeDelegate>(), etlContext, factory, tokenService), dataContext,
-            nodeContext);
+        var adapterConfiguration = Options.Create(new MeshAdapterConfiguration
+        {
+            McpServerAllowList = "http://localhost"
+        });
+        return (new McpToolCallNode(A.Fake<NodeDelegate>(), etlContext, factory, tokenService, adapterConfiguration),
+            dataContext, nodeContext);
     }
 
     private static McpToolCallNodeConfiguration Config(string tool) => new()
@@ -108,8 +129,8 @@ public sealed class McpToolCallNodeIntegrationTests : IAsyncLifetime
         AllowedTools = ["knowledge_upsert_page", "knowledge_guarded", "knowledge_missing"],
         ToolName = tool,
         ArgumentsPath = "$.args",
-        McpServerUrl = "http://localhost",
-        McpServiceAccountConfigName = "knowledge-curator",
+        AiConfigurationName = AiConfigurationName,
+        McpServiceAccountConfigName = AccountName,
         TargetPath = "$.result"
     };
 

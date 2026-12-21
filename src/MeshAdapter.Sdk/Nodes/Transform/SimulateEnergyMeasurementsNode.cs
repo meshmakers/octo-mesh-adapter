@@ -9,6 +9,7 @@ using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
+using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 using Meshmakers.Octo.Sdk.SimulationNodes.Generators;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
@@ -16,12 +17,17 @@ namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 /// <summary>
 /// Backfills historical archive datapoints for the <c>EnergyMeasurement</c> entities that already
 /// exist in the rt-model. Does not create entities and does not emit associations.
+/// AB#11254: the anchors and their parent metering points are read in bounded pages
+/// (<see cref="RtReadPaging" />), never capped or refused - the simulation needs every anchor.
 /// </summary>
 [NodeConfiguration(typeof(SimulateEnergyMeasurementsNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
-internal class SimulateEnergyMeasurementsNode(NodeDelegate next, IMeshEtlContext etlContext) : IPipelineNode
+internal class SimulateEnergyMeasurementsNode(NodeDelegate next, IMeshEtlContext etlContext,
+    RtReadPaging? paging = null) : IPipelineNode
 {
+    private const string NodeType = "SimulateEnergyMeasurements@1";
     private const int SlotsPerDay = 96;
+    private readonly RtReadPaging _paging = paging ?? RtReadPaging.Default;
 
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
@@ -46,10 +52,10 @@ internal class SimulateEnergyMeasurementsNode(NodeDelegate next, IMeshEtlContext
         var session = await etlContext.GetSessionForAsync(c.Identity);
         session.StartTransaction();
 
-        // 1. Load ALL existing EnergyMeasurement entities of the configured type.
-        var emResult = await etlContext.TenantRepository.GetRtEntitiesByTypeAsync(
-            session, emCkType, RtEntityQueryOptions.Create(), 0, int.MaxValue);
-        var existingEms = emResult.Items.ToList();
+        // 1. Load ALL existing EnergyMeasurement entities of the configured type. AB#11254: in bounded pages
+        //    (no read with take int.MaxValue, no event 41001) and never capped - every anchor, as before.
+        var existingEms = await _paging.ReadAllByTypeAsync(etlContext.TenantRepository, session, emCkType,
+            RtEntityQueryOptions.Create(), PagedReadSignal.For(NodeType, nodeContext, etlContext.TenantId, emCkType));
 
         if (existingEms.Count == 0)
         {
@@ -69,20 +75,21 @@ internal class SimulateEnergyMeasurementsNode(NodeDelegate next, IMeshEtlContext
         // MeteringPoint. The target-type constraint must be non-null (the repository looks the type
         // up in the CK cache); the base MeteringPoint type is passed so the concrete Producer /
         // Consumer subtypes are returned. Same 8-arg call shape as GetAssociationTargetsNode.
-        var parentResult = await etlContext.TenantRepository.GetRtAssociationTargetsAsync(
-            session, originRtIds, emCkType, roleId, meteringPointCkType, GraphDirections.Outbound,
-            null, RtEntityQueryOptions.Create());
+        // AB#11254: per origin in bounded pages (before: no take at all), never capped.
+        var parentResult = await _paging.ReadAllAssociationTargetsAsync(etlContext.TenantRepository, session,
+            originRtIds, emCkType, roleId, meteringPointCkType, GraphDirections.Outbound,
+            PagedReadSignal.For(NodeType, nodeContext, etlContext.TenantId, meteringPointCkType));
 
         await session.CommitTransactionAsync();
 
         // Map EM rtId → parent MeteringPoint CkTypeId (first parent wins).
         var parentTypeByEmRtId = new Dictionary<OctoObjectId, RtCkId<CkTypeId>>();
-        foreach (var kvp in parentResult)
+        foreach (var origin in parentResult)
         {
-            var parent = kvp.Value.Items.FirstOrDefault();
+            var parent = origin.Items.FirstOrDefault();
             if (parent?.CkTypeId != null)
             {
-                parentTypeByEmRtId[kvp.Key.RtId] = parent.CkTypeId;
+                parentTypeByEmRtId[origin.Origin.RtId] = parent.CkTypeId;
             }
         }
 

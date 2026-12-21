@@ -6,6 +6,7 @@ using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
+using Meshmakers.Octo.Sdk.MeshAdapter.Common;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.CommunityAllocation;
 
@@ -181,6 +182,12 @@ internal static class CommunityMemberLoader
     /// </param>
     /// <param name="nodeContext">Receives the warnings.</param>
     /// <param name="nodeName">Node name prefixed to every warning.</param>
+    /// <param name="paging">
+    /// The bounded paging of every read (AB#11213): whole-type reads and the association targets per
+    /// origin are read in pages of at most the read guard's limit, never capped, so the members stay
+    /// complete and the guard sees no unbounded read.
+    /// </param>
+    /// <param name="tenantId">The tenant that is read, for the paged-read event.</param>
     /// <param name="loadAnchors">False skips the input anchors (InputAnchorRtId stays null).</param>
     /// <param name="meteringPointNumbers">
     /// Optional filter: only metering points with one of these numbers are loaded (participation
@@ -193,6 +200,8 @@ internal static class CommunityMemberLoader
         TimeZoneInfo timeZone,
         INodeContext nodeContext,
         string nodeName,
+        RtReadPaging paging,
+        string tenantId,
         bool loadAnchors = true,
         IReadOnlyCollection<string>? meteringPointNumbers = null)
     {
@@ -209,40 +218,43 @@ internal static class CommunityMemberLoader
                 ? RtEntityQueryOptions.Create()
                 : RtEntityQueryOptions.Create().FieldIn(s.MeteringPointNumberAttribute, meteringPointNumbers.ToList());
 
-        var consumers = (await repository.GetRtEntitiesByTypeAsync(
-            session, consumerType, PointOptions(), 0, int.MaxValue)).Items.ToList();
-        var producers = (await repository.GetRtEntitiesByTypeAsync(
-            session, producerType, PointOptions(), 0, int.MaxValue)).Items.ToList();
-        var periods = (await repository.GetRtEntitiesByTypeAsync(
-            session, periodType, RtEntityQueryOptions.Create(), 0, int.MaxValue)).Items.ToList();
+        PagedReadSignal Signal(RtCkId<CkTypeId> ckTypeId)
+            => PagedReadSignal.For(nodeName + "@1", nodeContext, tenantId, ckTypeId);
 
-        IMultipleOriginResultSet<RtEntity>? periodTargets = null;
+        // AB#11213: every read below is bounded (pages of at most the read guard's limit) and complete.
+        var consumers = await paging.ReadAllByTypeAsync(repository, session, consumerType, PointOptions(),
+            Signal(consumerType));
+        var producers = await paging.ReadAllByTypeAsync(repository, session, producerType, PointOptions(),
+            Signal(producerType));
+        var periods = await paging.ReadAllByTypeAsync(repository, session, periodType, RtEntityQueryOptions.Create(),
+            Signal(periodType));
+
+        IReadOnlyList<PagedOriginResult>? periodTargets = null;
         if (periods.Count > 0)
         {
-            periodTargets = await repository.GetRtAssociationTargetsAsync(
-                session, periods.Select(p => p.RtId).ToArray(), periodType, periodRole, meteringPointType,
-                GraphDirections.Outbound, null, RtEntityQueryOptions.Create());
+            periodTargets = await paging.ReadAllAssociationTargetsAsync(repository, session,
+                periods.Select(p => p.RtId).ToArray(), periodType, periodRole, meteringPointType,
+                GraphDirections.Outbound, Signal(meteringPointType));
         }
 
         var anchors = new List<RtEntity>();
-        IMultipleOriginResultSet<RtEntity>? anchorTargets = null;
+        IReadOnlyList<PagedOriginResult>? anchorTargets = null;
         if (loadAnchors)
         {
             var inputObis = new List<string> { s.ConsumerInputObis, s.ProducerInputObis };
-            anchors = (await repository.GetRtEntitiesByTypeAsync(
-                    session, emType, RtEntityQueryOptions.Create().FieldIn(s.ObisCodeAttribute, inputObis),
-                    0, int.MaxValue)).Items
+            anchors = (await paging.ReadAllByTypeAsync(repository, session, emType,
+                    RtEntityQueryOptions.Create().FieldIn(s.ObisCodeAttribute, inputObis), Signal(emType)))
                 .Where(a => inputObis.Contains(a.GetAttributeStringValueOrDefault(s.ObisCodeAttribute) ?? string.Empty,
                     StringComparer.Ordinal))
                 .ToList();
 
             if (anchors.Count > 0)
             {
-                // Outbound from each anchor via the parent role to its metering point; same 8-arg call
-                // shape as SimulateEnergyMeasurements@1 and GetAssociationTargets@1.
-                anchorTargets = await repository.GetRtAssociationTargetsAsync(
-                    session, anchors.Select(a => a.RtId).ToArray(), emType, parentRole, meteringPointType,
-                    GraphDirections.Outbound, null, RtEntityQueryOptions.Create());
+                // Outbound from each anchor via the parent role to its metering point; paged per origin
+                // as GetAssociationTargets@1 (AB#10354).
+                anchorTargets = await paging.ReadAllAssociationTargetsAsync(repository, session,
+                    anchors.Select(a => a.RtId).ToArray(), emType, parentRole, meteringPointType,
+                    GraphDirections.Outbound, Signal(meteringPointType));
             }
         }
 
@@ -367,16 +379,16 @@ internal static class CommunityMemberLoader
         return members.Values.ToList();
     }
 
-    private static IEnumerable<(string Origin, List<RtEntity> Targets)> Pairs(IMultipleOriginResultSet<RtEntity>? set)
+    private static IEnumerable<(string Origin, List<RtEntity> Targets)> Pairs(IReadOnlyList<PagedOriginResult>? set)
     {
         if (set is null)
         {
             yield break;
         }
 
-        foreach (var kvp in set)
+        foreach (var result in set)
         {
-            yield return (kvp.Key.RtId.ToString(), kvp.Value.Items.ToList());
+            yield return (result.Origin.RtId.ToString(), result.Items);
         }
     }
 }

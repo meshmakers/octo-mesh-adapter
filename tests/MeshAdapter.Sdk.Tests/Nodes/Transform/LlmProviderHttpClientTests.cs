@@ -1,6 +1,4 @@
-using System.Net;
-using System.Net.Sockets;
-using System.Text;
+using MeshAdapter.Sdk.Tests.Helpers;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,8 +16,8 @@ public class LlmProviderHttpClientTests
     [Fact]
     public async Task ARedirectToAnotherOrigin_IsNotFollowed_AndTheKeyGoesNowhereElse()
     {
-        using var target = new LoopbackServer(_ => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
-        using var redirecting = new LoopbackServer(_ =>
+        using var target = new LoopbackHttpServer(_ => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+        using var redirecting = new LoopbackHttpServer(_ =>
             $"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{target.Port}/v1/messages\r\n" +
             "Content-Length: 0\r\nConnection: close\r\n\r\n");
 
@@ -45,7 +43,7 @@ public class LlmProviderHttpClientTests
     public async Task ACookieTheProviderSets_IsNotSentWithTheNextRequest()
     {
         const string body = """{"stop_reason":"end_turn","content":[{"type":"text","text":"a"}]}""";
-        using var provider = new LoopbackServer(_ =>
+        using var provider = new LoopbackHttpServer(_ =>
             "HTTP/1.1 200 OK\r\nSet-Cookie: session=from-the-provider; Path=/\r\nContent-Type: application/json\r\n" +
             $"Content-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}");
 
@@ -70,8 +68,8 @@ public class LlmProviderHttpClientTests
     [Fact]
     public async Task TheOpenAiCompatibleClient_FollowsNoRedirect_AndTheKeyGoesNowhereElse()
     {
-        using var target = new LoopbackServer(_ => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
-        using var redirecting = new LoopbackServer(_ =>
+        using var target = new LoopbackHttpServer(_ => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+        using var redirecting = new LoopbackHttpServer(_ =>
             $"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{target.Port}/v1/chat/completions\r\n" +
             "Content-Length: 0\r\nConnection: close\r\n\r\n");
 
@@ -98,7 +96,7 @@ public class LlmProviderHttpClientTests
     {
         const string body =
             """{"id":"c1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"a"},"finish_reason":"stop"}]}""";
-        using var provider = new LoopbackServer(_ =>
+        using var provider = new LoopbackHttpServer(_ =>
             "HTTP/1.1 200 OK\r\nSet-Cookie: session=from-the-provider; Path=/\r\nContent-Type: application/json\r\n" +
             $"Content-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}");
 
@@ -118,83 +116,5 @@ public class LlmProviderHttpClientTests
         Assert.Equal(2, provider.Requests.Count);
         Assert.All(provider.Requests, head =>
             Assert.DoesNotContain("cookie:", head, StringComparison.OrdinalIgnoreCase));
-    }
-
-    /// <summary>A one-answer-per-connection HTTP server on a loopback port; keeps the request heads.</summary>
-    private sealed class LoopbackServer : IDisposable
-    {
-        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-        private readonly CancellationTokenSource _stop = new();
-        private readonly Task _loop;
-
-        public LoopbackServer(Func<string, string> answer)
-        {
-            _listener.Start();
-            _loop = Task.Run(async () =>
-            {
-                while (!_stop.IsCancellationRequested)
-                {
-                    TcpClient connection;
-                    try
-                    {
-                        connection = await _listener.AcceptTcpClientAsync(_stop.Token);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        return;
-                    }
-
-                    using (connection)
-                    {
-                        var stream = connection.GetStream();
-                        var head = await ReadHeadAsync(stream);
-                        lock (Requests)
-                        {
-                            Requests.Add(head);
-                        }
-
-                        var bytes = Encoding.ASCII.GetBytes(answer(head));
-                        await stream.WriteAsync(bytes);
-                    }
-                }
-            });
-        }
-
-        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
-        public List<string> Requests { get; } = [];
-
-        private static async Task<string> ReadHeadAsync(NetworkStream stream)
-        {
-            var buffer = new byte[8192];
-            var head = new StringBuilder();
-            while (!head.ToString().Contains("\r\n\r\n", StringComparison.Ordinal))
-            {
-                var read = await stream.ReadAsync(buffer);
-                if (read == 0)
-                {
-                    break;
-                }
-
-                head.Append(Encoding.ASCII.GetString(buffer, 0, read));
-            }
-
-            return head.ToString();
-        }
-
-        public void Dispose()
-        {
-            _stop.Cancel();
-            _listener.Stop();
-            try
-            {
-                _loop.Wait(TimeSpan.FromSeconds(5));
-            }
-            catch (AggregateException)
-            {
-                // The loop ends with the listener.
-            }
-
-            _stop.Dispose();
-        }
     }
 }

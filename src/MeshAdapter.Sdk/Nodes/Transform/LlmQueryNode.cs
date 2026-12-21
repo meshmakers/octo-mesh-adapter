@@ -53,7 +53,8 @@ internal class LlmQueryNode(
         var baseUrl = sealedEndpoint?.BaseUrl ?? configuredBaseUrl;
         RequireEndpointOfProvider(config, baseUrl, nodeContext);
         var engine = new LlmQueryEngine(etlContext, httpClientFactory, serviceAccountTokenService,
-            CreateChatClientFactory(config, httpClientFactory, baseUrl));
+            CreateChatClientFactory(config, httpClientFactory, baseUrl),
+            McpServerAllowList.Parse(meshAdapterConfiguration?.Value.McpServerAllowList));
         await engine.RunAsync(ToOptions(config, sealedEndpoint, configuredBaseUrl), dataContext, nodeContext, next);
     }
 
@@ -94,7 +95,8 @@ internal class LlmQueryNode(
         nodeContext.Info($"Using the central Meshmakers key through the AI service's LLM gateway ({gateway.BaseUrl})");
         var engine = new LlmQueryEngine(etlContext, httpClientFactory, serviceAccountTokenService,
             credential => new AnthropicMessagesChatClient(httpClientFactory, credential, gateway: gateway,
-                gatewayBearer: _ => CurrentGatewayTokenAsync(nodeContext)));
+                gatewayBearer: _ => CurrentGatewayTokenAsync(nodeContext)),
+            McpServerAllowList.Parse(meshAdapterConfiguration?.Value.McpServerAllowList));
         await engine.RunAsync(ToOptions(config) with { CentralGatewayToken = token }, dataContext, nodeContext,
             next);
     }

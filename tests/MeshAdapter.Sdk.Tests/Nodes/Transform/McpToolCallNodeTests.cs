@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using FakeItEasy;
 using MeshAdapter.Sdk.Tests.Helpers;
+using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.MeshAdapter.Nodes.Transform;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
@@ -11,7 +12,9 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.MeshAdapter;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform.Internal;
+using Meshmakers.Octo.Sdk.MeshAdapter.Configuration;
 using Meshmakers.Octo.Sdk.MeshAdapter.Services;
+using Microsoft.Extensions.Options;
 
 namespace MeshAdapter.Sdk.Tests.Nodes.Transform;
 
@@ -19,7 +22,7 @@ namespace MeshAdapter.Sdk.Tests.Nodes.Transform;
 ///     <c>McpToolCall@1</c> (AB#8658) against a scripted MCP endpoint. The real-server conformance test is
 ///     <c>McpToolCallNodeIntegrationTests</c> (in-process ModelContextProtocol server).
 /// </summary>
-public class McpToolCallNodeTests : NodeTestBase
+public partial class McpToolCallNodeTests : NodeTestBase
 {
     private const string Token = "eyJ.curator-token.sig";
     private const string AccountName = "knowledge-curator";
@@ -91,12 +94,17 @@ public class McpToolCallNodeTests : NodeTestBase
         FakeMcpServer Server,
         IServiceAccountTokenService TokenService,
         IGlobalConfiguration GlobalConfiguration,
-        IPipelineLogger Logger);
+        IPipelineLogger Logger,
+        Dictionary<string, (string? Type, string Json)> Configurations);
+
+    private const string AiConfigurationType = "System.Communication/AiConfiguration";
+    private const string ServiceAccountType = "System.Communication/ServiceAccountConfiguration";
+    private const string InstallationMcpUrl = "https://mcp.example.test";
 
     private static readonly Guid ExecutionId = Guid.Parse("4f0c2a8e-7d1b-4c3a-9e5f-1a2b3c4d5e6f");
 
     private Harness Prepare(McpToolCallNodeConfiguration config, string? token = Token,
-        JsonObject? arguments = null, Guid? executionId = null)
+        JsonObject? arguments = null, Guid? executionId = null, string? allowList = InstallationMcpUrl)
     {
         var server = new FakeMcpServer();
         var factory = A.Fake<IHttpClientFactory>();
@@ -106,10 +114,20 @@ public class McpToolCallNodeTests : NodeTestBase
         A.CallTo(() => tokenService.AcquireServiceAccountTokenAsync(A<ITenantRepository>._, A<string>._,
             A<CancellationToken>._)).Returns(token);
 
+        var configurations = new Dictionary<string, (string? Type, string Json)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["AiConfig"] = (AiConfigurationType, """{"apiKey":"x","mcpServerUrl":"https://mcp.example.test/"}"""),
+            [AccountName] = (ServiceAccountType, """{"clientId":"knowledge-curator"}""")
+        };
         var globalConfiguration = A.Fake<IGlobalConfiguration>();
-        A.CallTo(() => globalConfiguration.IsDefined("AiConfig")).Returns(true);
-        A.CallTo(() => globalConfiguration.GetRawJson("AiConfig"))
-            .Returns("""{"apiKey":"x","mcpServerUrl":"https://mcp.example.test/"}""");
+        A.CallTo(() => globalConfiguration.IsDefined(A<string>._))
+            .ReturnsLazily((string name) => configurations.ContainsKey(name));
+        A.CallTo(() => globalConfiguration.GetRawJson(A<string>._))
+            .ReturnsLazily((string name) => configurations[name].Json);
+        A.CallTo(() => globalConfiguration.GetConfigurationTypeId(A<string>._))
+            .ReturnsLazily((string name) => configurations.TryGetValue(name, out var entry) && entry.Type != null
+                ? new RtCkId<CkTypeId>(entry.Type)
+                : null);
 
         var etlContext = A.Fake<IMeshEtlContext>();
         A.CallTo(() => etlContext.TenantId).Returns("tenant1");
@@ -122,8 +140,11 @@ public class McpToolCallNodeTests : NodeTestBase
         A.CallTo(() => dataContext.GetKind("$.toolChoice")).Returns(DataKind.String);
         A.CallTo(() => dataContext.Get<string>("$.toolChoice")).Returns("knowledge_delete_everything");
 
-        var node = new McpToolCallNode(next, etlContext, factory, tokenService);
-        return new Harness(node, dataContext, nodeContext, next, server, tokenService, globalConfiguration, logger);
+        var adapterConfiguration = Microsoft.Extensions.Options.Options.Create(
+            new MeshAdapterConfiguration { McpServerAllowList = allowList });
+        var node = new McpToolCallNode(next, etlContext, factory, tokenService, adapterConfiguration);
+        return new Harness(node, dataContext, nodeContext, next, server, tokenService, globalConfiguration, logger,
+            configurations);
     }
 
     private static McpToolCallNodeConfiguration Config() => new()
@@ -177,19 +198,6 @@ public class McpToolCallNodeTests : NodeTestBase
         await h.Node.ProcessObjectAsync(h.DataContext, h.NodeContext);
 
         Assert.Equal("https://mcp.example.test/tenant1/mcp", requested!.ToString());
-    }
-
-    [Fact]
-    public async Task NodeUrl_IsTheFallbackWithoutAnAiConfiguration()
-    {
-        var h = Prepare(Config() with { AiConfigurationName = null, McpServerUrl = "https://localhost:5017" },
-            arguments: PageArgs());
-        Uri? requested = null;
-        h.Server.OnRequest = r => requested ??= r.RequestUri;
-
-        await h.Node.ProcessObjectAsync(h.DataContext, h.NodeContext);
-
-        Assert.Equal("https://localhost:5017/tenant1/mcp", requested!.ToString());
     }
 
     [Fact]
@@ -411,17 +419,6 @@ public class McpToolCallNodeTests : NodeTestBase
         var ex = await Assert.ThrowsAnyAsync<Exception>(() => h.Node.ProcessObjectAsync(h.DataContext, h.NodeContext));
 
         Assert.Contains("No access token could be acquired via ServiceAccountConfiguration 'knowledge-curator'", ex.Message);
-        Assert.Empty(h.Server.Requests);
-    }
-
-    [Fact]
-    public async Task NoUsableUrl_IsAConfigurationError()
-    {
-        var h = Prepare(Config() with { AiConfigurationName = "Missing" }, arguments: PageArgs());
-
-        var ex = await Assert.ThrowsAnyAsync<Exception>(() => h.Node.ProcessObjectAsync(h.DataContext, h.NodeContext));
-
-        Assert.Contains("No usable MCP server URL", ex.Message);
         Assert.Empty(h.Server.Requests);
     }
 

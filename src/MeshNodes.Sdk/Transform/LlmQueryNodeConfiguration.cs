@@ -345,7 +345,10 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
 
     /// <summary>
     /// MCP server URL; the AiConfiguration's mcpServerUrl wins over it. Tools are loaded from
-    /// {mcpServerUrl}/{tenantId}/mcp. Without an identity (mcpServiceAccountConfigName) no MCP call is made.
+    /// {mcpServerUrl}/{tenantId}/mcp. Without an identity (mcpServiceAccountConfigName) no MCP call is made. A
+    /// service-account or delegated token is sent only to a server on the adapter's MCP server allow-list
+    /// (OCTO_ADAPTER__MCPSERVERALLOWLIST, chart value mcpServerAllowList; empty by default); any other server gets no
+    /// call and the query runs without its tools.
     /// </summary>
     [PropertyGroup("MCP", 0)]
     public string? McpServerUrl { get; set; }
@@ -402,7 +405,9 @@ public record LlmQueryNodeConfiguration : SourceTargetPathNodeConfiguration
     /// Each brings its server URL, its identity and the tools it allows (the ceiling); mcpToolNames narrows across all
     /// of them and can never widen a ceiling. A tool name that more than one server offers is offered as
     /// {configurationName}__{toolName}. When set, mcpServerUrl, the AiConfiguration's mcpServerUrl and
-    /// mcpServiceAccountConfigName are ignored (with a warning). The pipeline needs a Uses association to each.
+    /// mcpServiceAccountConfigName are ignored (with a warning). The pipeline needs a Uses association to each. A
+    /// configuration whose identity is a service account (or the caller, delegated through it) is used only when its
+    /// server is on the adapter's MCP server allow-list (OCTO_ADAPTER__MCPSERVERALLOWLIST).
     /// </summary>
     [PropertyGroup("MCP", 6)]
     public string[]? McpConfigurationNames { get; set; }

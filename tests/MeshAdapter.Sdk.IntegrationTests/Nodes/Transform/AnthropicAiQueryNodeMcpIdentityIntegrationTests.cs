@@ -126,7 +126,7 @@ public sealed class AnthropicAiQueryNodeMcpIdentityIntegrationTests : IAsyncLife
         A.CallTo(() => nodeContext.NodePath).Returns("/AnthropicAiQuery@1");
 
         var node = new AnthropicAiQueryNode(A.Fake<NodeDelegate>(), etlContext, factory,
-            tokenService);
+            tokenService, Microsoft.Extensions.Options.Options.Create(new Meshmakers.Octo.Sdk.MeshAdapter.Configuration.MeshAdapterConfiguration { McpServerAllowList = "http://localhost" }));
         return (node, dataContext, nodeContext, http);
     }
 

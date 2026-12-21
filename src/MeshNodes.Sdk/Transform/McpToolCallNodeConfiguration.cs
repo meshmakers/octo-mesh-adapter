@@ -19,14 +19,18 @@ namespace Meshmakers.Octo.MeshAdapter.Nodes.Transform;
 ///     <para>
 ///         <b>Identity.</b> The call always runs as the service account of
 ///         <c>mcpServiceAccountConfigName</c> (a <c>System.Communication/ServiceAccountConfiguration</c>,
-///         e.g. <c>knowledge-curator</c>). Fail-closed: without a token the node fails; it never sends an
-///         unauthenticated request. Credentials never appear in the pipeline definition.
+///         e.g. <c>knowledge-curator</c>) that the pipeline links with a <c>Uses</c> association; any
+///         other name fails the node before a token is requested. Fail-closed: without a token the node
+///         fails; it never sends an unauthenticated request. Credentials never appear in the pipeline
+///         definition.
 ///     </para>
 ///     <para>
 ///         <b>Endpoint.</b> The MCP service URL comes from the <c>McpServerUrl</c> of the
 ///         <c>AiConfiguration</c> named by <c>aiConfigurationName</c> (the per-cluster value, handed
-///         over through the pipeline's <c>Uses</c> association), else from <c>mcpServerUrl</c>. The
-///         tenant is appended: <c>{url}/{tenantId}/mcp</c>.
+///         over through the pipeline's <c>Uses</c> association); there is no fallback. The tenant is
+///         appended: <c>{url}/{tenantId}/mcp</c>. A token is sent only when the URL is on the adapter's
+///         MCP server allow-list (<c>OCTO_ADAPTER__MCPSERVERALLOWLIST</c>, chart value
+///         <c>mcpServerAllowList</c>), which is empty by default: then no token is sent to any URL.
 ///     </para>
 /// </remarks>
 [NodeName("McpToolCall", 1)]
@@ -71,22 +75,21 @@ public record McpToolCallNodeConfiguration : TargetPathNodeConfiguration
 
     /// <summary>
     ///     Well-known name of the <c>System.Communication/AiConfiguration</c> whose <c>McpServerUrl</c> is
-    ///     used (recommended; the pipeline needs a <c>Uses</c> association to it). Takes precedence over
-    ///     <c>mcpServerUrl</c>.
+    ///     used. Required; the pipeline needs a <c>Uses</c> association to it.
     /// </summary>
     [PropertyGroup("Connection", 0)]
     public string? AiConfigurationName { get; set; }
 
     /// <summary>
-    ///     Fallback MCP service URL (e.g. <c>https://localhost:5017</c> for local development) when no
-    ///     <c>aiConfigurationName</c> supplies one.
+    ///     Not supported: a node-level URL fails the node with an error naming <c>aiConfigurationName</c>.
+    ///     Kept only so that such a pipeline is refused with a clear message.
     /// </summary>
     [PropertyGroup("Connection", 1)]
     public string? McpServerUrl { get; set; }
 
     /// <summary>
     ///     Well-known name of the <c>System.Communication/ServiceAccountConfiguration</c> the tool call
-    ///     runs as. Required.
+    ///     runs as. Required; the pipeline must link it with a <c>Uses</c> association.
     /// </summary>
     [PropertyGroup("Connection", 2)]
     public string? McpServiceAccountConfigName { get; set; }

@@ -20,6 +20,52 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   fails in `Enforce` with `RUNTIME_READ_LIMIT_EXCEEDED`; in `Warn` it is unchanged and reported (41006).
 - Needs `octo-construction-kit-engine-mongodb` with AB#11347.
 
+### Fixed (security: McpToolCall@1, LlmQuery@1 and AnthropicAiQuery@1 send tokens only to allowed MCP servers)
+
+- AB#11165 (security): **Behaviour change, rollout precondition.** `McpToolCall@1` sends its service-account token only
+  to an MCP server on the adapter's new **MCP server allow-list**: `Adapter:McpServerAllowList`, env
+  `OCTO_ADAPTER__MCPSERVERALLOWLIST`, chart value `mcpServerAllowList`, set **only by the cluster**: the
+  communication operator passes `operator.mcpServerAllowList` (octo-helm-core) to every mesh adapter as
+  `--set mcpServerAllowList`, also when it is empty, so no ValueOverride or ValuesYaml of an adapter entity can set
+  it. The chart always renders the variable (empty included, a value that is not a string renders empty), and the
+  SDK (`AddOctoMeshAdapter`, so every adapter that hosts these nodes) reads the list only from
+  `OCTO_ADAPTER__MCPSERVERALLOWLIST`: a value from an appsettings file a workload mounts, or from any other
+  configuration source, is dropped. An adapter that gets no such variable, such as the EDA adapter, sends no MCP
+  token. Base URLs separated by comma, semicolon or white space, e.g. the installation's MCP service
+  `https://mcp.<domain>`. The list is **empty by default, and empty means no token is sent to any URL**: until a cluster
+  sets it, every `McpToolCall@1` node fails closed, including the shipped System.Ai.Knowledge pipelines (lint,
+  platform-updates, write-page, apply-proposal), and `LlmQuery@1` / `AnthropicAiQuery@1` with an MCP identity run
+  without their MCP tools (System.Ai.Knowledge generate-agentic, MeshmakersAccounting ai-prompt and document-ingest).
+  Neither helm-core nor the operator sets a default. **Release order:** this adapter (image and chart) first, then
+  octo-helm-core and the communication operator. The new operator refuses every mesh adapter release whose rendered
+  `OCTO_ADAPTER__MCPSERVERALLOWLIST` is missing or is not the cluster's value, so a workload pinned to an older
+  adapter chart is refused on its next deploy until it moves to this chart. Under an older operator this adapter
+  reads a list that the adapter entity's ValueOverride or ValuesYaml can set; that is still narrower than before
+  (no list at all), and the first reconciliation by the new operator replaces it with the cluster's list. Before, the nodes accepted any http(s) URL from the pipeline
+  definition, its AiConfiguration or an McpConfiguration and sent the service-account (or delegated caller) token
+  there, so a pipeline editor (or a restored archive) could send it to a host of their choice.
+  - The URL comes only from the `McpServerUrl` of the `System.Communication/AiConfiguration` named by
+    `aiConfigurationName` (now required); the node-level `mcpServerUrl` fallback is gone and a node that sets it is
+    refused with an error naming `aiConfigurationName`. https only, plain http only on a loopback address, no user
+    info, query or fragment. An allow-list entry matches scheme, host, port and a path prefix of whole segments;
+    entries that break the URL rule are ignored with a warning. Tenant data cannot extend the list.
+  - `mcpServiceAccountConfigName` must be a `System.Communication/ServiceAccountConfiguration` the pipeline links with
+    `Uses`; any other name is refused before a token is requested.
+  - A refusal names the host and the setting, never the token, and is a configuration error outside `continueOnError`.
+  - `LlmQuery@1` and `AnthropicAiQuery@1`: the same list guards every MCP path (node `mcpServerUrl`, AiConfiguration
+    `McpServerUrl`, McpConfiguration `ServerUrl` with a service-account or caller identity) before a token is
+    acquired. A refused server gets no token and no call; one warning names the host and the setting, and the query
+    runs without its tools, as it does for an MCP URL without an identity. An McpConfiguration's own `AccessToken` and a
+    public server are not platform identities and stay unrestricted.
+  - MCP calls of all three nodes follow no redirect: a 307 would repeat the tool arguments and the session id at a
+    host the allow-list never saw. A 3xx now fails `McpToolCall@1` with its status and leaves a query without that
+    server's tools. octo-mcp-service sends none; an McpConfiguration whose server redirects (for example to a trailing
+    slash) needs the final URL in `ServerUrl`. Tests: `McpHttpClientTests`.
+  - Residual limit: whoever may edit a tenant's AiConfiguration and pipeline still picks which listed server and which
+    linked service account a node uses. Tests: `McpToolCallNodeEndpointTests`, `McpServerAllowListTests`,
+    `LlmQueryEngineMcpAllowListTests`, `AnthropicAiQueryNodeMcpIdentityTests`, `LlmQueryNodeSecretMaskingTests`,
+    `McpToolCallNodeIntegrationTests`, `tests/chart/test-chart.sh`.
+
 ### Fixed (SimulateEnergyMeasurements reads its anchors in bounded pages)
 
 - AB#11254 (Feature AB#10603): `SimulateEnergyMeasurements@1` and `@2` read their EnergyMeasurement anchors (before:

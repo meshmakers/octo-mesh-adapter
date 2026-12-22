@@ -4,6 +4,16 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Fixed (ApplyChanges@2 never drops a delete silently)
+
+- AB#11625: **Behaviour change.** When a batch of `ApplyChanges@2` deletes an entity and then updates or replaces the
+  same entity (record array item updates and Secret clears included), the node fails with the new code
+  `APPLY_CHANGES_DELETE_THEN_UPDATE`, names CK type id and RtId, and writes nothing of the batch, also in a dry run.
+  Before, the changes were merged into one update, the delete was lost and the pipeline stayed green; a billing document
+  that was to be deleted could be released and numbered. **What a custom pipeline has to do:** send only the delete, or
+  apply the changes in separate batches (two `ApplyChanges@2` nodes). Unchanged: update then delete (the delete wins),
+  delete then insert, the sync with `targetTenants`, and `ApplyChanges@1` (the last change wins).
+
 ### Changed (HTTP trigger from the SDK)
 
 - AB#11573: `FromHttpRequest@2`, its route service, response guard and middleware, its configuration and the

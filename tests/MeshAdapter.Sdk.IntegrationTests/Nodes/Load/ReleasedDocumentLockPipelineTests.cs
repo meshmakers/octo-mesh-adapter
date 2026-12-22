@@ -150,7 +150,123 @@ public class ReleasedDocumentLockPipelineTests(PipelineExecutionFixture fixture)
         }
     }
 
+    /// <summary>
+    ///     One batch that deletes a draft and then releases it would release and number a document that was to be deleted.
+    /// </summary>
+    [Fact]
+    public async Task DeleteThenRelease_OfADraftInOneBatch_FailsWithTheCode_AndConsumesNoNumber()
+    {
+        fixture.EnsureInitialized();
+        var (rtId, title) = await InsertAsync("Draft");
+        var before = await ReadAsync(title);
+        var counter = await ReadCounterAsync();
+
+        var act = () => RunAsync(BatchPipeline(DeleteStep, ReleaseStep), new JsonObject { ["rtId"] = rtId });
+
+        var refused = Find<ApplyChangesDeleteThenUpdateException>((await act.Should().ThrowAsync<Exception>()).Which);
+        refused.Code.Should().Be("APPLY_CHANGES_DELETE_THEN_UPDATE");
+        refused.Message.Should().Contain($"{InvoiceType}@{rtId}");
+        (await ReadAsync(title))!.ToJsonString().Should().Be(before!.ToJsonString(), "nothing was written");
+        (await ReadCounterAsync()).Should().Be(counter, "no number was consumed");
+    }
+
+    [Fact]
+    public async Task ReleaseThenDelete_OfADraftInOneBatch_DeletesIt_AndConsumesNoNumber()
+    {
+        fixture.EnsureInitialized();
+        var (rtId, title) = await InsertAsync("Draft");
+        var counter = await ReadCounterAsync();
+
+        await RunAsync(BatchPipeline(ReleaseStep, DeleteStep), new JsonObject { ["rtId"] = rtId });
+
+        (await ReadAsync(title)).Should().BeNull();
+        (await ReadCounterAsync()).Should().Be(counter, "the delete wins");
+    }
+
+    /// <summary>
+    ///     A delete archives the entity, so its RtId stays taken: an insert of the same RtId in the same batch fails on
+    ///     the duplicate key and the delete is rolled back with it.
+    /// </summary>
+    [Fact]
+    public async Task DeleteThenInsert_OfOneRtIdInOneBatch_FailsOnTheDuplicateKey_AndKeepsTheEntity()
+    {
+        fixture.EnsureInitialized();
+        var (rtId, title) = await InsertAsync("Draft");
+        var before = await ReadAsync(title);
+
+        var act = () => RunAsync(BatchPipeline(DeleteStep, InsertStep), new JsonObject { ["rtId"] = rtId });
+
+        var failure = (await act.Should().ThrowAsync<Exception>()).Which;
+        failure.ToString().Should().Contain("E11000");
+        (await ReadAsync(title))!.ToJsonString().Should().Be(before!.ToJsonString(), "the batch was rolled back");
+    }
+
     // ---- helpers ------------------------------------------------------------------------------------------------
+
+    private const string DeleteStep = """
+          - type: CreateUpdateInfo@1
+            targetPath: $._batch
+            targetValueKind: Array
+            targetValueWriteMode: Append
+            updateKind: DELETE
+            ckTypeId: MeshAdapterIntegrationTest/ReleasedTestInvoice
+            rtIdPath: $.rtId
+        """;
+
+    private const string ReleaseStep = """
+          - type: CreateUpdateInfo@1
+            targetPath: $._batch
+            targetValueKind: Array
+            targetValueWriteMode: Append
+            updateKind: UPDATE
+            ckTypeId: MeshAdapterIntegrationTest/ReleasedTestInvoice
+            rtIdPath: $.rtId
+            attributeUpdates:
+              - attributeName: ReleasedTestStatus
+                attributeValueType: String
+                value: Released
+        """;
+
+    private const string InsertStep = """
+          - type: CreateUpdateInfo@1
+            targetPath: $._batch
+            targetValueKind: Array
+            targetValueWriteMode: Append
+            updateKind: INSERT
+            ckTypeId: MeshAdapterIntegrationTest/ReleasedTestInvoice
+            rtIdPath: $.rtId
+            attributeUpdates:
+              - attributeName: ReleasedTestTitle
+                attributeValueType: String
+                value: again
+              - attributeName: ReleasedTestStatus
+                attributeValueType: String
+                value: Draft
+        """;
+
+    private static string BatchPipeline(params string[] steps) =>
+        $"transformations:\n{string.Join("\n", steps)}\n  - type: ApplyChanges@2\n    entityUpdatesPath: $._batch\n";
+
+    private static TException Find<TException>(Exception failure) where TException : Exception
+    {
+        for (var current = failure; current != null; current = current.InnerException)
+        {
+            if (current is TException found)
+            {
+                return found;
+            }
+        }
+
+        throw new InvalidOperationException($"No {typeof(TException).Name} in: {failure}");
+    }
+
+    private async Task<long> ReadCounterAsync()
+    {
+        var repository = fixture.GetSystemContext().GetSystemTenantRepository();
+        using var session = await repository.GetSessionAsync();
+        var ranges = await repository.GetRtEntitiesByTypeAsync<RtAutoIncrement>(session, RtEntityQueryOptions.Create());
+        return Convert.ToInt64(ranges.Items.Single(r => r.RtWellKnownName == Range).CurrentValue);
+    }
 
     private async Task<(string RtId, string Title)> InsertAsync(string status)
     {

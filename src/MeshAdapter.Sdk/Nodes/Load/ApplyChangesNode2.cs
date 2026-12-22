@@ -86,6 +86,10 @@ public class ApplyChangesNode2(NodeDelegate next, IMeshEtlContext etlContext, IC
             target == null ? WriteGuardScope.Own(etlContext) : WriteGuardScope.CrossTenant(etlContext, target),
             ckCacheService, entityUpdates, associationUpdates);
 
+        // A delete followed by an update or a replace of the same entity contradicts itself: the merge below would keep
+        // the update and lose the delete. Refused before the dry-run branch and before any write.
+        EnsureNoDeleteThenUpdate(entityUpdates, nodeContext);
+
         // AB#9769: an association written into another tenant joins two entities of that tenant only.
         if (target != null)
         {
@@ -825,9 +829,55 @@ public class ApplyChangesNode2(NodeDelegate next, IMeshEtlContext etlContext, IC
     }
 
     /// <summary>
+    /// Refuses a batch that deletes an entity and then updates or replaces it (record array item updates and secret
+    /// clears are updates). A later delete of the same entity settles it (the delete wins), and an insert after the
+    /// delete creates the entity again, so a change after that insert belongs to the new entity.
+    /// </summary>
+    /// <exception cref="ApplyChangesDeleteThenUpdateException">At least one entity is deleted and then changed.</exception>
+    private static void EnsureNoDeleteThenUpdate(IEnumerable<EntityUpdateInfo<RtEntity>> updates,
+        INodeContext nodeContext)
+    {
+        var deleted = new HashSet<RtEntityId>();
+        var contradicted = new List<RtEntityId>();
+        foreach (var update in updates)
+        {
+            var rtId = update.RtId ?? update.RtEntity?.RtId;
+            if (rtId == null)
+            {
+                continue;
+            }
+
+            var entityId = new RtEntityId(update.CkTypeId, rtId.Value);
+            switch (update.ModOption)
+            {
+                case EntityModOptions.Delete:
+                    deleted.Add(entityId);
+                    contradicted.Remove(entityId);
+                    break;
+                case EntityModOptions.Insert:
+                    deleted.Remove(entityId);
+                    break;
+                default:
+                    if (deleted.Contains(entityId) && !contradicted.Contains(entityId))
+                    {
+                        contradicted.Add(entityId);
+                    }
+
+                    break;
+            }
+        }
+
+        if (contradicted.Count > 0)
+        {
+            throw new ApplyChangesDeleteThenUpdateException(nodeContext.NodePath.ToString(), contradicted);
+        }
+    }
+
+    /// <summary>
     /// Merges multiple EntityUpdateInfo instances for the same entity into a single update
     /// by combining their attribute changes. Later updates win on attribute conflicts.
-    /// All updates in <paramref name="updates"/> must target the same entity.
+    /// All updates in <paramref name="updates"/> must target the same entity. A delete is either the last of them (it
+    /// wins) or followed by an insert of the same entity; <see cref="EnsureNoDeleteThenUpdate" /> refused the rest.
     /// </summary>
     private static EntityUpdateInfo<RtEntity> MergeEntityUpdates(IReadOnlyList<EntityUpdateInfo<RtEntity>> updates,
         INodeContext nodeContext)

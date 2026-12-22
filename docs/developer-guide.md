@@ -1652,6 +1652,29 @@ records and JSON trees by content, numbers by value), so equal content is no con
 produces one warning per entity and batch naming all conflicting attributes with compact values
 truncated to 200 characters; credential-like attributes are shown as `<redacted>`.
 
+##### A delete and other changes of the same entity
+
+The order inside the batch counts. An entity is the same when CK type id and RtId are equal.
+
+| Changes of one entity, in this order | `ApplyChanges@2` |
+|--------------------------------------|------------------|
+| Update or replace, then delete | the delete wins |
+| Delete, then update or replace (also record array item updates and Secret clears) | the node fails with `APPLY_CHANGES_DELETE_THEN_UPDATE`; nothing of the batch is written |
+| Delete, then insert | both reach the engine, which deletes first. The delete archives the entity and its RtId stays taken, so the insert of an existing RtId fails on the duplicate key and the batch is rolled back. Create the new entity with a new RtId |
+| Delete, then insert, then update | as delete, then insert: the update belongs to the new entity |
+
+`APPLY_CHANGES_DELETE_THEN_UPDATE` (`ApplyChangesDeleteThenUpdateException`) names CK type id and RtId of every
+such entity (the message at most 20, `Entities` all of them). The delete and the update contradict each other, and
+keeping the update would, for example, release and number a document the pipeline wanted to delete. The check runs in
+a dry run and with `targetTenant` too. **A pipeline that gets the error** sends only the delete, or applies the
+changes in separate batches (two `ApplyChanges@2` nodes).
+
+With `targetTenants` (the master-data sync) the same order is no error: there it means that the source entity was
+created again, and the copy is replaced as a whole.
+
+`ApplyChanges@1` (deprecated) has no such check: apart from inserts it keeps only the last change of each entity, so an
+update after a delete wins and the delete is dropped without an error.
+
 ##### Unique keys and concurrent writers: `onDuplicateKey`
 
 A unique index on the CK type (`Unique` / `UniqueNotDeleted`) is the only check that holds when two callers

@@ -1,7 +1,9 @@
 using FakeItEasy;
 using MeshAdapter.Sdk.Tests.Helpers;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.ConstructionKit.Contracts.DependencyGraph;
 using Meshmakers.Octo.ConstructionKit.Contracts.Messages;
+using Meshmakers.Octo.ConstructionKit.Contracts.Services;
 using Meshmakers.Octo.MeshAdapter.Nodes.Load;
 using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
@@ -24,6 +26,13 @@ public class ApplyChangesDeleteThenUpdateTests : SessionNodeTestBase
     private const string First = "000000000000000000000001";
     private const string Second = "000000000000000000000002";
     private static readonly RtCkId<CkTypeId> TestType = new("TestModel/TestType");
+
+    // Document is a collection root with the derived types Invoice and CreditNote; Other has a collection of its own.
+    private static readonly RtCkId<CkTypeId> Document = new("Test/Document");
+    private static readonly RtCkId<CkTypeId> Invoice = new("Test/Invoice");
+    private static readonly RtCkId<CkTypeId> CreditNote = new("Test/CreditNote");
+    private static readonly RtCkId<CkTypeId> Other = new("Test/Other");
+    private static readonly RtCkId<CkTypeId> Unknown = new("Test/Unknown");
 
     private IReadOnlyList<IEntityUpdateInfo<RtEntity>>? _written;
 
@@ -60,13 +69,53 @@ public class ApplyChangesDeleteThenUpdateTests : SessionNodeTestBase
         EntityUpdateInfo<RtEntity>.CreateUpdate(Id(rtId), new RtEntity(TestType, new OctoObjectId(rtId)),
             new List<string> { "ApiKey" });
 
-    private async Task RunAsync(IPipelineExecutionMode? mode, params EntityUpdateInfo<RtEntity>[] updates)
+    private static EntityUpdateInfo<RtEntity> Delete(RtCkId<CkTypeId> type) =>
+        EntityUpdateInfo<RtEntity>.CreateDelete(new RtEntityId(type, new OctoObjectId(First)));
+
+    private static EntityUpdateInfo<RtEntity> Update(RtCkId<CkTypeId> type) =>
+        EntityUpdateInfo<RtEntity>.CreateUpdate(new RtEntityId(type, new OctoObjectId(First)),
+            new RtEntity(type, new OctoObjectId(First), new Dictionary<string, object?> { ["Name"] = "changed" }));
+
+    private static EntityUpdateInfo<RtEntity> Insert(RtCkId<CkTypeId> type) =>
+        EntityUpdateInfo<RtEntity>.CreateInsert(new RtEntity(type, new OctoObjectId(First)));
+
+    private static CkId<CkTypeId> Versioned(RtCkId<CkTypeId> type) =>
+        new(type.FullName.Replace("Test/", "Test-1.0.0/"));
+
+    private static CkTypeGraph Graph(RtCkId<CkTypeId> type, RtCkId<CkTypeId> collectionRoot) =>
+        new(Versioned(type), isAbstract: false, isFinal: false, isCollectionRoot: type.Equals(collectionRoot),
+            baseTypes: [], derivedFromCkTypeId: null, definingCollectionRootCkTypeId: Versioned(collectionRoot),
+            derivedTypes: [], definedAttributes: [],
+            allAttributes: new Dictionary<CkId<CkAttributeId>, CkTypeAttributeGraph>(), indexes: [],
+            associations: new CkGraphDirectedAssociations([]), description: "test",
+            enableChangeStreamPreAndPostImages: false);
+
+    private static ICkCacheService CacheWithCollections()
+    {
+        var cache = ReplacedCreateTestSupport.LoadedCacheWithoutReplacedTypes();
+        foreach (var (type, root) in new[]
+                     { (Document, Document), (Invoice, Document), (CreditNote, Document), (Other, Other) })
+        {
+            var graph = Graph(type, root);
+            var graphOut = (CkTypeGraph?)graph;
+            A.CallTo(() => cache.TryGetRtCkType(A<string>._, type, out graphOut)).Returns(true)
+                .AssignsOutAndRefParameters(graph);
+        }
+
+        return cache;
+    }
+
+    private Task RunAsync(IPipelineExecutionMode? mode, params EntityUpdateInfo<RtEntity>[] updates) =>
+        RunAsync(ReplacedCreateTestSupport.LoadedCacheWithoutReplacedTypes(), mode, updates);
+
+    private async Task RunAsync(ICkCacheService cache, IPipelineExecutionMode? mode,
+        params EntityUpdateInfo<RtEntity>[] updates)
     {
         var (dataContext, nodeContext, next) = PrepareTest(
             new ApplyChangesNodeConfiguration2 { EntityUpdatesPath = EntityUpdatesPath }, executionMode: mode);
         A.CallTo(() => dataContext.Get<List<EntityUpdateInfo<RtEntity>>>(EntityUpdatesPath)).Returns([.. updates]);
 
-        await new ApplyChangesNode2(next, EtlContext, ReplacedCreateTestSupport.LoadedCacheWithoutReplacedTypes())
+        await new ApplyChangesNode2(next, EtlContext, cache)
             .ProcessObjectAsync(dataContext, nodeContext);
     }
 
@@ -185,5 +234,80 @@ public class ApplyChangesDeleteThenUpdateTests : SessionNodeTestBase
         await RunAsync(null, Delete(First), Insert(First), Update(First));
 
         Assert.Equal([EntityModOptions.Insert, EntityModOptions.Update], _written!.Select(u => u.ModOption));
+    }
+
+    public static TheoryData<string, string> TwoTypesOfOneCollection => new()
+    {
+        { "Test/Document", "Test/Invoice" },
+        { "Test/Invoice", "Test/Document" },
+        { "Test/Invoice", "Test/CreditNote" }
+    };
+
+    /// <summary>
+    ///     A base type and its derived types share one collection, in which the RtId is the document id: the two changes
+    ///     write the same document although they name different types.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TwoTypesOfOneCollection))]
+    public async Task DeleteThenUpdate_NamingTwoTypesOfOneCollection_FailsToo(string deletedAs, string updatedAs)
+    {
+        var refused = await Assert.ThrowsAsync<ApplyChangesDeleteThenUpdateException>(() =>
+            RunAsync(CacheWithCollections(), null, Delete(new RtCkId<CkTypeId>(deletedAs)),
+                Update(new RtCkId<CkTypeId>(updatedAs))));
+
+        Assert.Equal([new RtEntityId(new RtCkId<CkTypeId>(deletedAs), new OctoObjectId(First))], refused.Entities);
+        AssertNothingWritten();
+    }
+
+    /// <summary>Two collections can hold the same RtId: those are two entities, and the changes do not contradict.</summary>
+    [Fact]
+    public async Task DeleteThenUpdate_OfOneRtIdInTwoCollections_AreBothWritten()
+    {
+        await RunAsync(CacheWithCollections(), null, Delete(Document), Update(Other));
+
+        Assert.Equal([EntityModOptions.Delete, EntityModOptions.Update], _written!.Select(u => u.ModOption));
+    }
+
+    /// <summary>A type the CK cache does not know has no known collection, so it matches only itself.</summary>
+    [Fact]
+    public async Task DeleteThenUpdate_NamingAnUnknownType_MatchesOnlyTheSameType()
+    {
+        await RunAsync(CacheWithCollections(), null, Delete(Document), Update(Unknown));
+        Assert.Equal(2, _written!.Count);
+
+        await Assert.ThrowsAsync<ApplyChangesDeleteThenUpdateException>(() =>
+            RunAsync(CacheWithCollections(), null, Delete(Unknown), Update(Unknown)));
+    }
+
+    [Fact]
+    public async Task DeleteInsertUpdate_NamingTwoTypesOfOneCollection_IsNotRefused()
+    {
+        await RunAsync(CacheWithCollections(), null, Delete(Document), Insert(Invoice), Update(Document));
+
+        Assert.Equal([EntityModOptions.Insert, EntityModOptions.Update], _written!.Select(u => u.ModOption));
+    }
+
+    /// <summary>
+    ///     The delete wins as it does for one type. Sent with it, the update would make the engine refuse the whole batch,
+    ///     because it deletes first and does not change an archived entity.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TwoTypesOfOneCollection))]
+    public async Task UpdateThenDelete_NamingTwoTypesOfOneCollection_TheDeleteWins(string updatedAs, string deletedAs)
+    {
+        await RunAsync(CacheWithCollections(), null, Update(new RtCkId<CkTypeId>(updatedAs)),
+            Delete(new RtCkId<CkTypeId>(deletedAs)));
+
+        var written = Assert.Single(_written!);
+        Assert.Equal(EntityModOptions.Delete, written.ModOption);
+        Assert.Equal(new RtEntityId(new RtCkId<CkTypeId>(deletedAs), new OctoObjectId(First)), written.GetRtEntityId());
+    }
+
+    [Fact]
+    public async Task UpdateThenDelete_OfOneRtIdInTwoCollections_AreBothWritten_InTheOrderOfTheBatch()
+    {
+        await RunAsync(CacheWithCollections(), null, Update(Other), Delete(Document));
+
+        Assert.Equal([EntityModOptions.Update, EntityModOptions.Delete], _written!.Select(u => u.ModOption));
     }
 }

@@ -88,7 +88,7 @@ public class ApplyChangesNode2(NodeDelegate next, IMeshEtlContext etlContext, IC
 
         // A delete followed by an update or a replace of the same entity contradicts itself: the merge below would keep
         // the update and lose the delete. Refused before the dry-run branch and before any write.
-        EnsureNoDeleteThenUpdate(entityUpdates, nodeContext);
+        EnsureNoDeleteThenUpdate(entityUpdates, target?.TenantId ?? etlContext.TenantId, nodeContext);
 
         // AB#9769: an association written into another tenant joins two entities of that tenant only.
         if (target != null)
@@ -123,7 +123,9 @@ public class ApplyChangesNode2(NodeDelegate next, IMeshEtlContext etlContext, IC
 
             // Merge multiple update-items for the same entity into a single update
             // by combining their attribute changes. Later updates win on attribute conflicts.
-            var nonInsertUpdates = entityUpdates.Where(x => x.ModOption != EntityModOptions.Insert);
+            var nonInsertUpdates =
+                WithoutChangesBeforeADelete(entityUpdates, target?.TenantId ?? etlContext.TenantId)
+                    .Where(x => x.ModOption != EntityModOptions.Insert);
             var mergedByEntity = nonInsertUpdates
                 .GroupBy(x => x.GetRtEntityId())
                 .Select(g => MergeEntityUpdates(g.ToList(), nodeContext));
@@ -833,34 +835,47 @@ public class ApplyChangesNode2(NodeDelegate next, IMeshEtlContext etlContext, IC
     /// clears are updates). A later delete of the same entity settles it (the delete wins), and an insert after the
     /// delete creates the entity again, so a change after that insert belongs to the new entity.
     /// </summary>
+    /// <remarks>
+    /// The two changes may name different CK types (a base type and a derived one) and still write one document. An RtId
+    /// is unique within a collection, not in the tenant, so an entity is identified by its collection and its RtId.
+    /// </remarks>
     /// <exception cref="ApplyChangesDeleteThenUpdateException">At least one entity is deleted and then changed.</exception>
-    private static void EnsureNoDeleteThenUpdate(IEnumerable<EntityUpdateInfo<RtEntity>> updates,
+    private void EnsureNoDeleteThenUpdate(IReadOnlyCollection<EntityUpdateInfo<RtEntity>> updates, string tenantId,
         INodeContext nodeContext)
     {
-        var deleted = new HashSet<RtEntityId>();
+        if (!MixesDeletesAndOtherChanges(updates))
+        {
+            return;
+        }
+
+        // The deleted entities as the delete names them, by collection and RtId.
+        var deleted = new Dictionary<(RtCkId<CkTypeId> Collection, OctoObjectId RtId), RtEntityId>();
         var contradicted = new List<RtEntityId>();
         foreach (var update in updates)
         {
-            var rtId = update.RtId ?? update.RtEntity?.RtId;
-            if (rtId == null)
+            if (DocumentKeyOf(update, tenantId) is not { } key)
             {
                 continue;
             }
 
-            var entityId = new RtEntityId(update.CkTypeId, rtId.Value);
+            var isDeleted = deleted.TryGetValue(key, out var deletedAs);
             switch (update.ModOption)
             {
                 case EntityModOptions.Delete:
-                    deleted.Add(entityId);
-                    contradicted.Remove(entityId);
+                    if (isDeleted)
+                    {
+                        contradicted.Remove(deletedAs);
+                    }
+
+                    deleted[key] = new RtEntityId(update.CkTypeId, key.RtId);
                     break;
                 case EntityModOptions.Insert:
-                    deleted.Remove(entityId);
+                    deleted.Remove(key);
                     break;
                 default:
-                    if (deleted.Contains(entityId) && !contradicted.Contains(entityId))
+                    if (isDeleted && !contradicted.Contains(deletedAs))
                     {
-                        contradicted.Add(entityId);
+                        contradicted.Add(deletedAs);
                     }
 
                     break;
@@ -871,6 +886,70 @@ public class ApplyChangesNode2(NodeDelegate next, IMeshEtlContext etlContext, IC
         {
             throw new ApplyChangesDeleteThenUpdateException(nodeContext.NodePath.ToString(), contradicted);
         }
+    }
+
+    /// <summary>
+    /// The batch without the updates, replaces and deletes a later delete of the same entity settles: the delete wins,
+    /// also when it names another CK type of the entity's collection. The engine deletes first and would refuse the
+    /// change of the archived entity, and with it the whole batch.
+    /// </summary>
+    private IReadOnlyCollection<EntityUpdateInfo<RtEntity>> WithoutChangesBeforeADelete(
+        IReadOnlyCollection<EntityUpdateInfo<RtEntity>> updates, string tenantId)
+    {
+        if (!MixesDeletesAndOtherChanges(updates))
+        {
+            return updates;
+        }
+
+        var deletedLater = new HashSet<(RtCkId<CkTypeId> Collection, OctoObjectId RtId)>();
+        var remaining = new List<EntityUpdateInfo<RtEntity>>(updates.Count);
+        foreach (var update in updates.Reverse())
+        {
+            if (update.ModOption != EntityModOptions.Insert && DocumentKeyOf(update, tenantId) is { } key)
+            {
+                if (deletedLater.Contains(key))
+                {
+                    continue;
+                }
+
+                if (update.ModOption == EntityModOptions.Delete)
+                {
+                    deletedLater.Add(key);
+                }
+            }
+
+            remaining.Add(update);
+        }
+
+        remaining.Reverse();
+        return remaining;
+    }
+
+    /// <summary>
+    /// Only such a batch can hold a delete and another change of one entity; for it the write guards have loaded the CK
+    /// cache of the tenant.
+    /// </summary>
+    private static bool MixesDeletesAndOtherChanges(IReadOnlyCollection<EntityUpdateInfo<RtEntity>> updates) =>
+        updates.Any(u => u.ModOption == EntityModOptions.Delete) &&
+        updates.Any(u => u.ModOption != EntityModOptions.Delete);
+
+    /// <summary>
+    /// The stored document a change writes: the CK type that owns the collection and the RtId, <c>null</c> without an
+    /// RtId. A type whose collection the CK cache does not know stands for itself, so it matches no other type.
+    /// </summary>
+    private (RtCkId<CkTypeId> Collection, OctoObjectId RtId)? DocumentKeyOf(EntityUpdateInfo<RtEntity> update,
+        string tenantId)
+    {
+        if ((update.RtId ?? update.RtEntity?.RtId) is not { } rtId)
+        {
+            return null;
+        }
+
+        var collection = ckCacheService.TryGetRtCkType(tenantId, update.CkTypeId, out var graph) &&
+                         graph?.DefiningCollectionRootCkTypeId is { } collectionRoot
+            ? collectionRoot.ToRtCkId()
+            : update.CkTypeId;
+        return (collection, rtId);
     }
 
     /// <summary>

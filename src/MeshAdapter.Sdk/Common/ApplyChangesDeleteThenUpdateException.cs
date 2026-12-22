@@ -21,8 +21,8 @@ public sealed class ApplyChangesDeleteThenUpdateException : PipelineExecutionExc
     /// <param name="entities">The entities the batch deletes and then updates or replaces.</param>
     public ApplyChangesDeleteThenUpdateException(string nodePath, IReadOnlyList<RtEntityId> entities)
         : base($"[{nodePath}]: {ErrorCode}: the batch deletes and then updates or replaces the same entity: " +
-               $"{Describe(entities)}. Nothing of the batch was written. Send only the delete, or apply the changes " +
-               "in separate batches.")
+               $"{Describe(entities)}. Nothing of the batch was written. Send only the delete or only the other " +
+               "change: a deleted entity cannot be changed, also not by a later batch.")
     {
         Entities = entities;
     }
@@ -30,7 +30,10 @@ public sealed class ApplyChangesDeleteThenUpdateException : PipelineExecutionExc
     /// <summary>The stable error code, <see cref="ErrorCode" />.</summary>
     public string Code => ErrorCode;
 
-    /// <summary>The entities the batch deletes and then updates or replaces, in the order of the batch.</summary>
+    /// <summary>
+    ///     The entities the batch deletes and then updates or replaces, in the order of the batch, with the CK type the
+    ///     delete names (the later change may name a base or derived type of it).
+    /// </summary>
     public IReadOnlyList<RtEntityId> Entities { get; }
 
     private static string Describe(IReadOnlyList<RtEntityId> entities)

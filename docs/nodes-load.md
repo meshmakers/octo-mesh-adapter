@@ -116,7 +116,9 @@ applies_to: src/MeshAdapter.Sdk/Nodes/Load/**, src/MeshAdapter.Sdk/Nodes/Sftp*.c
    - **Delete, then update or replace of one entity in a batch**: `ApplyChanges@2` refuses the batch with
      `ApplyChangesDeleteThenUpdateException`, code `APPLY_CHANGES_DELETE_THEN_UPDATE`
      (`ApplyChangesNode2.EnsureNoDeleteThenUpdate`, after the write guards, before the dry-run branch and before any
-     write). The merge of the updates would otherwise keep the update and lose the delete. Update then delete: the
+     write). The merge of the updates would otherwise keep the update and lose the delete. The entity is matched by
+     collection root and RtId, never by RtId alone (unique per collection only), so a delete as base type and an update
+     as derived type are found; `WithoutChangesBeforeADelete` uses the same key. Update then delete: the
      delete wins. Delete then insert: both go to the engine, unchanged. `targetTenants` reads a change after a delete as
      "created again" (`SyncItem.Then`) and is not checked. `ApplyChanges@1` keeps the last change and drops the delete
      silently. The order table is in `docs/developer-guide.md`, "A delete and other changes of the same entity". Tests:

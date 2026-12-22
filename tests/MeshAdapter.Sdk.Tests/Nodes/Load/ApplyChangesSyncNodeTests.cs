@@ -305,6 +305,24 @@ public class ApplyChangesSyncNodeTests : SessionNodeTestBase
         Assert.True(item.IsDelete);
     }
 
+    /// <summary>
+    ///     In a sync a change after a delete means the source entity was created again: the copy is replaced as a whole.
+    ///     Without <c>targetTenants</c> the node refuses the same batch (<c>ApplyChangesDeleteThenUpdateTests</c>).
+    /// </summary>
+    [Fact]
+    public async Task DeleteThenUpdate_IsNotRefused_AndReplacesTheCopy()
+    {
+        var rtId = OctoObjectId.GenerateNewId();
+        _targets["companya"].Stored.Add(Contact(rtId, "Old", SyncOrigin.Create(SourceTenant, rtId, DateTime.UtcNow)));
+
+        await RunAsync(Sync(), Delete(rtId), Upsert(Contact(rtId, "Again")));
+
+        var replaced = Assert.Single(_targets["companya"].Written!);
+        Assert.Equal(EntityModOptions.Replace, replaced.ModOption);
+        Assert.Equal("Again", replaced.RtEntity!.Attributes["ContactName"]);
+        Assert.Equal(EntityModOptions.Insert, Assert.Single(_targets["companyb"].Written!).ModOption);
+    }
+
     [Fact]
     public async Task DeleteOfACopy_DeletesIt_AndDeleteOfAMissingCopy_WritesNothing()
     {

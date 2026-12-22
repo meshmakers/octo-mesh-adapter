@@ -1652,6 +1652,34 @@ records and JSON trees by content, numbers by value), so equal content is no con
 produces one warning per entity and batch naming all conflicting attributes with compact values
 truncated to 200 characters; credential-like attributes are shown as `<redacted>`.
 
+##### A delete and other changes of the same entity
+
+The order inside the batch counts. Updates are merged when CK type id and RtId are equal. Between a delete and another
+change, the entity is the same when the RtId is equal and both CK types are stored in the same collection
+(`CkTypeGraph.DefiningCollectionRootCkTypeId`), so a delete that names the base type and an update that names the derived
+type belong together. The RtId alone is not enough: it is unique within a collection, not in the tenant. A CK type the
+cache does not know matches only itself.
+
+| Changes of one entity, in this order | `ApplyChanges@2` |
+|--------------------------------------|------------------|
+| Update or replace, then delete | the delete wins, also when the two name different CK types of one collection |
+| Delete, then update or replace (also record array item updates and Secret clears) | the node fails with `APPLY_CHANGES_DELETE_THEN_UPDATE`; nothing of the batch is written |
+| Delete, then insert | both reach the engine, which deletes first. The delete archives the entity and its RtId stays taken, so the insert of an existing RtId fails on the duplicate key and the batch is rolled back. Create the new entity with a new RtId |
+| Delete, then insert, then update | as delete, then insert: the update belongs to the new entity |
+
+`APPLY_CHANGES_DELETE_THEN_UPDATE` (`ApplyChangesDeleteThenUpdateException`) names CK type id and RtId of every
+such entity (the message at most 20, `Entities` all of them). The delete and the update contradict each other, and
+keeping the update would, for example, release and number a document the pipeline wanted to delete. The check runs in
+a dry run and with `targetTenant` too. **A pipeline that gets the error** has to decide: it sends only the delete or only
+the other change. Two `ApplyChanges@2` nodes do not help, because the engine refuses a change of an archived entity as
+not found, and then the delete of the first node is already committed.
+
+With `targetTenants` (the master-data sync) the same order is no error: there it means that the source entity was
+created again, and the copy is replaced as a whole.
+
+`ApplyChanges@1` (deprecated) has no such check: apart from inserts it keeps only the last change of each entity, so an
+update after a delete wins and the delete is dropped without an error.
+
 ##### Unique keys and concurrent writers: `onDuplicateKey`
 
 A unique index on the CK type (`Unique` / `UniqueNotDeleted`) is the only check that holds when two callers

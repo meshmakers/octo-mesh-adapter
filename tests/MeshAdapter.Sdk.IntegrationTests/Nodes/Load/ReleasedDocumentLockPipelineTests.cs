@@ -35,6 +35,7 @@ public class ReleasedDocumentLockPipelineTests(PipelineExecutionFixture fixture)
     : IClassFixture<PipelineExecutionFixture>
 {
     private const string InvoiceType = "MeshAdapterIntegrationTest/ReleasedTestInvoice";
+    private const string SpecialInvoiceType = "MeshAdapterIntegrationTest/ReleasedTestSpecialInvoice";
     private const string Range = "ReleasedTestInvoiceNumber";
     private static readonly OctoObjectId PipelineId = new("000000000000000000000081");
     private static readonly SemaphoreSlim RangeLock = new(1, 1);
@@ -184,6 +185,66 @@ public class ReleasedDocumentLockPipelineTests(PipelineExecutionFixture fixture)
         (await ReadCounterAsync()).Should().Be(counter, "the delete wins");
     }
 
+    public static TheoryData<string, string> TwoTypesOfOneCollection => new()
+    {
+        { InvoiceType, SpecialInvoiceType },
+        { SpecialInvoiceType, InvoiceType }
+    };
+
+    /// <summary>One document of the derived type, named by its base type in one change and by its own in the other.</summary>
+    [Theory]
+    [MemberData(nameof(TwoTypesOfOneCollection))]
+    public async Task DeleteThenRelease_NamingTwoTypesOfOneCollection_FailsWithTheCode_AndConsumesNoNumber(
+        string deletedAs, string releasedAs)
+    {
+        fixture.EnsureInitialized();
+        var (rtId, title) = await InsertAsync("Draft", SpecialInvoiceType);
+        var before = await ReadAsync(title);
+        var counter = await ReadCounterAsync();
+
+        var act = () => RunAsync(BatchPipeline(As(DeleteStep, deletedAs), As(ReleaseStep, releasedAs)),
+            new JsonObject { ["rtId"] = rtId });
+
+        var refused = Find<ApplyChangesDeleteThenUpdateException>((await act.Should().ThrowAsync<Exception>()).Which);
+        refused.Message.Should().Contain($"{deletedAs}@{rtId}");
+        (await ReadAsync(title))!.ToJsonString().Should().Be(before!.ToJsonString(), "nothing was written");
+        (await ReadCounterAsync()).Should().Be(counter, "no number was consumed");
+    }
+
+    [Theory]
+    [MemberData(nameof(TwoTypesOfOneCollection))]
+    public async Task ReleaseThenDelete_NamingTwoTypesOfOneCollection_DeletesIt_AndConsumesNoNumber(
+        string releasedAs, string deletedAs)
+    {
+        fixture.EnsureInitialized();
+        var (rtId, title) = await InsertAsync("Draft", SpecialInvoiceType);
+        var counter = await ReadCounterAsync();
+
+        await RunAsync(BatchPipeline(As(ReleaseStep, releasedAs), As(DeleteStep, deletedAs)),
+            new JsonObject { ["rtId"] = rtId });
+
+        (await ReadAsync(title)).Should().BeNull();
+        (await ReadCounterAsync()).Should().Be(counter, "the delete wins");
+    }
+
+    /// <summary>
+    ///     The delete names a type the stored document is not: the engine refuses it, so the update before it is not
+    ///     lost silently.
+    /// </summary>
+    [Fact]
+    public async Task ReleaseThenDelete_NamingATypeTheDocumentIsNot_Fails_AndKeepsTheEntity()
+    {
+        fixture.EnsureInitialized();
+        var (rtId, title) = await InsertAsync("Draft");
+        var before = await ReadAsync(title);
+
+        var act = () => RunAsync(BatchPipeline(ReleaseStep, As(DeleteStep, SpecialInvoiceType)),
+            new JsonObject { ["rtId"] = rtId });
+
+        await act.Should().ThrowAsync<Exception>();
+        (await ReadAsync(title))!.ToJsonString().Should().Be(before!.ToJsonString(), "nothing was written");
+    }
+
     /// <summary>
     ///     A delete archives the entity, so its RtId stays taken: an insert of the same RtId in the same batch fails on
     ///     the duplicate key and the delete is rolled back with it.
@@ -245,6 +306,8 @@ public class ReleasedDocumentLockPipelineTests(PipelineExecutionFixture fixture)
                 value: Draft
         """;
 
+    private static string As(string step, string ckTypeId) => step.Replace(InvoiceType, ckTypeId);
+
     private static string BatchPipeline(params string[] steps) =>
         $"transformations:\n{string.Join("\n", steps)}\n  - type: ApplyChanges@2\n    entityUpdatesPath: $._batch\n";
 
@@ -269,12 +332,13 @@ public class ReleasedDocumentLockPipelineTests(PipelineExecutionFixture fixture)
         return Convert.ToInt64(ranges.Items.Single(r => r.RtWellKnownName == Range).CurrentValue);
     }
 
-    private async Task<(string RtId, string Title)> InsertAsync(string status)
+    private async Task<(string RtId, string Title)> InsertAsync(string status, string ckTypeId = InvoiceType)
     {
         await EnsureRangeAsync();
         var rtId = OctoObjectId.GenerateNewId().ToString();
         var title = $"rd-{Guid.NewGuid():N}";
-        await RunAsync(InsertPipeline, new JsonObject { ["rtId"] = rtId, ["title"] = title, ["status"] = status });
+        await RunAsync(As(InsertPipeline, ckTypeId),
+            new JsonObject { ["rtId"] = rtId, ["title"] = title, ["status"] = status });
         return (rtId, title);
     }
 

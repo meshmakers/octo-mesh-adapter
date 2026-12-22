@@ -13,3 +13,6 @@ types:
     name: ReleasedTestNumber
     isOptional: true
     autoIncrementReference: "ReleasedTestInvoiceNumber"
+# AB#11625: a second type of the same collection, so one batch can name one document by two types.
+- typeId: ReleasedTestSpecialInvoice
+  derivedFromCkTypeId: ${this}/ReleasedTestInvoice

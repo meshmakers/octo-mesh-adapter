@@ -228,21 +228,22 @@ public class ReleasedDocumentLockPipelineTests(PipelineExecutionFixture fixture)
     }
 
     /// <summary>
-    ///     The delete names a type the stored document is not: the engine refuses it, so the update before it is not
-    ///     lost silently.
+    ///     The delete names a type the stored document is not. This run writes as system, where the engine deletes by
+    ///     collection and RtId, so the release before it is not lost silently. (For a caller the engine refuses such a
+    ///     delete as not found, and with it the whole batch.)
     /// </summary>
     [Fact]
-    public async Task ReleaseThenDelete_NamingATypeTheDocumentIsNot_Fails_AndKeepsTheEntity()
+    public async Task ReleaseThenDelete_NamingATypeTheDocumentIsNot_AsSystem_DeletesIt_AndConsumesNoNumber()
     {
         fixture.EnsureInitialized();
         var (rtId, title) = await InsertAsync("Draft");
-        var before = await ReadAsync(title);
+        var counter = await ReadCounterAsync();
 
-        var act = () => RunAsync(BatchPipeline(ReleaseStep, As(DeleteStep, SpecialInvoiceType)),
+        await RunAsync(BatchPipeline(ReleaseStep, As(DeleteStep, SpecialInvoiceType)),
             new JsonObject { ["rtId"] = rtId });
 
-        await act.Should().ThrowAsync<Exception>();
-        (await ReadAsync(title))!.ToJsonString().Should().Be(before!.ToJsonString(), "nothing was written");
+        (await ReadAsync(title)).Should().BeNull();
+        (await ReadCounterAsync()).Should().Be(counter, "the delete wins");
     }
 
     /// <summary>

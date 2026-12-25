@@ -1,6 +1,5 @@
 using System.Text.Json.Nodes;
 using FakeItEasy;
-using MassTransit;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Communication.Contracts.MessageObjects;
@@ -210,7 +209,7 @@ public class HttpTriggerDryRunTests
         var eventHub = A.Fake<IEventHubControl>();
         A.CallTo(() => eventHub.RegisterCommandConsumer(A<string>._, A<ExecuteCommandHandler<ExecutePipelineRequest>>._,
                 A<CommandConsumerOptions>._))
-            .ReturnsLazily(() => new EndpointHandle(A.Fake<HostReceiveEndpointHandle>()));
+            .ReturnsLazily(() => A.Fake<EndpointHandle>());
         var endpoints = new HttpTriggerDryRunEndpoints(eventHub,
             Microsoft.Extensions.Options.Options.Create(new Meshmakers.Octo.Sdk.Common.Adapters.AdapterOptions
                 { DedicatedTenantId = TenantId }),

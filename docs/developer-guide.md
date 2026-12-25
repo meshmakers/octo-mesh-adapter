@@ -954,7 +954,7 @@ Creates association updates between entities.
   its "later update wins" merge has nothing to lose.
 - **Limit**: the node cannot detect that another execution changed the same entity between read and write, and
   neither can the read-modify-write sequence around it: `FromPipelineDataEvent@1` hands messages of one queue to
-  several consumers in parallel (MassTransit default concurrency, several replicas), so two messages for the same
+  several consumers in parallel (the hub's default consumer concurrency, several replicas), so two messages for the same
   entity overwrite each other's changes (lost update; measured by `RecordArrayItemUpdateIntegrationTests`: one of
   two parallel changes lost in every pair). **Read-modify-write of a RecordArray is unsafe under parallel
   executions.** Use the atomic item update of `CreateUpdateInfo@1` (`RecordArrayItemUpdates`, above) instead.
@@ -2309,7 +2309,7 @@ Triggers when entities are created, updated, or deleted.
 
 #### FromExecutePipelineCommandNode
 
-Triggers via command bus (MassTransit/EventHub).
+Triggers via command bus (the event hub's RabbitMQ command consumers).
 
 **Features**:
 - Command consumer registration
@@ -2324,7 +2324,7 @@ registers one Hangfire recurring send per (trigger, pipeline); each tick lands i
 `{instancePrefix}octo::bot::pipeline-trigger-{tenant}-{pipelineRtId}`, which this node consumes.
 
 **Backlog coalescing and no overlap.** The queue keeps buffering while the adapter is down or
-hibernated (OnDemand), and the consumer used to take the whole backlog at MassTransit's default prefetch
+hibernated (OnDemand), and the consumer used to take the whole backlog at the hub's default prefetch
 (processor count × 2) — in a test environment an hourly "Recompute Category Actuals" ran 20× in parallel after a
 ~20 h outage. The node now registers its consumer with `RoutedEventConsumerOptions.LatestOnly`
 (DistributionEventHub): prefetch 1, concurrency 1, and a delivery is only acknowledged while newer ticks
@@ -2361,8 +2361,8 @@ warning; the reason is logged at Debug. Topology and queue are unchanged (classi
 
 Why exclusive and not shared: no sender addresses this endpoint by name. identity-services
 (`NotificationEmailOtpDeliveryChannel`) and common-services (`NotificationService`) **publish**
-`SendNotificationsRequest`, and the classic queue receives it through the message-type binding that MassTransit's
-default consume topology creates. Exclusive by design keeps that binding; the plain shared options switch the consume
+`SendNotificationsRequest`, and the classic queue receives it through the binding to the message-type exchange that the event hub's
+consume topology keeps (the same binding as under MassTransit, so processes of both releases interoperate). Exclusive by design keeps that binding; the plain shared options switch the consume
 topology off (and exclusive by design refuses `ConfigureConsumeTopology`), so a move to shared belongs with a change
 of the publishers, not here. A second adapter replica stays a hot standby, as before.
 
@@ -2946,7 +2946,7 @@ node to check the header itself.
 - Change stream monitoring (RxJS Observables)
 - WebSocket support via SignalR
 - Event-driven pipeline triggers
-- Asynchronous command bus (MassTransit)
+- Asynchronous command bus (event hub: Wolverine for events, RabbitMQ.Client for commands)
 
 ---
 
@@ -2988,7 +2988,7 @@ To disable automatic schema generation, set the MSBuild property:
 | CrateDB | Time-series database |
 | IronOCR | PDF text extraction |
 | Anthropic Claude | AI query processing |
-| MassTransit/EventHub | Asynchronous messaging |
+| DistributionEventHub (Wolverine, RabbitMQ.Client) | Asynchronous messaging |
 | Newtonsoft.Json | JSON parsing |
 | Markdig | Markdown to HTML conversion |
 | SignalR | Real-time communication |

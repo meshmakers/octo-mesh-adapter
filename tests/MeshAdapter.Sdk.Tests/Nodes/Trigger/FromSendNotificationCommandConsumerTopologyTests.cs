@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using FakeItEasy;
-using MassTransit;
 using Meshmakers.Octo.Common.DistributionEventHub.Configuration.Options;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.ConstructionKit.Contracts;
@@ -25,13 +24,13 @@ namespace MeshAdapter.Sdk.Tests.Nodes.Trigger;
 ///     </para>
 ///     <para>
 ///         The other tests run the node against the real <see cref="IEventHubControl" /> of the event hub package
-///         (resolved through <c>AddDistributionEventHub</c>, only the MassTransit bus is faked, no broker) and assert on
-///         its log and on the receive endpoint: no deprecation warning, the reason logged at Debug, the classic queue
-///         name (no <c>::shared</c> queue), and the consume topology left at the MassTransit default. The notifications
-///         arrive by publish through the message-type binding of that queue, so the binding must not be switched off.
-///         A control registration through the classic overload in the same harness does log the warning, so the absence
-///         is not an artefact of the harness, and a plain shared registration does switch the consume topology off,
-///         so the binding check can fail.
+///         (resolved through <c>AddDistributionEventHub</c>, never started: no broker) and assert on its log: no
+///         deprecation warning, the reason logged at Debug, the classic queue name (no <c>::shared</c> queue). The
+///         notifications arrive by publish through the message-type binding of that queue; that the exclusive-by-design
+///         endpoint keeps the binding is tested against a broker in the event hub
+///         (<c>ExclusiveByDesignCommandTests</c>), here the options must not ask for another topology. A control
+///         registration through the classic overload in the same harness does log the warning, so the absence is not
+///         an artefact of the harness.
 ///     </para>
 /// </remarks>
 public class FromSendNotificationCommandConsumerTopologyTests
@@ -85,46 +84,6 @@ public class FromSendNotificationCommandConsumerTopologyTests
     }
 
     [Fact]
-    public async Task FromSendNotification_RegisteringAPipeline_KeepsTheMessageTypeBinding()
-    {
-        // SendNotificationsRequest is published (identity-services, NotificationService), never sent to the
-        // per-data-flow address: it reaches the queue only through the message-type binding that MassTransit's
-        // default consume topology creates. Switching the consume topology off would silently drop every mail.
-        using var harness = new EventHubHarness();
-
-        await new FromSendNotificationNode(harness.EventHubControl).StartAsync(CreateTriggerContext());
-
-        var configurator = ConfigureSingleEndpoint(harness);
-        A.CallTo(configurator).MustHaveHappened();
-        Assert.False(ConsumeTopologySwitchedOff(configurator));
-    }
-
-    [Fact]
-    public void Control_ASharedRegistrationInTheSameHarness_SwitchesTheMessageTypeBindingOff()
-    {
-        // Proves the assertion above can fail: the plain shared options turn the consume topology off.
-        using var harness = new EventHubHarness();
-
-        harness.EventHubControl.RegisterCommandConsumer<SendNotificationsRequest>(
-            $"ab8405-shared-control-{Guid.NewGuid():N}", (_, _) => Task.CompletedTask, new CommandConsumerOptions());
-
-        Assert.True(ConsumeTopologySwitchedOff(ConfigureSingleEndpoint(harness)));
-    }
-
-    private static IReceiveEndpointConfigurator ConfigureSingleEndpoint(EventHubHarness harness)
-    {
-        var configurator = A.Fake<IReceiveEndpointConfigurator>();
-        var configure = Assert.Single(harness.EndpointConfigurations);
-        configure(configurator);
-        return configurator;
-    }
-
-    private static bool ConsumeTopologySwitchedOff(IReceiveEndpointConfigurator configurator) =>
-        Fake.GetCalls(configurator).Any(call =>
-            call.Method.Name == "set_" + nameof(IReceiveEndpointConfigurator.ConfigureConsumeTopology) &&
-            Equals(call.Arguments[0], false));
-
-    [Fact]
     public void Control_AClassicRegistrationInTheSameHarness_LogsTheDeprecationWarning()
     {
         using var harness = new EventHubHarness();
@@ -150,8 +109,8 @@ public class FromSendNotificationCommandConsumerTopologyTests
     }
 
     /// <summary>
-    ///     The event hub's own <see cref="IEventHubControl" /> with a fake MassTransit bus (records the receive endpoint
-    ///     names and their configure actions) and a log sink. No broker connection is made.
+    ///     The event hub's own <see cref="IEventHubControl" /> (never started, so no broker connection is made), wrapped
+    ///     by a fake that records the command names that are registered, and a log sink.
     /// </summary>
     private sealed class EventHubHarness : IDisposable
     {
@@ -160,18 +119,6 @@ public class FromSendNotificationCommandConsumerTopologyTests
 
         public EventHubHarness()
         {
-            var bus = A.Fake<IBusControl>();
-            A.CallTo(() => bus.ConnectReceiveEndpoint(A<string>._, A<Action<IReceiveEndpointConfigurator>>._))
-                .Invokes((string queueName, Action<IReceiveEndpointConfigurator>? configure) =>
-                {
-                    ConnectedQueues.Add(queueName);
-                    if (configure != null)
-                    {
-                        EndpointConfigurations.Add(configure);
-                    }
-                })
-                .Returns(A.Fake<HostReceiveEndpointHandle>());
-
             var services = new ServiceCollection();
             services.AddLogging(b => b.SetMinimumLevel(LogLevel.Debug).AddProvider(_logs));
             services.Configure<DistributionEventHubOptions>(o => o.InstancePrefix = InstancePrefix);
@@ -180,17 +127,17 @@ public class FromSendNotificationCommandConsumerTopologyTests
                 config.UniqueServiceAddress = "ab8405-tests";
                 config.AutomaticallyStartBusDuringStartup = false;
             });
-            // Replace the MassTransit bus: the control only connects receive endpoints on it.
-            services.AddSingleton(bus);
             _provider = services.BuildServiceProvider();
-            EventHubControl = _provider.GetRequiredService<IEventHubControl>();
+            EventHubControl = A.Fake<IEventHubControl>(o => o.Wrapping(_provider.GetRequiredService<IEventHubControl>()));
         }
 
         public IEventHubControl EventHubControl { get; }
 
-        public ConcurrentBag<string> ConnectedQueues { get; } = [];
-
-        public ConcurrentBag<Action<IReceiveEndpointConfigurator>> EndpointConfigurations { get; } = [];
+        /// <summary>The queues of the command consumers registered so far: the instance prefix and the command name.</summary>
+        public IReadOnlyCollection<string> ConnectedQueues => Fake.GetCalls(EventHubControl)
+            .Where(c => c.Method.Name == nameof(IEventHubControl.RegisterCommandConsumer))
+            .Select(c => $"{InstancePrefix}-{c.Arguments[0]}")
+            .ToArray();
 
         public IReadOnlyCollection<(LogLevel Level, string Message)> Logs => _logs.Entries.ToArray();
 

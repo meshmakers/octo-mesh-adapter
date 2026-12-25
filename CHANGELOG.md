@@ -4,6 +4,9 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Changed (AB#11755)
+- The chart's `OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES` lists the `ActivitySource` `Meshmakers.Octo.DistributionEventHub`, so the trace of a call over the bus is exported. No value to set.
+
 ### Fixed (ApplyChanges@2 never drops a delete silently)
 
 - AB#11625: **Behaviour change.** When a batch of `ApplyChanges@2` deletes an entity and then updates or replaces the

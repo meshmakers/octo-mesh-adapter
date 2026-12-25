@@ -1,6 +1,5 @@
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using MassTransit.Internals;
 using Microsoft.ML;
 using Microsoft.ML.Data;
 using Meshmakers.Octo.MeshAdapter.Nodes.Transform;
@@ -98,7 +97,12 @@ public class MachineLearningAnomalyNode(NodeDelegate next, IMeshEtlContext meshE
             }
 
             // Get or create time series data
-            var series = timeSeriesDataMap.GetOrAdd(key, _ => new TimeSeriesData());
+            if (!timeSeriesDataMap.TryGetValue(key, out var series))
+            {
+                series = new TimeSeriesData();
+                timeSeriesDataMap[key] = series;
+            }
+
             series.Add(value);
 
             // Need minimum data points for detection

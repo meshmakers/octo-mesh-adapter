@@ -22,7 +22,7 @@ internal class FromSendNotificationNode(IEventHubControl eventHubControl)
     internal const string ExclusiveByDesignReason =
         "one endpoint per data flow (send-notification-pipeline-{tenant}-data-flow-{dataFlowRtId}); no sender " +
         "addresses it: identity-services and common-services NotificationService publish SendNotificationsRequest and " +
-        "the classic queue receives it through its message-type binding (MassTransit default consume topology), so a " +
+        "the classic queue receives it through its binding to the message-type exchange (the topology of the MassTransit era, kept by the hub), so a " +
         "further adapter replica is a hot standby; the shared topology turns that binding off and belongs with a " +
         "migration of the publishers (AB#8405)";
 

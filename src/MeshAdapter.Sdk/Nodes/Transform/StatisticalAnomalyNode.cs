@@ -1,6 +1,5 @@
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using MassTransit.Internals;
 using Meshmakers.Octo.MeshAdapter.Nodes.Transform;
 using Meshmakers.Octo.Runtime.Contracts.Serialization;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
@@ -141,7 +140,11 @@ public class StatisticalAnomalyNode(NodeDelegate next, IMeshEtlContext meshEtlCo
     private AnomalyResult DetectAnomaly(Dictionary<string, RunningStatistics> statisticsMap, string key, double value,
         StatisticalDetectorConfiguration statisticalDetector)
     {
-        var stats = statisticsMap.GetOrAdd(key, _ => new RunningStatistics());
+        if (!statisticsMap.TryGetValue(key, out var stats))
+        {
+            stats = new RunningStatistics();
+            statisticsMap[key] = stats;
+        }
 
         var result = new AnomalyResult { Method = statisticalDetector.Method.ToString() };
 

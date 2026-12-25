@@ -86,7 +86,7 @@ internal class MeshAdapterService(
                 adapterShutdown.StopEventHub);
 
             // Unregister pipelines first to stop trigger nodes before stopping the bus.
-            // Trigger nodes (e.g. FromSchedule) fire on timers and send MassTransit messages.
+            // Trigger nodes (e.g. FromSchedule) fire on timers and send event hub messages.
             // If the bus is stopped first, it waits for in-flight consumers to complete,
             // but running triggers keep sending new messages, preventing the bus from stopping.
             await pipelineRegistryService.UnregisterAllPipelinesAsync(adapterShutdown.TenantId);

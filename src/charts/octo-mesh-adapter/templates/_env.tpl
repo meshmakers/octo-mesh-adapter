@@ -244,7 +244,7 @@
 # is what gets these spans out. Mirrors the identical block in the octo-mesh
 # chart; keep the two lists in step.
 - name: OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES
-  value: "Meshmakers.Octo.StreamData,Meshmakers.Octo.StreamData.Crate"
+  value: "Meshmakers.Octo.StreamData,Meshmakers.Octo.StreamData.Crate,Meshmakers.Octo.DistributionEventHub"
 {{- /*
   AB#5478 section 2.3: the level comes from the environment now, not from a
   hard-coded minlevel="Debug" in the adapter repository. Omitted unless set, and

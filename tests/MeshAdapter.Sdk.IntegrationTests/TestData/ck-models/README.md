@@ -19,7 +19,7 @@ git -C ../octo-identity-services archive origin/main src/Persistence.IdentityCkM
 
 # 2. compile them with octo-ckc (a DebugL build of octo-construction-kit-engine, a catalog that holds the System version
 #    the model depends on)
-dotnet <engine>/bin/DebugL/net10.0/publish/octo-ckc.dll -c compile \
+dotnet <engine>/bin/DebugL/net11.0/publish/octo-ckc.dll -c compile \
   -p <scratch>/src/Persistence.IdentityCkModel/ConstructionKit -o <scratch>/out -lce true -lcr <catalog root>
 
 # 3. copy <scratch>/out/ck-system.identity-3.yaml to ck-system.identity-<version>.yaml here and update

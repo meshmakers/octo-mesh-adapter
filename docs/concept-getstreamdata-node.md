@@ -908,7 +908,7 @@ cd octo-mesh-adapter
 dotnet build -c Debug                              # warnings-as-errors
 dotnet test --filter "Category!=Integration"       # inkl. GetQueryById-Suite (sichert das §5.2-Refactoring)
 dotnet test --filter "Category=Integration"        # MongoDB- und CrateDB-Testcontainer
-grep -cE "GetStreamData|AggregateStreamData" src/MeshAdapter/bin/Debug/net10.0/pipeline-schema.json
+grep -cE "GetStreamData|AggregateStreamData" src/MeshAdapter/bin/Debug/net11.0/pipeline-schema.json
 ```
 
 Ende-zu-Ende gegen einen Tenant mit aktiviertem Stream Data und einem aktivierten TimeRange-Archiv:

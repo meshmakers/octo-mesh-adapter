@@ -323,7 +323,7 @@ public class ImportFromCsvNode(NodeDelegate next) : IPipelineNode
     }
 
     private static readonly System.Text.RegularExpressions.Regex HourTwentyFour =
-        new(@"(?<![0-9])24:[0-9]{2}", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        new(@"(?<![0-9:])24:[0-9]{2}", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static DateTime ParseDateTime(string value, string? format)
     {

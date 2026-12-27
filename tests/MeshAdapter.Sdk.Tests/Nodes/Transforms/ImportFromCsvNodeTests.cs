@@ -227,6 +227,21 @@ public class ImportFromCsvNodeTests : NodeTestBase
     }
 
     [Fact]
+    public void ConvertValue_DateTime_HourTwentyFour_ReturnsNullAndWarns()
+    {
+        var mapping = new CsvColumnMapping
+        {
+            TargetProperty = "date", DataType = CsvDataType.DateTime, DateFormat = "dd.MM.yyyy HH:mm"
+        };
+        var nodeContext = A.Fake<INodeContext>();
+
+        var result = ImportFromCsvNode.ConvertValue("05.11.2026 24:00", mapping, nodeContext, 1);
+
+        Assert.Null(result);
+        A.CallTo(() => nodeContext.Warning(A<string>._)).MustHaveHappened();
+    }
+
+    [Fact]
     public void ConvertValue_Boolean_Zero_ReturnsFalse()
     {
         var mapping = new CsvColumnMapping { TargetProperty = "flag", DataType = CsvDataType.Boolean };

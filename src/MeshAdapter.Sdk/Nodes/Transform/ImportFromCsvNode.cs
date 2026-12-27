@@ -322,10 +322,20 @@ public class ImportFromCsvNode(NodeDelegate next) : IPipelineNode
         };
     }
 
+    private static readonly System.Text.RegularExpressions.Regex HourTwentyFour =
+        new(@"(?<![0-9])24:[0-9]{2}", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     private static DateTime ParseDateTime(string value, string? format)
     {
         if (!string.IsNullOrEmpty(format))
         {
+            // Since .NET 11 ParseExact reads an hour of 24 (24:00) as the start of the next day, which
+            // earlier versions refused; the import keeps refusing it.
+            if (HourTwentyFour.IsMatch(value))
+            {
+                throw new FormatException($"The hour 24 is not valid in '{value}'.");
+            }
+
             return DateTime.ParseExact(value, format, CultureInfo.InvariantCulture, DateTimeStyles.None);
         }
 

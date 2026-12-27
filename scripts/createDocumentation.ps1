@@ -4,7 +4,7 @@ param ($configuration = "Release")
 dotnet tool update --global Meshmakers.XMLDoc2Markdown
 
 $modulePath = Split-Path -Parent $MyInvocation.MyCommand.Definition
-$baseBinPath = Join-Path $modulePath "../bin/$configuration/net10.0"
+$baseBinPath = Join-Path $modulePath "../bin/$configuration/net11.0"
 if (-not (Test-Path -Path $baseBinPath)) {
     throw "Bin path '$baseBinPath' does not exist"
 }

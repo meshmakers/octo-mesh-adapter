@@ -1,3 +1,4 @@
+using Meshmakers.Common.Shared;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Meshmakers.Octo.MeshAdapter.Nodes.Transform;
@@ -272,7 +273,7 @@ public class RenderDataSheetPdfNode(NodeDelegate next) : IPipelineNode
 
         if (value.TryGetValue<double>(out var doubleValue))
         {
-            number = (decimal)doubleValue;
+            number = LegacyNumeric.ToDecimal(doubleValue);
             return true;
         }
 

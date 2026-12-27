@@ -26,7 +26,7 @@ This document provides comprehensive documentation of the Octo Mesh Adapter's fu
 
 ## Overview
 
-The Octo Mesh Adapter is an ETL (Extract-Transform-Load) pipeline execution engine built on .NET 10.0. It provides a flexible, node-based architecture for creating data processing workflows that can be triggered by various events including HTTP requests, entity changes, commands, and notifications.
+The Octo Mesh Adapter is an ETL (Extract-Transform-Load) pipeline execution engine built on .NET 11.0. It provides a flexible, node-based architecture for creating data processing workflows that can be triggered by various events including HTTP requests, entity changes, commands, and notifications.
 
 ### Key Capabilities
 
@@ -2983,7 +2983,7 @@ To disable automatic schema generation, set the MSBuild property:
 
 | Technology | Purpose |
 |------------|---------|
-| .NET 10.0 | Runtime framework |
+| .NET 11.0 | Runtime framework |
 | MongoDB | Primary data store |
 | CrateDB | Time-series database |
 | IronOCR | PDF text extraction |

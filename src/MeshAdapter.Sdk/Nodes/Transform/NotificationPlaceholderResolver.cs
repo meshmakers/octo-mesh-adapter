@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Meshmakers.Common.Shared;
 
 namespace Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Transform;
 
@@ -236,7 +237,7 @@ public static class NotificationPlaceholderResolver
     {
         if (raw is decimal or double or float or int or long)
         {
-            return Convert.ToDecimal(raw, CultureInfo.InvariantCulture)
+            return LegacyNumeric.ToDecimal(raw, CultureInfo.InvariantCulture)
                 .ToString("N2", NotificationPlaceholderCatalog.Culture);
         }
 

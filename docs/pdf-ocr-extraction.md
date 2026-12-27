@@ -199,7 +199,7 @@ The node provides detailed logging at different levels:
 
 - **IronOCR**: Version 2026.10.4
 - **Meshmakers.Octo.Sdk.Common.EtlDataPipeline**: For pipeline integration
-- **.NET 10.0**: Runtime requirement
+- **.NET 11.0**: Runtime requirement
 
 ## Limitations
 

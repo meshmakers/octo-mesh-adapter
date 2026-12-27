@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -203,20 +204,23 @@ public class AnthropicAiQueryNodeUsageTests : NodeTestBase
     }
 
     [Theory]
-    [InlineData("claude-opus-5-5", 4.0, 20.0, 0.20)]
-    [InlineData("claude-sonnet-4-6-20260101", 3.0, 15.0, 0.30)]
-    [InlineData("claude-haiku-4-5", 1.0, 5.0, 0.10)]
-    [InlineData("claude-fable-5-1", 10.0, 50.0, 0.25)]
-    [InlineData("claude-fable-5", 10.0, 50.0, 1.00)]
-    public void PriceTable_LongestPrefixWins(string model, double input, double output, double cacheRead)
+    [InlineData("claude-opus-5-5", "4.0", "20.0", "0.20")]
+    [InlineData("claude-sonnet-4-6-20260101", "3.0", "15.0", "0.30")]
+    [InlineData("claude-haiku-4-5", "1.0", "5.0", "0.10")]
+    [InlineData("claude-fable-5-1", "10.0", "50.0", "0.25")]
+    [InlineData("claude-fable-5", "10.0", "50.0", "1.00")]
+    public void PriceTable_LongestPrefixWins(string model, string input, string output, string cacheRead)
     {
+        // The expectations are decimal literals parsed invariantly: a (decimal)double cast of 0.30 or 0.10 gives
+        // a different decimal on .NET 11 (exact binary value) than on .NET 10 (15 digits).
+        var inputPrice = decimal.Parse(input, CultureInfo.InvariantCulture);
         var price = AnthropicPricing.Find(model);
 
         Assert.NotNull(price);
-        Assert.Equal((decimal)input, price!.InputPerMTok);
-        Assert.Equal((decimal)output, price.OutputPerMTok);
-        Assert.Equal((decimal)cacheRead, price.CacheReadPerMTok);
-        Assert.Equal((decimal)input * 1.25m, price.CacheWrite5mPerMTok);
+        Assert.Equal(inputPrice, price!.InputPerMTok);
+        Assert.Equal(decimal.Parse(output, CultureInfo.InvariantCulture), price.OutputPerMTok);
+        Assert.Equal(decimal.Parse(cacheRead, CultureInfo.InvariantCulture), price.CacheReadPerMTok);
+        Assert.Equal(inputPrice * 1.25m, price.CacheWrite5mPerMTok);
     }
 
     [Fact]

@@ -2,7 +2,7 @@
 
 [![Build Status](https://dev.azure.com/meshmakers/OctoMesh/_apis/build/status%2Fplugs%2Focto-mesh-adapter-CI?branchName=main)](https://dev.azure.com/meshmakers/OctoMesh/_build/latest?definitionId=112&branchName=main)
 
-An ETL (Extract-Transform-Load) pipeline execution engine that manages and executes mesh pipelines. Built on .NET 10.0 with a flexible, node-based architecture for creating data processing workflows.
+An ETL (Extract-Transform-Load) pipeline execution engine that manages and executes mesh pipelines. Built on .NET 11.0 with a flexible, node-based architecture for creating data processing workflows.
 
 ## Features
 
@@ -15,7 +15,7 @@ An ETL (Extract-Transform-Load) pipeline execution engine that manages and execu
 
 ### Prerequisites
 
-- .NET 10.0 SDK
+- .NET 11.0 SDK
 - MongoDB
 - CrateDB (optional, for time-series data)
 

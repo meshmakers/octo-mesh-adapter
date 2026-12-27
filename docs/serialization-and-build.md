@@ -27,7 +27,7 @@ The adapter and all ~35 nodes are System.Text.Json-only on the pipeline data pat
 The solution uses:
 - **Directory.Build.props**: Central MSBuild configuration
 - Three build configurations: Debug, Release, DebugL (for local development)
-- Target framework: .NET 10.0
+- Target framework: .NET 11.0
 - OctoVersion: comes only from the pipeline: `update-build-number.yml` sets `0.1.*` on main and the exact tag version on r-tags; the release trains pass `octoCoreLibVersion` / `octoCommVersion`. DebugL pins `999.0.0`, a private-feed build defaults to `0.1.*`. There is no release-line fallback in Directory.Build.props: `dotnet build -c Release` without `-p:OctoVersion=X.Y.Z` fails fast with `OCTO0001`.
 
 ### Key Dependencies

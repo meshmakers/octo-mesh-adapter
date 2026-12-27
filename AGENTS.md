@@ -5,7 +5,7 @@ code it covers.
 
 ## What this repo is
 
-The Octo Mesh Adapter is a .NET 10 service that manages and executes mesh pipelines: it registers the pipelines of a
+The Octo Mesh Adapter is a .NET 11 service that manages and executes mesh pipelines: it registers the pipelines of a
 tenant, starts them through triggers (HTTP, mail, chat, schedule, events) and runs their ETL nodes (extract, transform,
 load). The repository is MIT licensed and consists of three projects, plus the chart, the tests and the pipeline:
 

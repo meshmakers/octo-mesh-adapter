@@ -1,3 +1,4 @@
+using Meshmakers.Common.Shared;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
@@ -88,5 +89,5 @@ internal static class EnergySimulationMath
     }
 
     /// <summary>Rounds an energy value to 6 decimals, the precision every datapoint is written with.</summary>
-    public static double Round(double value) => Math.Round(value, 6, MidpointRounding.AwayFromZero);
+    public static double Round(double value) => LegacyNumeric.Round(value, 6, MidpointRounding.AwayFromZero);
 }

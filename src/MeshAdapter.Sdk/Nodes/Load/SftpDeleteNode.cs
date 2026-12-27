@@ -429,7 +429,9 @@ public partial class SftpDeleteNode(
                    DateTimeStyles.None, out time);
     }
 
-    [GeneratedRegex(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?Z\z",
+    // Hours 00-23 only: since .NET 11 DateTime.TryParseExact reads 24:00:00 as the end of the day
+    // (next day, 00:00:00), which earlier versions refused; the node keeps refusing it.
+    [GeneratedRegex(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?Z\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex ListedTimeShape();
 

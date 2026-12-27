@@ -1,3 +1,4 @@
+using Meshmakers.Common.Shared;
 using System.Globalization;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Runtime.Contracts;
@@ -163,9 +164,9 @@ internal static class CommunityValues
             case decimal d:
                 return d;
             case double d:
-                return double.IsFinite(d) ? (decimal)d : null;
+                return double.IsFinite(d) ? LegacyNumeric.ToDecimal(d) : null;
             case float f:
-                return float.IsFinite(f) ? (decimal)f : null;
+                return float.IsFinite(f) ? LegacyNumeric.ToDecimal(f) : null;
             case long l:
                 return l;
             case int i:

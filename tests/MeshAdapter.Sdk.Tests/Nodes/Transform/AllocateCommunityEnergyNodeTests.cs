@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FakeItEasy;
+using Meshmakers.Common.Shared;
 using MeshAdapter.Sdk.Tests.Helpers;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
@@ -436,7 +438,8 @@ public class AllocateCommunityEnergyNodeTests : SessionNodeTestBase
         var first = rows.First(r => r.RtWellKnownName == $"{C1}_{ShareObis}");
         Assert.Equal(DayStartUtc, first.From);
         Assert.Equal(DayStartUtc.AddMinutes(15), first.To);
-        Assert.Equal(0.075m, Convert.ToDecimal(first.Attributes["Amount.Value"]));
+        // Test-only oracle: Convert.ToDecimal(double) keeps the exact binary value on .NET 11 (0.0749999...).
+        Assert.Equal(0.075m, LegacyNumeric.ToDecimal(first.Attributes["Amount.Value"], CultureInfo.InvariantCulture));
         Assert.Equal("kWh", first.Attributes["Amount.Unit"]);
         Assert.Equal("L1", first.Attributes["DataQuality"]);
         Assert.Equal(ShareObis, first.Attributes["ObisCode"]);

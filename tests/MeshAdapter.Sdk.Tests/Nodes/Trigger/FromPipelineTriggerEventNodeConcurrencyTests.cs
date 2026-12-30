@@ -226,9 +226,13 @@ public class FromPipelineTriggerEventNodeConcurrencyTests : IAsyncDisposable
         await Soon(UndeployAsync());
 
         Volatile.Write(ref _registration, Registration(new FromExecutePipelineCommandNodeConfiguration()));
-        _clock.Advance(TimeSpan.FromMilliseconds(100));
+        // In steps: the start looks again after a pause of the clock, which it may begin only after the first step.
+        await UntilAsync(() =>
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(100));
+            return !_reportedEnds.IsEmpty;
+        });
 
-        await UntilAsync(() => !_reportedEnds.IsEmpty);
         AssertReportedAsNotStarted(PipelineRunRefusedException.TriggerGoneErrorCode);
         _runs.First().End();
         await Task.Delay(200, TestContext.Current.CancellationToken);

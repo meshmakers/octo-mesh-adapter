@@ -106,10 +106,11 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     }
 
     [Fact]
-    public async Task GetQueryById_AggregationQuery_WarnsOnce_AndCountsOnce()
+    public async Task GetQueryById_AggregationQueryWithinItsBound_LogsAndCountsNothing()
     {
+        // An aggregation has no take; its own entity and group bound applies.
         var queryRtId = await fixture.CreateControlAggregationQueryAsync();
-        await AssertReportedOnceAsync("GetQueryById@1", $"""
+        await AssertSilentAsync("GetQueryById@1", $"""
             transformations:
               - type: GetQueryById@1
                 queryRtId: '{queryRtId}'
@@ -475,8 +476,16 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
             SetGuard("Off", null, null);
             var reference = await RunAsync(yaml, null);
 
-            SetGuard("Enforce", null, null);
-            (await RunAsync(yaml, null)).Should().Be(reference, "the default bound is 10000 entities");
+            foreach (var mode in new[] { "Warn", "Enforce" })
+            {
+                SetGuard(mode, null, null);
+                var within = GuardLogCount();
+                var unbounded = CountFor("GetQueryById@1");
+                (await RunAsync(yaml, null)).Should().Be(reference, "the default bound is 10000 entities");
+                GuardEvents(within, [UnboundedReadEvent, 41006]).Should()
+                    .BeEmpty($"an aggregation within its bound is no unbounded read (mode {mode})");
+                CountFor("GetQueryById@1").Should().Be(unbounded);
+            }
 
             SetGuard("Warn", null, 1);
             var start = GuardLogCount();
@@ -486,8 +495,11 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
             warning.State["PipelineId"].Should().Be(PipelineId.ToString());
 
             SetGuard("Enforce", null, 1);
+            var enforceStart = GuardLogCount();
             var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(yaml, null));
             error.ToString().Should().Contain("RUNTIME_READ_LIMIT_EXCEEDED").And.Contain("more than 1 entities");
+            GuardEvents(enforceStart, [41006]).Should().ContainSingle()
+                .Which.State["NodeType"].Should().Be("GetQueryById@1");
         }
         finally
         {
@@ -525,8 +537,11 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
                 SetGuard(mode, null, null);
                 fixture.GuardOptions.MaxGroups = reference.Count;
                 var atLimit = GuardLogCount();
+                var unbounded = CountFor("GetQueryById@1");
                 (await GroupsAsync()).Should().Equal(reference);
-                GuardEvents(atLimit, [41006]).Should().BeEmpty($"the result is complete (mode {mode})");
+                GuardEvents(atLimit, [UnboundedReadEvent, 41006]).Should()
+                    .BeEmpty($"the result is complete (mode {mode})");
+                CountFor("GetQueryById@1").Should().Be(unbounded);
             }
 
             SetGuard("Warn", null, null);
@@ -538,9 +553,12 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
             warning.State["PipelineId"].Should().Be(PipelineId.ToString());
 
             SetGuard("Enforce", null, null);
+            var enforceStart = GuardLogCount();
             var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(yaml, null));
             error.ToString().Should().Contain("RUNTIME_READ_LIMIT_EXCEEDED")
                 .And.Contain($"more than {reference.Count - 1} groups");
+            GuardEvents(enforceStart, [41006]).Should().ContainSingle()
+                .Which.State["NodeType"].Should().Be("GetQueryById@1");
         }
         finally
         {
@@ -937,7 +955,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
 
         await RunAsync(yaml, null);
 
-        GuardWarnings(start).Should().BeEmpty("a read with take within the limit is bounded");
+        GuardWarnings(start).Should().BeEmpty("the read is within its take or its aggregation bound");
         CountFor(nodeType).Should().Be(count);
     }
 

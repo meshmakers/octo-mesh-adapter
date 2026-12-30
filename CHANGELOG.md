@@ -4,6 +4,14 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Changed (read guard)
+
+- AB#11587: `RtReadPaging` declares to the engine that it handles limited reads (`RuntimeReadCapPolicy.Apply` with
+  `handlesLimited`). Results, errors and log events are unchanged. Needs the engine version with this overload.
+- AB#11586: an aggregation query of `GetQueryById@1` within its entity and group bound no longer logs event 41001 and is
+  no longer counted in `octo.engine.runtime_read.unbounded` (engine fix). Above a bound nothing changes: 41006 is logged, in `Warn`
+  41001 as well.
+
 ### Changed (AB#11755)
 - The chart's `OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES` lists the `ActivitySource` `Meshmakers.Octo.DistributionEventHub`, so the trace of a call over the bus is exported. No value to set.
 

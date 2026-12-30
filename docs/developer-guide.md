@@ -2724,7 +2724,8 @@ directions of `Any` together). In `Enforce`:
   `RUNTIME_READ_UNBOUNDED` (`RuntimeReadUnboundedException`) before anything is read. `GetAssociationTargets@1` has no
   `take` option and is never refused: without `DefaultTake` its limit is `MaxResultTake` (else `MaxTake`).
 - aggregation queries of `GetQueryById@1` above `MaxResultTake` entities (unset: 10000) or `MaxGroups` groups fail with
-  `RUNTIME_READ_LIMIT_EXCEEDED`; in `Warn` they run unchanged and log 41006.
+  `RUNTIME_READ_LIMIT_EXCEEDED`; in `Warn` they run unchanged and log 41006 and, as an unbounded read, 41001. Within
+  the bounds they log neither, in both modes.
 
 What to do: narrow the filter, or set a `take` of at most the limit and read in pages with `skip` (at most 1000 per read is
 the recommended page size).

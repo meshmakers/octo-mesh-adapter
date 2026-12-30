@@ -8,7 +8,9 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 - AB#11359: the setting `concurrency` (`group`, `whenBusy`, `maxWait`) of octo-communication-sdk works on the triggers of the
   mesh adapter: every run starts through its run guard. `FromHttpRequest@1` answers a refused start with 409
-  (`errorMessage`, `errorCode`, `activeExecutionId`), as `FromHttpRequest@2` does. Without the setting nothing changes. An
+  (`errorMessage`, `errorCode`, `activeExecutionId`), as `FromHttpRequest@2` does. The cron trigger
+  `FromPipelineTriggerEvent@1` also takes `whenBusy: Coalesce`: all ticks during an active run become one run after it. A
+  waiting tick keeps its place when the pipeline is deployed again. Without the setting nothing changes. An
   older mesh adapter ignores the setting: update the adapter before the blueprint that uses it.
 
 ### Changed (read guard)

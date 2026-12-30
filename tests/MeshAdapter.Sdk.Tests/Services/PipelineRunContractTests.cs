@@ -421,6 +421,46 @@ public abstract class PipelineRunContractTests
     }
 
     [Fact]
+    public async Task Coalesce_TriggerIsGoneWhenItsTurnComes_TheNotedRunIsReportedAndNeverExecutes()
+    {
+        await Context(null).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        await Assert.ThrowsAsync<PipelineRunCoalescedException>(() =>
+            Context(PipelineRunBusyBehavior.Coalesce, scheduled: true).ExecuteAsync(ScheduledOptions()));
+
+        await RedeployAsync(Trigger(PipelineRunBusyBehavior.Wait));
+        _orchestrator.Runs.First().End();
+
+        await UntilAsync(() => Fake.GetCalls(_reporter).Any(c =>
+            c.Method.Name == nameof(IPipelineExecutionReporter.ReportExecutionEndAsync)));
+        AssertFailedRuns(1, PipelineRunRefusedException.TriggerGoneErrorCode);
+        Assert.Single(_orchestrator.Runs);
+        await AssertIsFreeAsync();
+    }
+
+    [Fact]
+    public async Task Coalesce_NewDefinitionNamesAnotherGroup_TheNotedRunWaitsForThatGroup()
+    {
+        var other = NewPipeline();
+        _registry.Add(other);
+        await Context(null).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        await Context(PipelineRunBusyBehavior.Wait, "new", pipeline: other).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(2);
+        await Assert.ThrowsAsync<PipelineRunCoalescedException>(() =>
+            Context(PipelineRunBusyBehavior.Coalesce, scheduled: true).ExecuteAsync(ScheduledOptions()));
+
+        await RedeployAsync(Trigger(PipelineRunBusyBehavior.Coalesce, "new", true));
+        _orchestrator.Runs.First().End();
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.Equal(2, _orchestrator.Runs.Count);
+
+        _orchestrator.Runs.Last().End();
+        await _orchestrator.UntilRunningAsync(3);
+        AssertFailedRuns(0);
+    }
+
+    [Fact]
     public async Task Group_KeepsRunsOfAnotherPipelineOfTheTenantFromStarting()
     {
         var other = NewPipeline();
@@ -483,6 +523,11 @@ public abstract class PipelineRunContractTests
         {
             RefusalIsAnswered = isAnswered, IsSameTrigger = t => t is EventTrigger
         };
+    }
+
+    private static ExecutePipelineOptions ScheduledOptions()
+    {
+        return new ExecutePipelineOptions(DateTime.UtcNow) { IsSameTrigger = t => t is ScheduledTrigger };
     }
 
     private static ExecutePipelineOptions Options(bool isAnswered = false)

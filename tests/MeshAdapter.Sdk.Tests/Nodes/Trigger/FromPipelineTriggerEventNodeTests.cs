@@ -10,6 +10,8 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Meshmakers.Octo.Sdk.MeshAdapter.Nodes.Trigger;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Messages;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace MeshAdapter.Sdk.Tests.Nodes.Trigger;
 
@@ -50,10 +52,18 @@ public class FromPipelineTriggerEventNodeTests
             .Returns(A.Fake<EndpointHandle>());
     }
 
+    private FromPipelineTriggerEventNode CreateNode()
+    {
+        using var provider = new ServiceCollection().AddLogging().AddPipelineRunGuard().BuildServiceProvider();
+        return new FromPipelineTriggerEventNode(_eventHubControl, A.Fake<IDistributionEventHubService>(),
+            provider.GetRequiredService<PipelineRunPolicyResolver>(), A.Fake<IPipelineRunStarter>(),
+            A.Fake<IHostApplicationLifetime>());
+    }
+
     [Fact]
     public async Task StartAsync_RegistersRoutedEventConsumer()
     {
-        var node = new FromPipelineTriggerEventNode(_eventHubControl);
+        var node = CreateNode();
 
         await node.StartAsync(_triggerContext);
 
@@ -67,7 +77,7 @@ public class FromPipelineTriggerEventNodeTests
     [Fact]
     public async Task StartAsync_UsesCorrectAddress()
     {
-        var node = new FromPipelineTriggerEventNode(_eventHubControl);
+        var node = CreateNode();
 
         await node.StartAsync(_triggerContext);
 
@@ -82,7 +92,7 @@ public class FromPipelineTriggerEventNodeTests
     [Fact]
     public async Task StartAsync_ByDefault_RegistersLatestOnly()
     {
-        var node = new FromPipelineTriggerEventNode(_eventHubControl);
+        var node = CreateNode();
 
         await node.StartAsync(_triggerContext);
 
@@ -96,7 +106,7 @@ public class FromPipelineTriggerEventNodeTests
     public async Task StartAsync_AllowConcurrentExecution_KeepsLegacyConsumption()
     {
         _configuration.AllowConcurrentExecution = true;
-        var node = new FromPipelineTriggerEventNode(_eventHubControl);
+        var node = CreateNode();
 
         await node.StartAsync(_triggerContext);
 
@@ -114,7 +124,7 @@ public class FromPipelineTriggerEventNodeTests
     [Fact]
     public async Task Tick_ExecutesPipelineOnce()
     {
-        var node = new FromPipelineTriggerEventNode(_eventHubControl);
+        var node = CreateNode();
         await node.StartAsync(_triggerContext);
 
         await _handler!(new PipelineTriggerSchedule("test-tenant", Guid.NewGuid(), DateTime.UtcNow),
@@ -134,7 +144,7 @@ public class FromPipelineTriggerEventNodeTests
         ExecutePipelineOptions? captured = null;
         A.CallTo(() => _triggerContext.ExecuteAsync(A<ExecutePipelineOptions>._, A<object?>._))
             .Invokes((ExecutePipelineOptions options, object? _) => captured = options);
-        var node = new FromPipelineTriggerEventNode(_eventHubControl);
+        var node = CreateNode();
         await node.StartAsync(_triggerContext);
 
         await _handler!(new PipelineTriggerSchedule("test-tenant", Guid.NewGuid(), DateTime.UtcNow),
@@ -147,7 +157,7 @@ public class FromPipelineTriggerEventNodeTests
     [Fact]
     public async Task CoalescedTick_ExecutesOnceAndReportsTheCoalescedCount()
     {
-        var node = new FromPipelineTriggerEventNode(_eventHubControl);
+        var node = CreateNode();
         await node.StartAsync(_triggerContext);
 
         await _handler!(new PipelineTriggerSchedule("test-tenant", Guid.NewGuid(), DateTime.UtcNow),
@@ -166,7 +176,7 @@ public class FromPipelineTriggerEventNodeTests
     {
         A.CallTo(() => _triggerContext.ExecuteAsync(A<ExecutePipelineOptions>._, A<object?>._))
             .ThrowsAsync(new InvalidOperationException("boom"));
-        var node = new FromPipelineTriggerEventNode(_eventHubControl);
+        var node = CreateNode();
         await node.StartAsync(_triggerContext);
 
         await _handler!(new PipelineTriggerSchedule("test-tenant", Guid.NewGuid(), DateTime.UtcNow),
@@ -183,7 +193,7 @@ public class FromPipelineTriggerEventNodeTests
         var failedOnPurpose = await FailedOnPurposeRuns.CreateExceptionAsync();
         A.CallTo(() => _triggerContext.ExecuteAsync(A<ExecutePipelineOptions>._, A<object?>._))
             .ThrowsAsync(failedOnPurpose);
-        var node = new FromPipelineTriggerEventNode(_eventHubControl);
+        var node = CreateNode();
         await node.StartAsync(_triggerContext);
 
         await _handler!(new PipelineTriggerSchedule("test-tenant", Guid.NewGuid(), DateTime.UtcNow),
@@ -197,7 +207,7 @@ public class FromPipelineTriggerEventNodeTests
     [Fact]
     public async Task StopAsync_WithoutStart_DoesNotThrow()
     {
-        var node = new FromPipelineTriggerEventNode(_eventHubControl);
+        var node = CreateNode();
 
         await node.StopAsync(_triggerContext);
     }
@@ -205,7 +215,7 @@ public class FromPipelineTriggerEventNodeTests
     [Fact]
     public async Task StopAsync_AfterStart_DoesNotThrow()
     {
-        var node = new FromPipelineTriggerEventNode(_eventHubControl);
+        var node = CreateNode();
         await node.StartAsync(_triggerContext);
         await node.StopAsync(_triggerContext);
     }

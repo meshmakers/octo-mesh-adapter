@@ -504,7 +504,9 @@ public sealed class RtReadPaging
             return null;
         }
 
-        var decision = _capPolicy.Apply(signal.TenantId, signal.CkTypeId, signal.NodeType, signal.NodePath, take);
+        // The reads below fail above the limit of a limited read, so this host declares that it handles the outcome.
+        var decision = _capPolicy.Apply(signal.TenantId, signal.CkTypeId, signal.NodeType, signal.NodePath, take,
+            handlesLimited: true);
         return decision.Outcome == RuntimeReadCapOutcome.Refused
             ? throw new RuntimeReadUnboundedException(signal.NodeType, signal.NodePath, signal.CkTypeId, take,
                 decision.Limit)

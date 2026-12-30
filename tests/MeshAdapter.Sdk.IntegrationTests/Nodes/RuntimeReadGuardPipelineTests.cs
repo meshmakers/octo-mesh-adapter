@@ -475,8 +475,16 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
             SetGuard("Off", null, null);
             var reference = await RunAsync(yaml, null);
 
-            SetGuard("Enforce", null, null);
-            (await RunAsync(yaml, null)).Should().Be(reference, "the default bound is 10000 entities");
+            foreach (var mode in new[] { "Warn", "Enforce" })
+            {
+                SetGuard(mode, null, null);
+                var within = GuardLogCount();
+                var unbounded = CountFor("GetQueryById@1");
+                (await RunAsync(yaml, null)).Should().Be(reference, "the default bound is 10000 entities");
+                GuardEvents(within, [UnboundedReadEvent, 41006]).Should()
+                    .BeEmpty($"an aggregation within its bound is no unbounded read (mode {mode})");
+                CountFor("GetQueryById@1").Should().Be(unbounded);
+            }
 
             SetGuard("Warn", null, 1);
             var start = GuardLogCount();
@@ -525,8 +533,11 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
                 SetGuard(mode, null, null);
                 fixture.GuardOptions.MaxGroups = reference.Count;
                 var atLimit = GuardLogCount();
+                var unbounded = CountFor("GetQueryById@1");
                 (await GroupsAsync()).Should().Equal(reference);
-                GuardEvents(atLimit, [41006]).Should().BeEmpty($"the result is complete (mode {mode})");
+                GuardEvents(atLimit, [UnboundedReadEvent, 41006]).Should()
+                    .BeEmpty($"the result is complete (mode {mode})");
+                CountFor("GetQueryById@1").Should().Be(unbounded);
             }
 
             SetGuard("Warn", null, null);

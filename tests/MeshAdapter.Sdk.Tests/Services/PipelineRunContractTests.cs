@@ -257,7 +257,8 @@ public abstract class PipelineRunContractTests
         await Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
         await _orchestrator.UntilRunningAsync(1);
         var kept = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(KeptOptions());
-        var later = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+        using var stopping = new CancellationTokenSource();
+        var later = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(CancellableOptions(stopping.Token));
 
         await RedeployAsync(Trigger(PipelineRunBusyBehavior.Wait));
         await RedeployAsync(Trigger(PipelineRunBusyBehavior.Wait));
@@ -273,6 +274,123 @@ public abstract class PipelineRunContractTests
         await _orchestrator.UntilRunningAsync(3);
         Assert.Equal(3, _orchestrator.Runs.Count);
         AssertFailedRuns(0);
+    }
+
+    [Fact]
+    public async Task KeptStart_TriggersNeedLongToStop_KeepsItsPlace()
+    {
+        await Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        var kept = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(KeptOptions());
+
+        _registry.IsUpdating = true;
+        await _registry.RemoveAsync(_pipeline);
+        await AdvanceAsync(TimeSpan.FromSeconds(40));
+        Assert.False(kept.IsCompleted);
+        _registry.Add(_pipeline);
+        _registry.IsUpdating = false;
+
+        await AdvanceAsync(TimeSpan.FromSeconds(1));
+        Assert.False(kept.IsCompleted);
+        _orchestrator.Runs.First().End();
+        await Soon(kept);
+        await _orchestrator.UntilRunningAsync(2);
+        Assert.Equal(1, _orchestrator.MostActiveAtOnce);
+        AssertFailedRuns(0);
+    }
+
+    [Fact]
+    public async Task KeptStart_TwoPipelinesOfItsGroupAreDeployed_RunsAfterBothAreRegistered()
+    {
+        var other = NewPipeline();
+        _registry.Add(other, Trigger(PipelineRunBusyBehavior.Wait, "group"));
+        await Context(PipelineRunBusyBehavior.Wait, "group", pipeline: other).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        var kept = Context(PipelineRunBusyBehavior.Wait, "group").StartExecutePipelineAsync(KeptOptions());
+
+        // The stop of the second pipeline waits for its run. The turn of the kept start comes before anything is back.
+        _registry.IsUpdating = true;
+        await _registry.RemoveAsync(_pipeline);
+        await _registry.RemoveAsync(other);
+        await AdvanceAsync(TimeSpan.FromSeconds(20));
+        _orchestrator.Runs.First().End();
+        await AdvanceAsync(TimeSpan.FromSeconds(20));
+        Assert.False(kept.IsCompleted);
+        Assert.Single(_orchestrator.Runs);
+
+        _registry.Add(other, Trigger(PipelineRunBusyBehavior.Wait, "group"));
+        _registry.Add(_pipeline, Trigger(PipelineRunBusyBehavior.Wait, "group"));
+        _registry.IsUpdating = false;
+        await AdvanceUntilAsync(kept);
+
+        await kept;
+        await _orchestrator.UntilRunningAsync(2);
+        Assert.Equal(1, _orchestrator.MostActiveAtOnce);
+        AssertFailedRuns(0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task KeptStart_UpdateNeverEnds_LongestWaitEndsIt(bool isItsTurn)
+    {
+        await Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        var kept = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(KeptOptions());
+
+        _registry.IsUpdating = true;
+        await _registry.RemoveAsync(_pipeline);
+        if (isItsTurn)
+        {
+            _orchestrator.Runs.First().End();
+        }
+
+        await AdvanceAsync(TimeSpan.FromSeconds(60));
+        Assert.False(kept.IsCompleted);
+        _clock.Advance(TimeSpan.FromMinutes(9));
+
+        await AdvanceUntilAsync(kept);
+        var refusal = await Assert.ThrowsAsync<PipelineRunRefusedException>(() => kept);
+        Assert.Equal(PipelineRunRefusedException.WaitTimeoutErrorCode, refusal.ErrorCode);
+        AssertFailedRuns(1, PipelineRunRefusedException.WaitTimeoutErrorCode);
+        Assert.Single(_orchestrator.Runs);
+    }
+
+    [Fact]
+    public async Task KeptStart_UpdateEndsWithoutItsPipeline_IsRefused()
+    {
+        await Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+        var kept = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(KeptOptions());
+
+        _registry.IsUpdating = true;
+        await _registry.RemoveAsync(_pipeline);
+        await AdvanceAsync(TimeSpan.FromSeconds(40));
+        Assert.False(kept.IsCompleted);
+        _registry.IsUpdating = false;
+        await AdvanceUntilAsync(kept);
+
+        var refusal = await Assert.ThrowsAsync<PipelineRunRefusedException>(() => kept);
+        Assert.Equal(PipelineRunRefusedException.TriggerGoneErrorCode, refusal.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TriggerDoesNotCareForItsWaitingStart_DeployedAgain_StartEndsVisibly(bool isAnswered)
+    {
+        await Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        var waiting = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options(isAnswered));
+
+        await RedeployAsync(Trigger(PipelineRunBusyBehavior.Wait));
+
+        var refusal = await Assert.ThrowsAsync<PipelineRunRefusedException>(() => Soon(waiting));
+        Assert.Equal(PipelineRunRefusedException.WaitCancelledErrorCode, refusal.ErrorCode);
+        AssertFailedRuns(isAnswered ? 0 : 1, PipelineRunRefusedException.WaitCancelledErrorCode);
+        _orchestrator.Runs.First().End();
+        await UntilFreeAsync();
+        await _orchestrator.UntilRunningAsync(2);
+        Assert.Equal(2, _orchestrator.Runs.Count);
     }
 
     [Fact]
@@ -563,6 +681,19 @@ public abstract class PipelineRunContractTests
             .MustHaveHappened(count, Times.Exactly);
     }
 
+    /// <summary>
+    ///     In small steps, so that the start looks at the registry in between as it does in reality.
+    /// </summary>
+    private async Task AdvanceAsync(TimeSpan time)
+    {
+        var step = TimeSpan.FromMilliseconds(500);
+        for (var passed = TimeSpan.Zero; passed < time; passed += step)
+        {
+            _clock.Advance(step);
+            await Task.Delay(5, TestContext.Current.CancellationToken);
+        }
+    }
+
     private async Task AdvanceUntilAsync(Task task)
     {
         await UntilAsync(() =>
@@ -610,9 +741,15 @@ public abstract class PipelineRunContractTests
                 .ReturnsLazily((string _, RtEntityId id, PipelineRegistration? _) => _registrations.ContainsKey(id))
                 .AssignsOutAndRefParametersLazily((string _, RtEntityId id, PipelineRegistration? _) =>
                     [_registrations.GetValueOrDefault(id)]);
+            A.CallTo(() => Service.IsUpdating).ReturnsLazily(() => IsUpdating);
         }
 
         public IPipelineRegistryService Service { get; }
+
+        /// <summary>
+        ///     Whether a deployment is still going on.
+        /// </summary>
+        public bool IsUpdating { get; set; }
 
         public void Add(RtEntityId pipeline, TriggerNodeConfiguration? trigger = null)
         {

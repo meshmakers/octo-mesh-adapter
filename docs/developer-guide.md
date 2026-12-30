@@ -2356,6 +2356,10 @@ in `docs/run-concurrency.md` of octo-communication-sdk, what is special here:
   still runs, because the adapter does not know the state of the schedule.
 - `allowConcurrentExecution: true` together with `concurrency` is refused at deployment.
 
+`FromEmail@1`, `FromMicrosoftGraphEmail@1` and `FromSendNotification@1` do not support `concurrency` yet: the deployment is
+refused with `PIPELINE_CONCURRENCY_NOT_SUPPORTED`. They do not tell a refused start from a failed run, so a mail could end in
+the failure folder without a run or be imported twice, and a refused notification run could start later after all.
+
 **Operations: no queue migration.** Nothing about the queue declaration changes — prefetch is channel
 QoS, the rest is decided in-process — so existing trigger queues (declared durable, classic, without
 arguments by both the Hangfire producer and the adapter) are reused as they are; there is no

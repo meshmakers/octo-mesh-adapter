@@ -106,10 +106,11 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
     }
 
     [Fact]
-    public async Task GetQueryById_AggregationQuery_WarnsOnce_AndCountsOnce()
+    public async Task GetQueryById_AggregationQueryWithinItsBound_LogsAndCountsNothing()
     {
+        // An aggregation has no take; its own entity and group bound applies.
         var queryRtId = await fixture.CreateControlAggregationQueryAsync();
-        await AssertReportedOnceAsync("GetQueryById@1", $"""
+        await AssertSilentAsync("GetQueryById@1", $"""
             transformations:
               - type: GetQueryById@1
                 queryRtId: '{queryRtId}'
@@ -494,8 +495,11 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
             warning.State["PipelineId"].Should().Be(PipelineId.ToString());
 
             SetGuard("Enforce", null, 1);
+            var enforceStart = GuardLogCount();
             var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(yaml, null));
             error.ToString().Should().Contain("RUNTIME_READ_LIMIT_EXCEEDED").And.Contain("more than 1 entities");
+            GuardEvents(enforceStart, [41006]).Should().ContainSingle()
+                .Which.State["NodeType"].Should().Be("GetQueryById@1");
         }
         finally
         {
@@ -549,9 +553,12 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
             warning.State["PipelineId"].Should().Be(PipelineId.ToString());
 
             SetGuard("Enforce", null, null);
+            var enforceStart = GuardLogCount();
             var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(yaml, null));
             error.ToString().Should().Contain("RUNTIME_READ_LIMIT_EXCEEDED")
                 .And.Contain($"more than {reference.Count - 1} groups");
+            GuardEvents(enforceStart, [41006]).Should().ContainSingle()
+                .Which.State["NodeType"].Should().Be("GetQueryById@1");
         }
         finally
         {
@@ -948,7 +955,7 @@ public class RuntimeReadGuardPipelineTests(F fixture) : IClassFixture<F>
 
         await RunAsync(yaml, null);
 
-        GuardWarnings(start).Should().BeEmpty("a read with take within the limit is bounded");
+        GuardWarnings(start).Should().BeEmpty("the read is within its take or its aggregation bound");
         CountFor(nodeType).Should().Be(count);
     }
 

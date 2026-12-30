@@ -10,8 +10,9 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
   mesh adapter: every run starts through its run guard. `FromHttpRequest@1` answers a refused start with 409
   (`errorMessage`, `errorCode`, `activeExecutionId`), as `FromHttpRequest@2` does. The cron trigger
   `FromPipelineTriggerEvent@1` also takes `whenBusy: Coalesce`: all ticks during an active run become one run after it. A
-  waiting tick keeps its place when the pipeline is deployed again. `FromEmail@1`, `FromMicrosoftGraphEmail@1` and
-  `FromSendNotification@1` do not support it yet, the deployment is refused. Without the setting nothing changes. An
+  waiting tick keeps its place when the pipeline is deployed again. `FromEmail@1`, `FromMicrosoftGraphEmail@1`,
+  `FromMicrosoftGraph@1`, `FromSignal@1`, `FromTeamsBot@1` and `FromSendNotification@1` do not support it yet, the
+  deployment is refused. Without the setting nothing changes. An
   older mesh adapter ignores the setting: update the adapter before the blueprint that uses it.
 
 ### Changed (read guard)

@@ -15,7 +15,10 @@ public class TriggersWithoutConcurrencyTests
     {
         { new FromEmailNodeConfiguration { ServerConfiguration = "mail" }, "FromEmail@1" },
         { new FromMicrosoftGraphEmailNodeConfiguration { ServerConfiguration = "graph", Mailbox = "a@example.com" }, "FromMicrosoftGraphEmail@1" },
-        { new FromSendNotificationNodeConfiguration(), "FromSendNotification@1" }
+        { new FromSendNotificationNodeConfiguration(), "FromSendNotification@1" },
+        { new FromSignalNodeConfiguration(), "FromSignal@1" },
+        { new FromMicrosoftGraphNodeConfiguration { ServerConfiguration = "graph", TeamId = "team", ChannelId = "channel" }, "FromMicrosoftGraph@1" },
+        { new FromTeamsBotNodeConfiguration { ServerConfiguration = "bot" }, "FromTeamsBot@1" }
     };
 
     [Theory]

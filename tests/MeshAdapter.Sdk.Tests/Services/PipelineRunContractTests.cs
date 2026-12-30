@@ -393,6 +393,51 @@ public abstract class PipelineRunContractTests
         Assert.Equal(2, _orchestrator.Runs.Count);
     }
 
+    /// <summary>
+    ///     A timer or a stream can fire once more while the other triggers of the old deployment still stop.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OldTriggerStartsAfterItsPipelineLeftTheRegistry_DoesNotRunTheNewDefinition(bool isRegisteredAgain)
+    {
+        var context = await DeployAsync(Trigger(PipelineRunBusyBehavior.Wait));
+        _registry.IsUpdating = true;
+        await _registry.RemoveAsync(_pipeline);
+        if (isRegisteredAgain)
+        {
+            _registry.Add(_pipeline, new ScheduledTrigger());
+        }
+
+        var late = context.StartExecutePipelineAsync(Options());
+
+        var refusal = await Assert.ThrowsAsync<PipelineRunRefusedException>(() => Soon(late));
+        Assert.Equal(PipelineRunRefusedException.WaitCancelledErrorCode, refusal.ErrorCode);
+        AssertFailedRuns(1, PipelineRunRefusedException.WaitCancelledErrorCode);
+        Assert.Empty(_orchestrator.Runs);
+        _registry.Add(_pipeline);
+        _registry.IsUpdating = false;
+        await AssertIsFreeAsync();
+    }
+
+    /// <summary>
+    ///     As before the setting existed: no wait and no refusal, the pipeline is just not there.
+    /// </summary>
+    [Fact]
+    public async Task OldTriggerWithoutTheSetting_StartsAfterItsPipelineLeftTheRegistry_FailsAtOnce()
+    {
+        var context = await DeployAsync(Trigger(null));
+        _registry.IsUpdating = true;
+        await _registry.RemoveAsync(_pipeline);
+
+        var error = await Assert.ThrowsAnyAsync<PipelineExecutionException>(() =>
+            Soon(context.StartExecutePipelineAsync(Options())));
+
+        Assert.IsNotType<PipelineRunRefusedException>(error);
+        Assert.Empty(_orchestrator.Runs);
+        AssertFailedRuns(0);
+    }
+
     [Fact]
     public async Task KeptStart_NewDefinitionNamesAnotherGroup_WaitsForThatGroup()
     {
@@ -626,6 +671,35 @@ public abstract class PipelineRunContractTests
         return configuration;
     }
 
+    /// <summary>
+    ///     Registers the pipeline and starts its trigger as a deployment does it.
+    /// </summary>
+    /// <returns>The context the trigger got</returns>
+    private async Task<ITriggerContext> DeployAsync(TriggerNodeConfiguration trigger)
+    {
+        ITriggerContext? started = null;
+        var node = A.Fake<ITriggerPipelineNode>();
+        A.CallTo(() => node.StartAsync(A<ITriggerContext>._)).Invokes((ITriggerContext c) => started = c);
+        var lookup = A.Fake<INodeLookupService>();
+        string? name;
+        A.CallTo(() => lookup.TryGetNodeConfigurationQualifiedName(A<Type>._, out name)).Returns(true)
+            .AssignsOutAndRefParameters("ContractEvent@1");
+        ITriggerPipelineNode? created;
+        A.CallTo(() => lookup.TryCreateInstance(A<IServiceProvider>._, A<string>._, out created)).Returns(true)
+            .AssignsOutAndRefParameters(node);
+        var contexts = A.Fake<IContextCreatorService>();
+        A.CallTo(() => contexts.CreateTriggerContext(A<string>._, A<OctoObjectId>._, A<RtEntityId>._, A<INodeContext>._,
+                A<IGlobalConfiguration>._))
+            .ReturnsLazily((string tenant, OctoObjectId dataFlow, RtEntityId pipeline, INodeContext nodeContext,
+                    IGlobalConfiguration global) =>
+                CreateTriggerContext(_provider, tenant, dataFlow, pipeline, nodeContext, global));
+        await using var provider = new ServiceCollection().AddSingleton(lookup).AddSingleton(contexts)
+            .AddSingleton(A.Fake<IPipelineLogger>()).BuildServiceProvider();
+
+        await _registry.Add(_pipeline, trigger).StartTriggerPipelineNodesAsync(provider);
+        return started!;
+    }
+
     private async Task RedeployAsync(TriggerNodeConfiguration trigger)
     {
         await _registry.RemoveAsync(_pipeline);
@@ -751,9 +825,9 @@ public abstract class PipelineRunContractTests
         /// </summary>
         public bool IsUpdating { get; set; }
 
-        public void Add(RtEntityId pipeline, TriggerNodeConfiguration? trigger = null)
+        public PipelineRegistration Add(RtEntityId pipeline, TriggerNodeConfiguration? trigger = null)
         {
-            _registrations[pipeline] = new PipelineRegistration(Tenant, OctoObjectId.GenerateNewId(), pipeline, false,
+            return _registrations[pipeline] = new PipelineRegistration(Tenant, OctoObjectId.GenerateNewId(), pipeline, false,
                 new NodeDefinitionRoot
                 {
                     Triggers = [trigger ?? Trigger(PipelineRunBusyBehavior.Wait)],

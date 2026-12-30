@@ -7,6 +7,7 @@ namespace Meshmakers.Octo.MeshAdapter.Nodes.Trigger;
 /// </summary>
 [NodeName("FromMicrosoftGraph", 1)]
 [NodeRequiresRunningProcess]
+[NodeConcurrencyNotSupported("because the messages count as read before the run starts and those of a refused start would be lost")]
 public record FromMicrosoftGraphNodeConfiguration : TriggerNodeConfiguration
 {
     /// <summary>

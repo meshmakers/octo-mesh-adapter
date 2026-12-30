@@ -23,17 +23,28 @@ internal class FromHttpRequestNode(ILogger<FromHttpRequestNode> logger, IHttpRou
     {
         var c = context.NodeContext.GetNodeConfiguration<FromHttpRequestNodeConfiguration>();
 
-        var requestOptions = new HttpRouteOptions(c.Path, c.Method, async (input, _) =>
+        var requestOptions = new HttpRouteOptions(c.Path, c.Method, async (input, caller) =>
         {
             try
             {
-                var result = await context.ExecuteAsync(new ExecutePipelineOptions(DateTime.UtcNow), input);
+                var result = await context.ExecuteAsync(new ExecutePipelineOptions(DateTime.UtcNow)
+                {
+                    RefusalIsAnswered = true,
+                    StartCancellation = caller.RequestAborted,
+                    IsSameTrigger = t => t is FromHttpRequestNodeConfiguration other && other.Method == c.Method &&
+                                         string.Equals(other.Path, c.Path, StringComparison.OrdinalIgnoreCase)
+                }, input);
                 if (result == null)
                 {
                     return null;
                 }
 
                 return JsonSerializer.SerializeToNode(result, SystemTextJsonOptions.Default);
+            }
+            catch (PipelineRunRefusedException)
+            {
+                // Not a failed run. The route service answers it.
+                throw;
             }
             catch (RuntimeRepositoryException ex)
             {

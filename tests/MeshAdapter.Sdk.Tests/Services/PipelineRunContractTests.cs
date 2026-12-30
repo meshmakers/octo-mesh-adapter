@@ -1,0 +1,653 @@
+using System.Collections.Concurrent;
+using FakeItEasy;
+using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
+using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Debugger;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Execution;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
+using Meshmakers.Octo.Sdk.Common.Services;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+
+namespace MeshAdapter.Sdk.Tests.Services;
+
+/// <summary>
+///     What the <c>concurrency</c> setting promises, for every implementation of <see cref="ITriggerContext" />. An adapter
+///     repository with a trigger context of its own runs a copy of this class against it. Self-contained for that reason.
+///     This is that copy; the original is in octo-communication-sdk, tests/Sdk.Common.Tests/EtlDataPipeline.
+/// </summary>
+public abstract class PipelineRunContractTests
+{
+    private const string Tenant = "tenant";
+
+    private readonly FakeTimeProvider _clock = new();
+    private readonly ControlledOrchestrator _orchestrator = new();
+    private readonly IPipelineExecutionReporter _reporter = A.Fake<IPipelineExecutionReporter>();
+    private readonly Registry _registry = new();
+    private readonly ServiceProvider _provider;
+    private readonly RtEntityId _pipeline = NewPipeline();
+
+    protected PipelineRunContractTests()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(_clock);
+        services.AddPipelineRunGuard();
+        services.AddSingleton<IEtlDataOrchestrator>(_orchestrator);
+        services.AddSingleton(_reporter);
+        services.AddSingleton(A.Fake<IPipelineDebugger>());
+        services.AddSingleton(_registry.Service);
+        // ReSharper disable once VirtualMemberCallInConstructor
+        services.AddSingleton(CreateContextCreatorService());
+        _provider = services.BuildServiceProvider();
+        _registry.Add(_pipeline);
+    }
+
+    /// <summary>
+    ///     The trigger context under test.
+    /// </summary>
+    protected abstract ITriggerContext CreateTriggerContext(IServiceProvider serviceProvider, string tenantId,
+        OctoObjectId dataFlowRtId, RtEntityId pipelineRtEntityId, INodeContext nodeContext,
+        IGlobalConfiguration globalConfiguration);
+
+    /// <summary>
+    ///     Creates the ETL context the trigger context asks for; its <c>Properties</c> must not be null.
+    /// </summary>
+    protected abstract IContextCreatorService CreateContextCreatorService();
+
+    /// <summary>
+    ///     Lets the next creation of an ETL context fail.
+    /// </summary>
+    protected abstract void FailNextEtlContext(Exception exception);
+
+    [Fact]
+    public async Task WithoutTheSetting_RunsOverlap()
+    {
+        var context = Context(null);
+
+        await context.StartExecutePipelineAsync(Options());
+        await context.StartExecutePipelineAsync(Options());
+
+        await _orchestrator.UntilRunningAsync(2);
+    }
+
+    [Fact]
+    public async Task WithoutTheSetting_ACancelledTokenChangesNothing()
+    {
+        await Context(null).StartExecutePipelineAsync(CancellableOptions(new CancellationToken(true)));
+
+        await _orchestrator.UntilRunningAsync(1);
+    }
+
+    [Fact]
+    public async Task Reject_RunWithoutTheSettingIsActive_IsRefusedAndNothingRuns()
+    {
+        var active = await Context(null).StartExecutePipelineAsync(Options());
+
+        var refusal = await Assert.ThrowsAsync<PipelineRunRefusedException>(() =>
+            Context(PipelineRunBusyBehavior.Reject).StartExecutePipelineAsync(Options()));
+
+        Assert.Equal(PipelineRunRefusedException.ActiveErrorCode, refusal.ErrorCode);
+        Assert.Equal(active, refusal.ActiveRun?.PipelineExecutionId);
+        await _orchestrator.UntilRunningAsync(1);
+        Assert.Single(_orchestrator.Runs);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reject_IsReportedAsAFailedRunUnlessTheTriggerAnswers(bool isAnswered)
+    {
+        await Context(null).StartExecutePipelineAsync(Options());
+
+        await Assert.ThrowsAsync<PipelineRunRefusedException>(() =>
+            Context(PipelineRunBusyBehavior.Reject).StartExecutePipelineAsync(Options(isAnswered)));
+
+        AssertFailedRuns(isAnswered ? 0 : 1, PipelineRunRefusedException.ActiveErrorCode);
+    }
+
+    [Fact]
+    public async Task Wait_StartsOnlyAfterTheActiveRunHasEnded()
+    {
+        var context = Context(PipelineRunBusyBehavior.Wait);
+        await context.StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        var waiting = context.StartExecutePipelineAsync(Options());
+        Assert.False(waiting.IsCompleted);
+
+        _orchestrator.Runs.First().End();
+
+        await Soon(waiting);
+        await _orchestrator.UntilRunningAsync(2);
+        Assert.Equal(1, _orchestrator.MostActiveAtOnce);
+    }
+
+    [Fact]
+    public async Task Wait_LongestWaitIsOver_IsAFailedRunAndNeverExecutes()
+    {
+        var context = Context(PipelineRunBusyBehavior.Wait);
+        var active = await context.StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        var waiting = context.StartExecutePipelineAsync(Options());
+
+        _clock.Advance(TimeSpan.FromMinutes(10));
+
+        var refusal = await Assert.ThrowsAsync<PipelineRunRefusedException>(() => Soon(waiting));
+        Assert.Equal(PipelineRunRefusedException.WaitTimeoutErrorCode, refusal.ErrorCode);
+        AssertFailedRuns(1, PipelineRunRefusedException.WaitTimeoutErrorCode);
+        _orchestrator.Runs.First().End();
+        await context.EndExecutePipelineAsync(active);
+        await AssertIsFreeAsync();
+        Assert.Equal(2, _orchestrator.Runs.Count);
+    }
+
+    [Fact]
+    public async Task Wait_IsCancelled_IsLeftToTheTriggerAndNotReported()
+    {
+        using var stopping = new CancellationTokenSource();
+        var context = Context(PipelineRunBusyBehavior.Wait);
+        await context.StartExecutePipelineAsync(Options());
+        var waiting = context.StartExecutePipelineAsync(CancellableOptions(stopping.Token));
+
+        await stopping.CancelAsync();
+
+        var refusal = await Assert.ThrowsAsync<PipelineRunRefusedException>(() => Soon(waiting));
+        Assert.Equal(PipelineRunRefusedException.WaitCancelledErrorCode, refusal.ErrorCode);
+        AssertFailedRuns(0);
+    }
+
+    [Fact]
+    public async Task RunFails_NextOneCanStart()
+    {
+        var context = Context(PipelineRunBusyBehavior.Reject);
+        var run = await context.StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+
+        _orchestrator.Runs.First().Fail(new InvalidOperationException("broken"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => context.EndExecutePipelineAsync(run));
+        await AssertIsFreeAsync();
+    }
+
+    [Fact]
+    public async Task ContextOfTheRunCannotBeCreated_NextOneCanStart()
+    {
+        FailNextEtlContext(new InvalidOperationException("no database"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Context(PipelineRunBusyBehavior.Reject).StartExecutePipelineAsync(Options()));
+
+        await AssertIsFreeAsync();
+    }
+
+    [Fact]
+    public async Task StartCannotBeReported_NextOneCanStart()
+    {
+        A.CallTo(() => _reporter.ReportExecutionStartAsync(A<RtEntityId>._, A<Guid>._, A<PipelineTriggerType>._,
+            A<DateTime>._, A<string?>._)).ThrowsAsync(new InvalidOperationException("no controller")).Once();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Context(PipelineRunBusyBehavior.Reject).StartExecutePipelineAsync(Options()));
+
+        await AssertIsFreeAsync();
+    }
+
+    [Fact]
+    public async Task WhoeverSeesTheEndOfARun_CanStartTheNextOne()
+    {
+        // Without a gap between the end of a run and the release of its slot.
+        _orchestrator.EndsAtOnce = true;
+        var context = Context(PipelineRunBusyBehavior.Reject);
+        for (var i = 0; i < 500; i++)
+        {
+            await context.ExecuteAsync(Options());
+        }
+    }
+
+    [Fact]
+    public async Task Redeployed_NewRunDoesNotOverlapWithTheOldOne()
+    {
+        await Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        await _registry.RemoveAsync(_pipeline);
+        _registry.Add(_pipeline);
+
+        var waiting = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+        Assert.False(waiting.IsCompleted);
+
+        _orchestrator.Runs.First().End();
+        await Soon(waiting);
+        await _orchestrator.UntilRunningAsync(2);
+        Assert.Equal(1, _orchestrator.MostActiveAtOnce);
+    }
+
+    [Fact]
+    public async Task GuardedStartDuringADeployment_FindsThePipelineAsSoonAsItIsRegistered()
+    {
+        await _registry.RemoveAsync(_pipeline);
+        var start = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+        Assert.False(start.IsCompleted);
+
+        _registry.Add(_pipeline);
+        await AdvanceUntilAsync(start);
+
+        await start;
+        await _orchestrator.UntilRunningAsync(1);
+    }
+
+    [Fact]
+    public async Task GuardedStartOfAPipelineThatIsGone_IsAFailedRun()
+    {
+        await _registry.RemoveAsync(_pipeline);
+        var start = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+
+        await AdvanceUntilAsync(start);
+
+        await Assert.ThrowsAsync<PipelineExecutionException>(() => start);
+        AssertFailedRuns(1, "not found");
+        _registry.Add(_pipeline);
+        await AssertIsFreeAsync();
+    }
+
+    [Fact]
+    public async Task KeptStart_SeveralDeploymentsWhileItWaits_KeepsItsPlaceAndRunsOnce()
+    {
+        await Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        var kept = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(KeptOptions());
+        var later = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+
+        await RedeployAsync(Trigger(PipelineRunBusyBehavior.Wait));
+        await RedeployAsync(Trigger(PipelineRunBusyBehavior.Wait));
+        Assert.False(kept.IsCompleted);
+
+        _orchestrator.Runs.First().End();
+        await Soon(kept);
+        await _orchestrator.UntilRunningAsync(2);
+        Assert.False(later.IsCompleted);
+        Assert.Equal(1, _orchestrator.MostActiveAtOnce);
+        _orchestrator.Runs.Last().End();
+        await Soon(later);
+        await _orchestrator.UntilRunningAsync(3);
+        Assert.Equal(3, _orchestrator.Runs.Count);
+        AssertFailedRuns(0);
+    }
+
+    [Fact]
+    public async Task KeptStart_NewDefinitionNamesAnotherGroup_WaitsForThatGroup()
+    {
+        var other = NewPipeline();
+        _registry.Add(other);
+        await Context(PipelineRunBusyBehavior.Wait, "old", pipeline: other).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        var kept = Context(PipelineRunBusyBehavior.Wait, "old").StartExecutePipelineAsync(KeptOptions());
+        var third = NewPipeline();
+        _registry.Add(third);
+        await Context(PipelineRunBusyBehavior.Wait, "new", pipeline: third).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(2);
+
+        await RedeployAsync(Trigger(PipelineRunBusyBehavior.Wait, "new"));
+        _orchestrator.Runs.First().End();
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.False(kept.IsCompleted);
+
+        _orchestrator.Runs.Last().End();
+        await Soon(kept);
+        await _orchestrator.UntilRunningAsync(3);
+    }
+
+    [Fact]
+    public async Task KeptStart_NewDefinitionHasNoSettingAnyMore_RunsAtOnce()
+    {
+        await Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+        var kept = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(KeptOptions());
+
+        await RedeployAsync(Trigger(null));
+
+        await Soon(kept);
+        await _orchestrator.UntilRunningAsync(2);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task KeptStart_TriggerIsGone_IsRefusedAndReportedUnlessTheTriggerAnswers(bool isAnswered)
+    {
+        await Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        var kept = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(KeptOptions(isAnswered));
+
+        await RedeployAsync(new ScheduledTrigger());
+
+        var refusal = await Assert.ThrowsAsync<PipelineRunRefusedException>(() => Soon(kept));
+        Assert.Equal(PipelineRunRefusedException.TriggerGoneErrorCode, refusal.ErrorCode);
+        AssertFailedRuns(isAnswered ? 0 : 1, PipelineRunRefusedException.TriggerGoneErrorCode);
+        _orchestrator.Runs.First().End();
+        await UntilFreeAsync();
+        await _orchestrator.UntilRunningAsync(2);
+        Assert.Equal(2, _orchestrator.Runs.Count);
+    }
+
+    [Fact]
+    public async Task KeptStart_PipelineIsRemoved_IsRefused()
+    {
+        await Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+        var kept = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(KeptOptions());
+
+        await _registry.RemoveAsync(_pipeline);
+        await AdvanceUntilAsync(kept);
+
+        var refusal = await Assert.ThrowsAsync<PipelineRunRefusedException>(() => kept);
+        Assert.Equal(PipelineRunRefusedException.TriggerGoneErrorCode, refusal.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("new")]
+    public async Task KeptStart_LongestWaitCountsFromTheFirstDeployment(string? newGroup)
+    {
+        await Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        var kept = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(KeptOptions());
+        _clock.Advance(TimeSpan.FromMinutes(6));
+
+        await RedeployAsync(Trigger(PipelineRunBusyBehavior.Wait, newGroup));
+        // The start takes notice of the new definition on another thread; it must not run into a clock that is ahead.
+        await Task.Delay(500, TestContext.Current.CancellationToken);
+        Assert.False(kept.IsCompleted);
+        _clock.Advance(TimeSpan.FromMinutes(3));
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.False(kept.IsCompleted);
+        _clock.Advance(TimeSpan.FromMinutes(1));
+
+        var refusal = await Assert.ThrowsAsync<PipelineRunRefusedException>(() => Soon(kept));
+        Assert.Equal(PipelineRunRefusedException.WaitTimeoutErrorCode, refusal.ErrorCode);
+        Assert.Single(_orchestrator.Runs);
+    }
+
+    [Fact]
+    public async Task KeptStart_IsCancelled_LeavesTheLine()
+    {
+        using var gone = new CancellationTokenSource();
+        await Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        var options = KeptOptions(true);
+        options.StartCancellation = gone.Token;
+        var kept = Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(options);
+
+        await gone.CancelAsync();
+
+        var refusal = await Assert.ThrowsAsync<PipelineRunRefusedException>(() => Soon(kept));
+        Assert.Equal(PipelineRunRefusedException.WaitCancelledErrorCode, refusal.ErrorCode);
+        _orchestrator.Runs.First().End();
+        await UntilFreeAsync();
+    }
+
+    [Fact]
+    public async Task DryRun_NeitherWaitsNorKeepsOthersWaiting()
+    {
+        var context = Context(PipelineRunBusyBehavior.Reject);
+        await context.StartExecutePipelineAsync(new ExecutePipelineOptions(DateTime.UtcNow) { IsDryRun = true });
+        await context.StartExecutePipelineAsync(Options());
+        await context.StartExecutePipelineAsync(new ExecutePipelineOptions(DateTime.UtcNow) { IsDryRun = true });
+
+        await _orchestrator.UntilRunningAsync(3);
+    }
+
+    [Fact]
+    public async Task Coalesce_SeveralStartsDuringARun_OneReportedRunAfterIt()
+    {
+        await Context(null).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        var scheduled = Context(PipelineRunBusyBehavior.Coalesce, scheduled: true);
+        for (var i = 0; i < 4; i++)
+        {
+            await Assert.ThrowsAsync<PipelineRunCoalescedException>(() => scheduled.ExecuteAsync(Options()));
+        }
+
+        AssertFailedRuns(0);
+        _orchestrator.Runs.First().End();
+        await _orchestrator.UntilRunningAsync(2);
+        _orchestrator.Runs.Last().End();
+
+        await UntilAsync(() => Fake.GetCalls(_reporter).Any(c =>
+            c.Method.Name == nameof(IPipelineExecutionReporter.ReportExecutionEndAsync) &&
+            c.GetArgument<PipelineExecutionStatus>(1) == PipelineExecutionStatus.Completed));
+        await AssertIsFreeAsync();
+        Assert.Equal(3, _orchestrator.Runs.Count);
+        Assert.Equal(1, _orchestrator.MostActiveAtOnce);
+    }
+
+    [Fact]
+    public async Task Group_KeepsRunsOfAnotherPipelineOfTheTenantFromStarting()
+    {
+        var other = NewPipeline();
+        _registry.Add(other);
+        await Context(PipelineRunBusyBehavior.Reject, "billing").StartExecutePipelineAsync(Options());
+
+        await Assert.ThrowsAsync<PipelineRunRefusedException>(() =>
+            Context(PipelineRunBusyBehavior.Reject, " Billing", pipeline: other).StartExecutePipelineAsync(Options()));
+        await Context(PipelineRunBusyBehavior.Reject, "billing", pipeline: other, tenant: "other")
+            .StartExecutePipelineAsync(Options());
+    }
+
+    [Fact]
+    public async Task CallerWaitsForTheResult_StartThatWouldWaitForTheCaller_IsRefusedAtOnce()
+    {
+        var called = NewPipeline();
+        _registry.Add(called);
+        await Context(PipelineRunBusyBehavior.Wait, "billing").StartExecutePipelineAsync(Options());
+
+        var options = Options(true);
+        options.CallingPipeline = _pipeline;
+        var refusal = await Assert.ThrowsAsync<PipelineRunRefusedException>(() =>
+            Context(PipelineRunBusyBehavior.Wait, "billing", pipeline: called).StartExecutePipelineAsync(options));
+
+        Assert.Equal(PipelineRunRefusedException.NestedErrorCode, refusal.ErrorCode);
+    }
+
+    private ITriggerContext Context(PipelineRunBusyBehavior? whenBusy, string? group = null, bool scheduled = false,
+        RtEntityId? pipeline = null, string tenant = Tenant)
+    {
+        var configuration = Trigger(whenBusy, group, scheduled);
+        var nodeContext = A.Fake<INodeContext>();
+        A.CallTo(() => nodeContext.GetNodeConfiguration<ITriggerNodeConfiguration>()).Returns(configuration);
+        return CreateTriggerContext(_provider, tenant, OctoObjectId.GenerateNewId(), pipeline ?? _pipeline, nodeContext,
+            A.Fake<IGlobalConfiguration>());
+    }
+
+    private static TriggerNodeConfiguration Trigger(PipelineRunBusyBehavior? whenBusy, string? group = null,
+        bool scheduled = false)
+    {
+        TriggerNodeConfiguration configuration = scheduled ? new ScheduledTrigger() : new EventTrigger();
+        configuration.Concurrency = whenBusy == null
+            ? null
+            : new TriggerConcurrencyConfiguration { WhenBusy = whenBusy, Group = group };
+        return configuration;
+    }
+
+    private async Task RedeployAsync(TriggerNodeConfiguration trigger)
+    {
+        await _registry.RemoveAsync(_pipeline);
+        _registry.Add(_pipeline, trigger);
+        // A start that found the registry empty looks again after a pause of the clock.
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        _clock.Advance(TimeSpan.FromMilliseconds(100));
+    }
+
+    private static ExecutePipelineOptions KeptOptions(bool isAnswered = false)
+    {
+        return new ExecutePipelineOptions(DateTime.UtcNow)
+        {
+            RefusalIsAnswered = isAnswered, IsSameTrigger = t => t is EventTrigger
+        };
+    }
+
+    private static ExecutePipelineOptions Options(bool isAnswered = false)
+    {
+        return new ExecutePipelineOptions(DateTime.UtcNow) { RefusalIsAnswered = isAnswered };
+    }
+
+    private static ExecutePipelineOptions CancellableOptions(CancellationToken cancellationToken)
+    {
+        return new ExecutePipelineOptions(DateTime.UtcNow) { StartCancellation = cancellationToken };
+    }
+
+    private async Task AssertIsFreeAsync()
+    {
+        var count = _orchestrator.Runs.Count;
+        await Context(PipelineRunBusyBehavior.Reject).StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(count + 1);
+    }
+
+    /// <summary>
+    ///     After the end of a run was signalled, but nobody awaited it.
+    /// </summary>
+    private async Task UntilFreeAsync()
+    {
+        await Soon(Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options()));
+    }
+
+    private void AssertFailedRuns(int count, string? message = null)
+    {
+        A.CallTo(() => _reporter.ReportExecutionEndAsync(A<Guid>._, PipelineExecutionStatus.Failed, A<DateTime>._, A<int>._,
+                A<string?>.That.Matches(m => message == null || m!.Contains(message)), A<string?>._,
+                A<PipelineExecutionFailureKind?>._))
+            .MustHaveHappened(count, Times.Exactly);
+    }
+
+    private async Task AdvanceUntilAsync(Task task)
+    {
+        await UntilAsync(() =>
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            return task.IsCompleted;
+        });
+    }
+
+    private static async Task UntilAsync(Func<bool> condition)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        while (!condition())
+        {
+            await Task.Delay(10, limit.Token);
+        }
+    }
+
+    private static Task Soon(Task task)
+    {
+        return task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+    }
+
+    private static RtEntityId NewPipeline()
+    {
+        return new RtEntityId("System.Communication/Pipeline", OctoObjectId.GenerateNewId());
+    }
+
+    [NodeName("ContractEvent", 1)]
+    private sealed record EventTrigger : TriggerNodeConfiguration;
+
+    [NodeName("ContractSchedule", 1)]
+    [NodeRunStartKind(PipelineRunStartKind.Scheduled)]
+    private sealed record ScheduledTrigger : TriggerNodeConfiguration;
+
+    private sealed class Registry
+    {
+        private readonly ConcurrentDictionary<RtEntityId, PipelineRegistration> _registrations = new();
+
+        public Registry()
+        {
+            Service = A.Fake<IPipelineRegistryService>();
+            PipelineRegistration? ignored;
+            A.CallTo(() => Service.TryGetPipelineRegistration(A<string>._, A<RtEntityId>._, out ignored!))
+                .ReturnsLazily((string _, RtEntityId id, PipelineRegistration? _) => _registrations.ContainsKey(id))
+                .AssignsOutAndRefParametersLazily((string _, RtEntityId id, PipelineRegistration? _) =>
+                    [_registrations.GetValueOrDefault(id)]);
+        }
+
+        public IPipelineRegistryService Service { get; }
+
+        public void Add(RtEntityId pipeline, TriggerNodeConfiguration? trigger = null)
+        {
+            _registrations[pipeline] = new PipelineRegistration(Tenant, OctoObjectId.GenerateNewId(), pipeline, false,
+                new NodeDefinitionRoot
+                {
+                    Triggers = [trigger ?? Trigger(PipelineRunBusyBehavior.Wait)],
+                    Transformations = new List<NodeConfiguration>()
+                }, A.Fake<IGlobalConfiguration>(), new Dictionary<string, object?>());
+        }
+
+        /// <summary>
+        ///     As a deployment does it: out of the registry first, then the triggers stop.
+        /// </summary>
+        public async Task RemoveAsync(RtEntityId pipeline)
+        {
+            if (_registrations.TryRemove(pipeline, out var registration))
+            {
+                await registration.StopTriggerPipelineNodesAsync();
+            }
+        }
+
+        public void Remove(RtEntityId pipeline)
+        {
+            _registrations.TryRemove(pipeline, out _);
+        }
+    }
+
+    private sealed class ControlledOrchestrator : IEtlDataOrchestrator
+    {
+        private readonly Lock _sync = new();
+        private int _active;
+
+        public ConcurrentQueue<ControlledRun> Runs { get; } = new();
+        public int MostActiveAtOnce { get; private set; }
+        public bool EndsAtOnce { get; set; }
+
+        public async Task<object?> ExecutePipelineAsync<TEtlContext>(NodeDefinitionRoot nodeDefinitionRoot,
+            TEtlContext etlContext, IPipelineDebugger? pipelineDebugger = null, object? value = null,
+            IPipelineExecutionMode? executionMode = null) where TEtlContext : class, IEtlContext
+        {
+            if (EndsAtOnce)
+            {
+                return null;
+            }
+
+            var run = new ControlledRun();
+            lock (_sync)
+            {
+                MostActiveAtOnce = Math.Max(MostActiveAtOnce, ++_active);
+            }
+
+            Runs.Enqueue(run);
+            try
+            {
+                return await run.Completion;
+            }
+            finally
+            {
+                lock (_sync)
+                {
+                    _active--;
+                }
+            }
+        }
+
+        public Task UntilRunningAsync(int count)
+        {
+            return UntilAsync(() => Runs.Count >= count);
+        }
+    }
+
+    private sealed class ControlledRun
+    {
+        private readonly TaskCompletionSource<object?> _end = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<object?> Completion => _end.Task;
+
+        public void End() => _end.SetResult(null);
+
+        public void Fail(Exception exception) => _end.SetException(exception);
+    }
+}

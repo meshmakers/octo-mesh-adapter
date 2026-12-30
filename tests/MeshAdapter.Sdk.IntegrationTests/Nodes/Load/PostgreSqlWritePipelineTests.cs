@@ -240,6 +240,7 @@ public class PostgreSqlWritePipelineTests(PipelineExecutionFixture fixture, Post
         // The adapter's own orchestrator and nodes; only the services around one execution are stand-ins.
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.SetMinimumLevel(LogLevel.Trace).AddProvider(_logs));
+        services.AddPipelineRunGuard();
         services.AddSingleton(registry);
         services.AddSingleton(contextCreator);
         services.AddSingleton(_reporter);

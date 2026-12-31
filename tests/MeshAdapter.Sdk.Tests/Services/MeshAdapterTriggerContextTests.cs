@@ -38,6 +38,7 @@ public class MeshAdapterTriggerContextTests
 
         var services = new ServiceCollection();
         services.AddLogging(b => b.SetMinimumLevel(LogLevel.Trace));
+        services.AddPipelineRunGuard();
         services.AddSingleton(_pipelineRegistryService);
         services.AddSingleton(_etlDataOrchestrator);
         services.AddSingleton(_contextCreatorService);
@@ -148,6 +149,7 @@ public class MeshAdapterTriggerContextTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddPipelineRunGuard();
         services.AddSingleton(_pipelineRegistryService);
         services.AddSingleton(_etlDataOrchestrator);
         services.AddSingleton(_contextCreatorService);
@@ -349,6 +351,7 @@ public class MeshAdapterTriggerContextTests
 
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddPipelineRunGuard();
         services.AddSingleton(_pipelineRegistryService);
         services.AddSingleton(_etlDataOrchestrator);
         services.AddSingleton(_contextCreatorService);

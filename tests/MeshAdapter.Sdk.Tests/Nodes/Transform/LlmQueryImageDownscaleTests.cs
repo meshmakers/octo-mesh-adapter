@@ -451,14 +451,19 @@ public class LlmImageDownscalerMemoryTests
         Assert.Contains($"above the limit of {LlmImageDownscaler.MaxUnscaledDecodedPixels} pixels", error.Message);
     }
 
-    /// <summary>Working set minus the managed heap's committed memory, after a full collection.</summary>
+    /// <summary>
+    /// Private memory minus the managed heap's committed memory, after a full collection. Not the working set: committed
+    /// memory of the heap need not be in it, so a heap that shrinks during the measurement would look like native growth
+    /// (AB#11232).
+    /// </summary>
     private static long NativeBytes()
     {
         GC.Collect();
         GC.WaitForPendingFinalizers();
-        GC.Collect();
+        // Aggressive: gives everything back that is free, so that the committed size read below is still true.
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         using var process = System.Diagnostics.Process.GetCurrentProcess();
         process.Refresh();
-        return process.WorkingSet64 - GC.GetGCMemoryInfo().TotalCommittedBytes;
+        return process.PrivateMemorySize64 - GC.GetGCMemoryInfo().TotalCommittedBytes;
     }
 }

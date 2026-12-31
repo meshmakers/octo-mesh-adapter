@@ -23,6 +23,7 @@ namespace Meshmakers.Octo.MeshAdapter.Nodes.Trigger;
 // a "generate billing" click must not queue behind 40 nightly batch entries.
 [NodeName("FromHttpRequest", 1)]
 [NodeExecutionClass(PipelineExecutionClass.Interactive)]
+[NodeRunStartKind(PipelineRunStartKind.HttpRequest)]
 public record FromHttpRequestNodeConfiguration: TriggerNodeConfiguration
 {
     /// <summary>

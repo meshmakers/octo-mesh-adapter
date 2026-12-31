@@ -4,6 +4,17 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Added (runs that do not overlap)
+
+- AB#11359: the setting `concurrency` (`group`, `whenBusy`, `maxWait`) of octo-communication-sdk works on the triggers of the
+  mesh adapter: every run starts through its run guard. `FromHttpRequest@1` answers a refused start with 409
+  (`errorMessage`, `errorCode`, `activeExecutionId`), as `FromHttpRequest@2` does. The cron trigger
+  `FromPipelineTriggerEvent@1` also takes `whenBusy: Coalesce`: all ticks during an active run become one run after it. A
+  waiting tick keeps its place when the pipeline is deployed again. `FromEmail@1`, `FromMicrosoftGraphEmail@1`,
+  `FromMicrosoftGraph@1`, `FromSignal@1`, `FromTeamsBot@1` and `FromSendNotification@1` do not support it yet, the
+  deployment is refused. Without the setting nothing changes. An
+  older mesh adapter ignores the setting: update the adapter before the blueprint that uses it.
+
 ### Changed (read guard)
 
 - AB#11587: `RtReadPaging` declares to the engine that it handles limited reads (`RuntimeReadCapPolicy.Apply` with
@@ -14,6 +25,12 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ### Changed (AB#11755)
 - The chart's `OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES` lists the `ActivitySource` `Meshmakers.Octo.DistributionEventHub`, so the trace of a call over the bus is exported. No value to set.
+
+### Fixed (the end of a run whose pipeline is deployed again)
+
+- AB#11885: a run whose pipeline is deployed again or removed while it works ends properly: the HTTP caller gets the answer
+  of the run instead of an empty 200, and the execution its real end state instead of `Running` for ever. The run keeps the
+  registration it was started with until its end.
 
 ### Fixed (ApplyChanges@2 never drops a delete silently)
 

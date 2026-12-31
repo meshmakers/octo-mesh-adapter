@@ -20,6 +20,7 @@ namespace Meshmakers.Octo.MeshAdapter.Nodes.Trigger;
 /// </remarks>
 [NodeName("FromTeamsBot", 1)]
 [NodeRequiresRunningProcess]
+[NodeConcurrencyNotSupported("because the message of a refused start would be lost and a long wait makes the Bot Framework send it again")]
 public record FromTeamsBotNodeConfiguration : TriggerNodeConfiguration
 {
     /// <summary>

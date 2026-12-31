@@ -23,14 +23,22 @@ internal class MeshAdapterTriggerContext(
     private readonly IPipelineRegistryService _pipelineRegistryService = serviceProvider.GetRequiredService<IPipelineRegistryService>();
     private readonly IEtlDataOrchestrator _etlDataOrchestrator = serviceProvider.GetRequiredService<IEtlDataOrchestrator>();
     private readonly IContextCreatorService _contextCreatorService = serviceProvider.GetRequiredService<IContextCreatorService>();
+    private readonly IPipelineRunStarter _pipelineRunStarter = serviceProvider.GetRequiredService<IPipelineRunStarter>();
     private readonly IPipelineExecutionReporter? _executionReporter = serviceProvider.GetService<IPipelineExecutionReporter>();
 
     /// <inheritdoc />
-    public override async Task<Guid> StartExecutePipelineAsync(ExecutePipelineOptions executePipelineOptions, object? value = null)
+    public override Task<Guid> StartExecutePipelineAsync(ExecutePipelineOptions executePipelineOptions, object? value = null)
     {
-        if (!_pipelineRegistryService.TryGetPipelineRegistration(TenantId, PipelineRtEntityId,
-                // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
-                out var pipelineRegistration) || pipelineRegistration == null)
+        return _pipelineRunStarter.StartAsync(this, executePipelineOptions,
+            (pipelineExecutionId, slot, registration) =>
+                StartRunAsync(pipelineExecutionId, slot, registration, executePipelineOptions, value));
+    }
+
+    private async Task StartRunAsync(Guid pipelineExecutionId, IPipelineRunSlot slot,
+        PipelineRegistration? pipelineRegistration, ExecutePipelineOptions executePipelineOptions, object? value)
+    {
+        if (pipelineRegistration == null &&
+            !_pipelineRegistryService.TryGetPipelineRegistration(TenantId, PipelineRtEntityId, out pipelineRegistration))
         {
             _logger.LogWarning(
                 "[{TenantId}] Pipeline {PipelineRtEntityId} no longer registered (adapter may be reconfiguring), skipping execution start",
@@ -38,8 +46,6 @@ internal class MeshAdapterTriggerContext(
             throw PipelineExecutionException.PipelineNotFound(TenantId, PipelineRtEntityId);
         }
 
-
-        var pipelineExecutionId = Guid.NewGuid();
         _logger.LogDebug("[{TenantId}] Running pipeline for pipeline {PipelineRtEntityId} as run with execution id {PipelineExecutionId}", TenantId,
             PipelineRtEntityId, pipelineExecutionId);
 
@@ -111,16 +117,21 @@ internal class MeshAdapterTriggerContext(
 
         Task<object?> task = Task.Run(async () =>
         {
-            var r = await _etlDataOrchestrator.ExecutePipelineAsync(
-                pipelineRegistration.NodeDefinitionRoot,
-                etlContext, debugger, value, executionMode);
-
-            return r;
+            try
+            {
+                return await _etlDataOrchestrator.ExecutePipelineAsync(
+                    pipelineRegistration.NodeDefinitionRoot,
+                    etlContext, debugger, value, executionMode);
+            }
+            finally
+            {
+                // Part of the run, so that whoever awaits its end can start the next one.
+                slot.Dispose();
+            }
         });
+        KeepRegistrationOfRun(pipelineExecutionId, pipelineRegistration);
         var execution = pipelineRegistration.RegisterExecution(pipelineExecutionId, startedDateTime, task);
         execution.Properties["EtlContext"] = etlContext;
-
-        return pipelineExecutionId;
     }
 
     /// <summary>
@@ -183,9 +194,10 @@ internal class MeshAdapterTriggerContext(
     /// <inheritdoc />
     public override async Task<object?> EndExecutePipelineAsync(Guid pipelineExecutionId)
     {
-        if (!_pipelineRegistryService.TryGetPipelineRegistration(TenantId, PipelineRtEntityId,
-                // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
-                out var pipelineRegistration) || pipelineRegistration == null)
+        // The run ends with the registration it was started with. The registry may have a newer one by now, or none.
+        var pipelineRegistration = FindRegistrationOfRun(pipelineExecutionId);
+        if (pipelineRegistration == null &&
+            !_pipelineRegistryService.TryGetPipelineRegistration(TenantId, PipelineRtEntityId, out pipelineRegistration))
         {
             _logger.LogWarning(
                 "[{TenantId}] Pipeline {PipelineRtEntityId} no longer registered (adapter may be reconfiguring), skipping execution end for {PipelineExecutionId}",
@@ -222,6 +234,8 @@ internal class MeshAdapterTriggerContext(
         }
         finally
         {
+            ForgetRegistrationOfRun(pipelineExecutionId);
+
             // Capture completion time AFTER the pipeline task has been awaited
             var completedAt = DateTime.UtcNow;
             var durationMs = (int)(completedAt - startedAt).TotalMilliseconds;

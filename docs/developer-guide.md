@@ -2340,6 +2340,28 @@ never two runs of the same pipeline through this trigger at once.
   the previous burst did. A skipped tick is always older than the run that replaced it.
 - Unknown backlog (broker error) fails open: the tick is executed.
 
+**`concurrency` (opt-in).** Latest-only keeps only the ticks of this trigger apart. With the setting `concurrency` a tick
+also respects manual runs, other triggers and other pipelines of its group; the consumer stays latest-only. The rules are
+in `docs/run-concurrency.md` of octo-communication-sdk, what is special here:
+
+- `Coalesce` is possible on this trigger only. A tick during an active run is acknowledged at once and noted as one run
+  after it.
+- `Wait`: the tick stays unacknowledged while it waits. When the pipeline is deployed again, `StopAsync` releases the
+  handler, so the endpoint can stop, and the start goes on waiting in the process (`KeepWaitingAsync`). It runs with the
+  new definition and its settings, `maxWait` is not reset. If the new definition has no cron trigger or the pipeline is
+  removed, the tick is dropped and reported as a failed run (`PIPELINE_RUN_TRIGGER_GONE`).
+- When the adapter process stops (`ApplicationStopping`), a waiting tick is sent back to its queue and acknowledged after
+  the broker has confirmed it. If that fails, it is reported as a failed run.
+- Limits: a kept tick is lost when the process ends hard before its run. A tick that fired before its trigger was disabled
+  still runs, because the adapter does not know the state of the schedule.
+- `allowConcurrentExecution: true` together with `concurrency` is refused at deployment.
+
+`FromEmail@1`, `FromMicrosoftGraphEmail@1`, `FromMicrosoftGraph@1`, `FromSignal@1`, `FromTeamsBot@1` and
+`FromSendNotification@1` do not support `concurrency` yet: the deployment is refused with
+`PIPELINE_CONCURRENCY_NOT_SUPPORTED`. They do not tell a refused start from a failed run, so a mail or message could be lost
+or imported twice, and a refused notification run could start later after all. `TriggerConcurrencySupportTests` fails for a
+new trigger until it is decided; the table of all triggers is in `docs/run-concurrency.md` of octo-communication-sdk.
+
 **Operations: no queue migration.** Nothing about the queue declaration changes — prefetch is channel
 QoS, the rest is decided in-process — so existing trigger queues (declared durable, classic, without
 arguments by both the Hangfire producer and the adapter) are reused as they are; there is no

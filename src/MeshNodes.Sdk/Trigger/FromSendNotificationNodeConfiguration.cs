@@ -8,4 +8,5 @@ namespace Meshmakers.Octo.MeshAdapter.Nodes.Trigger;
 /// </summary>
 [NodeName("FromSendNotification", 1)]
 [NodeRequiresRunningProcess]
+[NodeConcurrencyNotSupported("because a refused run would start later after all")]
 public record FromSendNotificationNodeConfiguration : TriggerNodeConfiguration;

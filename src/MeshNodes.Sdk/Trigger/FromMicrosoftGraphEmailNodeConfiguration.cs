@@ -10,6 +10,7 @@ namespace Meshmakers.Octo.MeshAdapter.Nodes.Trigger;
 /// </summary>
 [NodeName("FromMicrosoftGraphEmail", 1)]
 [NodeRequiresRunningProcess]
+[NodeConcurrencyNotSupported("because a refused start would count as a failed import and a new deployment could import a mail twice")]
 public record FromMicrosoftGraphEmailNodeConfiguration : TriggerNodeConfiguration
 {
     /// <summary>

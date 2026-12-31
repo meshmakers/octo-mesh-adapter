@@ -6,7 +6,8 @@ namespace Meshmakers.Octo.MeshAdapter.Nodes.Trigger;
 /// Configuration for node FromPipelineTriggerEvent (cron / scheduled pipeline triggers)
 /// </summary>
 [NodeName("FromPipelineTriggerEvent", 1)]
-public record FromPipelineTriggerEventNodeConfiguration : TriggerNodeConfiguration
+[NodeRunStartKind(PipelineRunStartKind.Scheduled)]
+public record FromPipelineTriggerEventNodeConfiguration : TriggerNodeConfiguration, IAllowConcurrentExecutionConfiguration
 {
     /// <summary>
     /// Opt-out of the AB#5709 protection. By default (<c>false</c>) the pipeline runs at most once at a
@@ -17,6 +18,10 @@ public record FromPipelineTriggerEventNodeConfiguration : TriggerNodeConfigurati
     /// <c>true</c> restores the previous behaviour: every tick is executed, several at once when they are
     /// queued. Only for pipelines whose runs are independent per tick AND safe to overlap — most cron
     /// pipelines (imports, matching, recomputations) are neither.
+    /// </para>
+    /// <para>
+    /// It concerns only the runs of this trigger. To keep them apart from manual runs, other triggers or other pipelines
+    /// use <c>concurrency</c>; <c>true</c> together with <c>concurrency</c> is refused at deployment.
     /// </para>
     /// </summary>
     [PropertyGroup("Options", 0)]

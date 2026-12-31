@@ -68,6 +68,11 @@ public class FromPipelineTriggerEventNodeConcurrencyTests : IAsyncDisposable
             .AssignsOutAndRefParametersLazily((string _, RtEntityId _, PipelineRegistration? _) =>
                 [Volatile.Read(ref _registration)]);
 
+        A.CallTo(() => registry.TryGetRegistrationForStart(A<string>._, A<RtEntityId>._, out ignored!))
+            .ReturnsLazily(() => Volatile.Read(ref _registration) != null)
+            .AssignsOutAndRefParametersLazily((string _, RtEntityId _, PipelineRegistration? _) =>
+                [Volatile.Read(ref _registration)]);
+
         var orchestrator = A.Fake<IEtlDataOrchestrator>();
         A.CallTo(() => orchestrator.ExecutePipelineAsync(A<NodeDefinitionRoot>._, A<IMeshEtlContext>._,
                 A<IPipelineDebugger?>._, A<object?>._, A<IPipelineExecutionMode?>._))

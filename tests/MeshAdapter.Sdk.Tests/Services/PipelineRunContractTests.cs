@@ -4,6 +4,7 @@ using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration.Serializer;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Debugger;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Execution;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
@@ -766,6 +767,80 @@ public abstract class PipelineRunContractTests
         AssertFailedRuns(0);
     }
 
+    /// <summary>
+    ///     AB#11890: what the trigger has accepted before it is through with its stop still runs, also without the setting.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WithoutTheSetting_StartsWhileItsTriggerStops_RunOnceWithTheOldDefinition(bool isRemovedForGood)
+    {
+        await using var adapter = new Adapter(this);
+        await adapter.UpdateAsync("old");
+        var late = new List<(ITriggerContext Context, Guid Run)>();
+        adapter.TriggerStops = async context =>
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                late.Add((context, await context.StartExecutePipelineAsync(Options())));
+            }
+        };
+
+        await Soon(adapter.UpdateAsync(isRemovedForGood ? null : "new"));
+
+        await _orchestrator.UntilRunningAsync(3);
+        Assert.Equal(3, _orchestrator.Runs.Count);
+        Assert.All(_orchestrator.Runs, r => Assert.Same(adapter.Definitions["old"], r.Definition));
+        Assert.Equal(!isRemovedForGood, adapter.Registry.IsRegistered(Tenant, _pipeline));
+        foreach (var ((context, run), controlled) in late.Zip(_orchestrator.Runs))
+        {
+            controlled.End();
+            await Soon(context.EndExecutePipelineAsync(run));
+            AssertEndedOnce(run, PipelineExecutionStatus.Completed);
+        }
+    }
+
+    /// <summary>
+    ///     AB#11890: events that waited in the queue during the update arrive as soon as the new trigger listens.
+    /// </summary>
+    [Fact]
+    public async Task WithoutTheSetting_StartsWhileItsTriggerIsBeingStarted_RunsWithTheNewDefinition()
+    {
+        await using var adapter = new Adapter(this);
+        await adapter.UpdateAsync("old");
+        adapter.TriggerStarts = context => context.StartExecutePipelineAsync(Options());
+
+        Assert.True(await adapter.UpdateAsync("new"));
+
+        await _orchestrator.UntilRunningAsync(1);
+        Assert.Same(adapter.Definitions["new"], Assert.Single(_orchestrator.Runs).Definition);
+    }
+
+    /// <summary>
+    ///     AB#11890: under the setting the update still keeps a start back, although the old definition is still there.
+    /// </summary>
+    [Fact]
+    public async Task Wait_StartsWhileItsTriggerStops_RunsTheNewDefinitionAfterTheUpdate()
+    {
+        await using var adapter = new Adapter(this, PipelineRunBusyBehavior.Wait);
+        await adapter.UpdateAsync("old");
+        Task<Guid>? late = null;
+        var startedDuringTheUpdate = true;
+        adapter.TriggerStops = async context =>
+        {
+            late = context.StartExecutePipelineAsync(KeptOptions());
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+            startedDuringTheUpdate = late.IsCompleted;
+        };
+
+        Assert.True(await Soon(adapter.UpdateAsync("new")));
+        Assert.False(startedDuringTheUpdate);
+
+        await AdvanceUntilAsync(late!);
+        await _orchestrator.UntilRunningAsync(1);
+        Assert.Same(adapter.Definitions["new"], Assert.Single(_orchestrator.Runs).Definition);
+    }
+
     [Fact]
     public async Task KeptStart_NewDefinitionNamesAnotherGroup_WaitsForThatGroup()
     {
@@ -1008,13 +1083,7 @@ public abstract class PipelineRunContractTests
         ITriggerContext? started = null;
         var node = A.Fake<ITriggerPipelineNode>();
         A.CallTo(() => node.StartAsync(A<ITriggerContext>._)).Invokes((ITriggerContext c) => started = c);
-        var lookup = A.Fake<INodeLookupService>();
-        string? name;
-        A.CallTo(() => lookup.TryGetNodeConfigurationQualifiedName(A<Type>._, out name)).Returns(true)
-            .AssignsOutAndRefParameters("ContractEvent@1");
-        ITriggerPipelineNode? created;
-        A.CallTo(() => lookup.TryCreateInstance(A<IServiceProvider>._, A<string>._, out created)).Returns(true)
-            .AssignsOutAndRefParameters(node);
+        var lookup = LookupOf(node);
         var contexts = A.Fake<IContextCreatorService>();
         A.CallTo(() => contexts.CreateTriggerContext(A<string>._, A<OctoObjectId>._, A<RtEntityId>._, A<INodeContext>._,
                 A<IGlobalConfiguration>._))
@@ -1026,6 +1095,18 @@ public abstract class PipelineRunContractTests
 
         await _registry.Add(_pipeline, trigger).StartTriggerPipelineNodesAsync(provider);
         return started!;
+    }
+
+    private static INodeLookupService LookupOf(ITriggerPipelineNode node)
+    {
+        var lookup = A.Fake<INodeLookupService>();
+        string? name;
+        A.CallTo(() => lookup.TryGetNodeConfigurationQualifiedName(A<Type>._, out name)).Returns(true)
+            .AssignsOutAndRefParameters("ContractEvent@1");
+        ITriggerPipelineNode? created;
+        A.CallTo(() => lookup.TryCreateInstance(A<IServiceProvider>._, A<string>._, out created)).Returns(true)
+            .AssignsOutAndRefParameters(node);
+        return lookup;
     }
 
     private async Task RedeployAsync(TriggerNodeConfiguration trigger)
@@ -1146,6 +1227,11 @@ public abstract class PipelineRunContractTests
         return task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
     }
 
+    private static Task<T> Soon<T>(Task<T> task)
+    {
+        return task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+    }
+
     private static RtEntityId NewPipeline()
     {
         return new RtEntityId("System.Communication/Pipeline", OctoObjectId.GenerateNewId());
@@ -1209,19 +1295,92 @@ public abstract class PipelineRunContractTests
         }
 
         /// <summary>
-        ///     As a deployment does it: out of the registry first, then the triggers stop.
+        ///     As a deployment does it: the triggers stop first, then it leaves the registry.
         /// </summary>
         public async Task RemoveAsync(RtEntityId pipeline)
         {
-            if (_registrations.TryRemove(pipeline, out var registration))
+            if (_registrations.TryGetValue(pipeline, out var registration))
             {
                 await registration.StopTriggerPipelineNodesAsync();
+                Remove(pipeline);
             }
         }
 
         public void Remove(RtEntityId pipeline)
         {
             _registrations.TryRemove(pipeline, out _);
+        }
+    }
+
+    /// <summary>
+    ///     The pipeline in the real registry, with one trigger whose start and stop the test takes part in.
+    /// </summary>
+    private sealed class Adapter : IAsyncDisposable
+    {
+        private readonly PipelineRunContractTests _test;
+        private readonly OctoObjectId _dataFlow = OctoObjectId.GenerateNewId();
+        private readonly ServiceProvider _provider;
+
+        public Adapter(PipelineRunContractTests test, PipelineRunBusyBehavior? whenBusy = null)
+        {
+            _test = test;
+            Definitions = new[] { "old", "new" }.ToDictionary(n => n, _ => new NodeDefinitionRoot
+            {
+                Triggers = [Trigger(whenBusy)], Transformations = new List<NodeConfiguration>()
+            });
+            var serializer = A.Fake<IPipelineConfigurationSerializer>();
+            A.CallTo(() => serializer.DeserializeAsync(A<string>._))
+                .ReturnsLazily((string name) => Task.FromResult(Definitions[name]));
+            var node = A.Fake<ITriggerPipelineNode>();
+            A.CallTo(() => node.StartAsync(A<ITriggerContext>._))
+                .ReturnsLazily((ITriggerContext c) => TriggerStarts?.Invoke(c) ?? Task.CompletedTask);
+            A.CallTo(() => node.StopAsync(A<ITriggerContext>._))
+                .ReturnsLazily((ITriggerContext c) => TriggerStops?.Invoke(c) ?? Task.CompletedTask);
+            var contexts = test.CreateContextCreatorService();
+            A.CallTo(() => contexts.CreateTriggerContext(A<string>._, A<OctoObjectId>._, A<RtEntityId>._, A<INodeContext>._,
+                    A<IGlobalConfiguration>._))
+                .ReturnsLazily((string tenant, OctoObjectId dataFlow, RtEntityId pipeline, INodeContext nodeContext,
+                        IGlobalConfiguration global) =>
+                    test.CreateTriggerContext(_provider!, tenant, dataFlow, pipeline, nodeContext, global));
+
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton<TimeProvider>(test._clock);
+            services.AddPipelineRunGuard();
+            services.AddSingleton<IEtlDataOrchestrator>(test._orchestrator);
+            services.AddSingleton(test._reporter);
+            services.AddSingleton(A.Fake<IPipelineDebugger>());
+            services.AddSingleton(A.Fake<IPipelineLogger>());
+            services.AddSingleton(serializer);
+            services.AddSingleton(LookupOf(node));
+            services.AddSingleton(contexts);
+            services.AddSingleton<IPipelineRegistryService, PipelineRegistryService>();
+            _provider = services.BuildServiceProvider();
+        }
+
+        public IPipelineRegistryService Registry => _provider.GetRequiredService<IPipelineRegistryService>();
+
+        public Dictionary<string, NodeDefinitionRoot> Definitions { get; }
+
+        public Func<ITriggerContext, Task>? TriggerStarts { get; set; }
+
+        public Func<ITriggerContext, Task>? TriggerStops { get; set; }
+
+        /// <summary>
+        ///     Deploys the definition of this name, or removes the pipeline.
+        /// </summary>
+        public Task<bool> UpdateAsync(string? definition)
+        {
+            return Registry.UpdatePipelinesAsync(Tenant,
+                definition == null
+                    ? []
+                    : [new PipelineConfigurationDto(_dataFlow, _test._pipeline, false, definition, new List<ConfigurationDto>())],
+                []);
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            return _provider.DisposeAsync();
         }
     }
 

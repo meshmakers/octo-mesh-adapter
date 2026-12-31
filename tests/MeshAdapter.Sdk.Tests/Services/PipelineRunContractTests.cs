@@ -105,6 +105,30 @@ public abstract class PipelineRunContractTests
     }
 
     /// <summary>
+    ///     Many short runs can work before the first of their callers comes back for its result.
+    /// </summary>
+    [Theory]
+    [InlineData(11)]
+    [InlineData(20)]
+    public async Task ManyRunsHaveEndedBeforeTheirCallersLook_EachIsReportedAsCompleted(int count)
+    {
+        _orchestrator.EndsAtOnce = true;
+        var context = Context(null);
+        var runs = new List<Guid>();
+        for (var i = 0; i < count; i++)
+        {
+            runs.Add(await context.StartExecutePipelineAsync(Options()));
+            await UntilAsync(() => _orchestrator.Ended == runs.Count);
+        }
+
+        foreach (var run in runs)
+        {
+            await Soon(context.EndExecutePipelineAsync(run));
+            AssertEndedOnce(run, PipelineExecutionStatus.Completed);
+        }
+    }
+
+    /// <summary>
     ///     A second look finds nothing, so nothing keeps the old pipeline alive once the run has ended.
     /// </summary>
     [Theory]
@@ -1252,20 +1276,25 @@ public abstract class PipelineRunContractTests
     {
         private readonly ConcurrentDictionary<RtEntityId, PipelineRegistration> _registrations = new();
 
+        /// <summary>
+        ///     What the call on this thread found. The fake asks for the return value first and for the out parameter then; both
+        ///     come from one look, as in the real registry, although a deployment may change it in between.
+        /// </summary>
+        private readonly ThreadLocal<PipelineRegistration?> _found = new();
+
         public Registry()
         {
             Service = A.Fake<IPipelineRegistryService>();
             PipelineRegistration? ignored;
             A.CallTo(() => Service.TryGetPipelineRegistration(A<string>._, A<RtEntityId>._, out ignored!))
-                .ReturnsLazily((string _, RtEntityId id, PipelineRegistration? _) => _registrations.ContainsKey(id))
-                .AssignsOutAndRefParametersLazily((string _, RtEntityId id, PipelineRegistration? _) =>
-                    [_registrations.GetValueOrDefault(id)]);
+                .ReturnsLazily((string _, RtEntityId id, PipelineRegistration? _) => Find(id))
+                .AssignsOutAndRefParametersLazily((string _, RtEntityId _, PipelineRegistration? _) => [_found.Value]);
             A.CallTo(() => Service.TryGetRegistrationForStart(A<string>._, A<RtEntityId>._, out ignored!))
                 .ReturnsLazily((string _, RtEntityId id, PipelineRegistration? _) =>
-                    !IsUpdating && _registrations.ContainsKey(id))
-                .AssignsOutAndRefParametersLazily((string _, RtEntityId id, PipelineRegistration? _) =>
+                    !IsUpdating && Find(id))
+                .AssignsOutAndRefParametersLazily((string _, RtEntityId _, PipelineRegistration? _) =>
                 {
-                    var registration = _registrations.GetValueOrDefault(id);
+                    var registration = _found.Value;
                     if (!IsUpdating && registration != null)
                     {
                         AfterStartDecision?.Invoke();
@@ -1313,6 +1342,12 @@ public abstract class PipelineRunContractTests
         public void Remove(RtEntityId pipeline)
         {
             _registrations.TryRemove(pipeline, out _);
+        }
+
+        private bool Find(RtEntityId pipeline)
+        {
+            _found.Value = _registrations.GetValueOrDefault(pipeline);
+            return _found.Value != null;
         }
     }
 
@@ -1392,8 +1427,15 @@ public abstract class PipelineRunContractTests
     {
         private readonly Lock _sync = new();
         private int _active;
+        private int _ended;
 
         public ConcurrentQueue<ControlledRun> Runs { get; } = new();
+
+        /// <summary>
+        ///     How many runs came to their end under <see cref="EndsAtOnce" />.
+        /// </summary>
+        public int Ended => Volatile.Read(ref _ended);
+
         public int MostActiveAtOnce { get; private set; }
         public bool EndsAtOnce { get; set; }
 
@@ -1403,6 +1445,7 @@ public abstract class PipelineRunContractTests
         {
             if (EndsAtOnce)
             {
+                Interlocked.Increment(ref _ended);
                 return null;
             }
 

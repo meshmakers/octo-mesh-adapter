@@ -194,7 +194,7 @@ internal class MeshAdapterTriggerContext(
     /// <inheritdoc />
     public override async Task<object?> EndExecutePipelineAsync(Guid pipelineExecutionId)
     {
-        // AB#11885: the run ends with the registration it was started with. The registry may have a newer one by now, or none.
+        // The run ends with the registration it was started with. The registry may have a newer one by now, or none.
         var pipelineRegistration = FindRegistrationOfRun(pipelineExecutionId);
         if (pipelineRegistration == null &&
             !_pipelineRegistryService.TryGetPipelineRegistration(TenantId, PipelineRtEntityId, out pipelineRegistration))

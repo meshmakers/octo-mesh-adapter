@@ -26,6 +26,12 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 ### Changed (AB#11755)
 - The chart's `OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES` lists the `ActivitySource` `Meshmakers.Octo.DistributionEventHub`, so the trace of a call over the bus is exported. No value to set.
 
+### Fixed (the end of a run whose pipeline is deployed again)
+
+- AB#11885: a run whose pipeline is deployed again or removed while it works ends properly: the HTTP caller gets the answer
+  of the run instead of an empty 200, and the execution its real end state instead of `Running` for ever. The run keeps the
+  registration it was started with until its end.
+
 ### Fixed (ApplyChanges@2 never drops a delete silently)
 
 - AB#11625: **Behaviour change.** When a batch of `ApplyChanges@2` deletes an entity and then updates or replaces the

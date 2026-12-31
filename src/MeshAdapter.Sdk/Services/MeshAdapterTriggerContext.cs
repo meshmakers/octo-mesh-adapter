@@ -129,6 +129,7 @@ internal class MeshAdapterTriggerContext(
                 slot.Dispose();
             }
         });
+        KeepRegistrationOfRun(pipelineExecutionId, pipelineRegistration);
         var execution = pipelineRegistration.RegisterExecution(pipelineExecutionId, startedDateTime, task);
         execution.Properties["EtlContext"] = etlContext;
     }
@@ -193,9 +194,10 @@ internal class MeshAdapterTriggerContext(
     /// <inheritdoc />
     public override async Task<object?> EndExecutePipelineAsync(Guid pipelineExecutionId)
     {
-        if (!_pipelineRegistryService.TryGetPipelineRegistration(TenantId, PipelineRtEntityId,
-                // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
-                out var pipelineRegistration) || pipelineRegistration == null)
+        // AB#11885: the run ends with the registration it was started with. The registry may have a newer one by now, or none.
+        var pipelineRegistration = FindRegistrationOfRun(pipelineExecutionId);
+        if (pipelineRegistration == null &&
+            !_pipelineRegistryService.TryGetPipelineRegistration(TenantId, PipelineRtEntityId, out pipelineRegistration))
         {
             _logger.LogWarning(
                 "[{TenantId}] Pipeline {PipelineRtEntityId} no longer registered (adapter may be reconfiguring), skipping execution end for {PipelineExecutionId}",
@@ -232,6 +234,8 @@ internal class MeshAdapterTriggerContext(
         }
         finally
         {
+            ForgetRegistrationOfRun(pipelineExecutionId);
+
             // Capture completion time AFTER the pipeline task has been awaited
             var completedAt = DateTime.UtcNow;
             var durationMs = (int)(completedAt - startedAt).TotalMilliseconds;

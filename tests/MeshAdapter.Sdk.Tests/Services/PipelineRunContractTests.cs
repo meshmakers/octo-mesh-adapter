@@ -73,6 +73,69 @@ public abstract class PipelineRunContractTests
         await _orchestrator.UntilRunningAsync(2);
     }
 
+    /// <summary>
+    ///     Its caller gets the answer of the run, and the history its real end, also when the pipeline has left the registry.
+    /// </summary>
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    [InlineData(PipelineRunBusyBehavior.Wait, false)]
+    [InlineData(PipelineRunBusyBehavior.Wait, true)]
+    public async Task PipelineIsRemovedOrDeployedAgainDuringTheRun_ItsEndIsFound(PipelineRunBusyBehavior? whenBusy,
+        bool isRegisteredAgain)
+    {
+        var context = Context(whenBusy);
+        var run = await context.StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+
+        await _registry.RemoveAsync(_pipeline);
+        if (isRegisteredAgain)
+        {
+            _registry.Add(_pipeline);
+        }
+
+        var end = context.EndExecutePipelineAsync(run);
+        Assert.False(end.IsCompleted);
+        _orchestrator.Runs.First().End("answer");
+
+        await Soon(end);
+        Assert.Equal("answer", await end);
+        AssertEndedOnce(run, PipelineExecutionStatus.Completed);
+    }
+
+    /// <summary>
+    ///     A second look finds nothing, so nothing keeps the old pipeline alive once the run has ended.
+    /// </summary>
+    [Theory]
+    [InlineData(PipelineExecutionStatus.Completed, false)]
+    [InlineData(PipelineExecutionStatus.Failed, false)]
+    [InlineData(PipelineExecutionStatus.Failed, true)]
+    public async Task PipelineIsRemovedDuringTheRun_NothingIsKeptAfterItsEnd(PipelineExecutionStatus status,
+        bool isCancelled)
+    {
+        var context = Context(null);
+        var run = await context.StartExecutePipelineAsync(Options());
+        await _orchestrator.UntilRunningAsync(1);
+        await _registry.RemoveAsync(_pipeline);
+
+        if (status == PipelineExecutionStatus.Completed)
+        {
+            _orchestrator.Runs.First().End();
+        }
+        else
+        {
+            _orchestrator.Runs.First()
+                .Fail(isCancelled ? new OperationCanceledException() : new InvalidOperationException("broken"));
+        }
+
+        var failure = await Record.ExceptionAsync(() => Soon(context.EndExecutePipelineAsync(run)));
+        Assert.Equal(status == PipelineExecutionStatus.Failed, failure != null);
+        AssertEndedOnce(run, status);
+
+        await Record.ExceptionAsync(() => Soon(context.EndExecutePipelineAsync(run)));
+        AssertEndedOnce(run, status);
+    }
+
     [Fact]
     public async Task WithoutTheSetting_ACancelledTokenChangesNothing()
     {
@@ -747,6 +810,14 @@ public abstract class PipelineRunContractTests
         await Soon(Context(PipelineRunBusyBehavior.Wait).StartExecutePipelineAsync(Options()));
     }
 
+    private void AssertEndedOnce(Guid run, PipelineExecutionStatus status)
+    {
+        var ends = Fake.GetCalls(_reporter)
+            .Where(c => c.Method.Name == nameof(IPipelineExecutionReporter.ReportExecutionEndAsync))
+            .Where(c => c.GetArgument<Guid>(0) == run).Select(c => c.GetArgument<PipelineExecutionStatus>(1));
+        Assert.Equal([status], ends);
+    }
+
     private void AssertFailedRuns(int count, string? message = null)
     {
         A.CallTo(() => _reporter.ReportExecutionEndAsync(A<Guid>._, PipelineExecutionStatus.Failed, A<DateTime>._, A<int>._,
@@ -902,7 +973,7 @@ public abstract class PipelineRunContractTests
 
         public Task<object?> Completion => _end.Task;
 
-        public void End() => _end.SetResult(null);
+        public void End(object? result = null) => _end.SetResult(result);
 
         public void Fail(Exception exception) => _end.SetException(exception);
     }

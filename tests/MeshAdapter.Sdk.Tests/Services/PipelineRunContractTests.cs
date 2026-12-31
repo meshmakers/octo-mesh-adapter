@@ -768,7 +768,7 @@ public abstract class PipelineRunContractTests
     }
 
     /// <summary>
-    ///     AB#11890: what the trigger has accepted before it is through with its stop still runs, also without the setting.
+    ///     What the trigger has accepted before it is through with its stop still runs, also without the setting.
     /// </summary>
     [Theory]
     [InlineData(false)]
@@ -792,16 +792,20 @@ public abstract class PipelineRunContractTests
         Assert.Equal(3, _orchestrator.Runs.Count);
         Assert.All(_orchestrator.Runs, r => Assert.Same(adapter.Definitions["old"], r.Definition));
         Assert.Equal(!isRemovedForGood, adapter.Registry.IsRegistered(Tenant, _pipeline));
-        foreach (var ((context, run), controlled) in late.Zip(_orchestrator.Runs))
+        foreach (var run in _orchestrator.Runs)
         {
-            controlled.End();
+            run.End();
+        }
+
+        foreach (var (context, run) in late)
+        {
             await Soon(context.EndExecutePipelineAsync(run));
             AssertEndedOnce(run, PipelineExecutionStatus.Completed);
         }
     }
 
     /// <summary>
-    ///     AB#11890: events that waited in the queue during the update arrive as soon as the new trigger listens.
+    ///     Events that waited in the queue during the update arrive as soon as the new trigger listens.
     /// </summary>
     [Fact]
     public async Task WithoutTheSetting_StartsWhileItsTriggerIsBeingStarted_RunsWithTheNewDefinition()
@@ -817,7 +821,7 @@ public abstract class PipelineRunContractTests
     }
 
     /// <summary>
-    ///     AB#11890: under the setting the update still keeps a start back, although the old definition is still there.
+    ///     Under the setting the update still keeps a start back, although the old definition is still there.
     /// </summary>
     [Fact]
     public async Task Wait_StartsWhileItsTriggerStops_RunsTheNewDefinitionAfterTheUpdate()

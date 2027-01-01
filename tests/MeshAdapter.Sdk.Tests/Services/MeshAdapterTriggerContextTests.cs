@@ -75,6 +75,7 @@ public class MeshAdapterTriggerContextTests
     {
         // Arrange: start a pipeline execution
         var etlContext = A.Fake<IMeshEtlContext>();
+        etlContext.PipelineExecutionResult = null; // an unset string of a fake is ""
         A.CallTo(() => etlContext.Properties)
             .Returns(new Dictionary<string, object?>());
 
@@ -163,12 +164,8 @@ public class MeshAdapterTriggerContextTests
     public async Task EndExecutePipelineAsync_WithExecutionResult_ReportsOutputData()
     {
         // Arrange
-        var properties = new Dictionary<string, object?>
-        {
-            [SetPipelineExecutionResultNode.ExecutionResultPropertyKey] = "{\"data\":\"test\"}"
-        };
         var etlContext = A.Fake<IMeshEtlContext>();
-        A.CallTo(() => etlContext.Properties).Returns(properties);
+        etlContext.PipelineExecutionResult = "{\"data\":\"test\"}";
 
         A.CallTo(() => _contextCreatorService.CreateEtlContext<IMeshEtlContext>(
                 A<PipelineRegistration>._, A<ExecutePipelineOptions>._, A<Guid>._))
@@ -187,7 +184,7 @@ public class MeshAdapterTriggerContextTests
         // Act
         await _sut.EndExecutePipelineAsync(executionId);
 
-        // Assert: output data from etlContext.Properties is passed to reporter
+        // Assert: the result of the run's own context is passed to reporter
         A.CallTo(() => _executionReporter.ReportExecutionEndAsync(
                 executionId,
                 PipelineExecutionStatus.Completed,
@@ -204,6 +201,7 @@ public class MeshAdapterTriggerContextTests
     {
         // Arrange
         var etlContext = A.Fake<IMeshEtlContext>();
+        etlContext.PipelineExecutionResult = null; // an unset string of a fake is ""
         A.CallTo(() => etlContext.Properties)
             .Returns(new Dictionary<string, object?>());
 
@@ -249,6 +247,7 @@ public class MeshAdapterTriggerContextTests
         // AB#8037: ApplyChanges writes with w:majority; a write-concern error leaves the write on the primary. The
         // controller must learn that as a structured kind so a pipeline method answers METHOD_OUTCOME_UNKNOWN
         var etlContext = A.Fake<IMeshEtlContext>();
+        etlContext.PipelineExecutionResult = null; // an unset string of a fake is ""
         A.CallTo(() => etlContext.Properties).Returns(new Dictionary<string, object?>());
         A.CallTo(() => _contextCreatorService.CreateEtlContext<IMeshEtlContext>(
                 A<PipelineRegistration>._, A<ExecutePipelineOptions>._, A<Guid>._))

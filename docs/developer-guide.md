@@ -2425,7 +2425,8 @@ The ETL context providing access to repositories and pipeline state.
 | `PipelineExecutionId` | Unique execution GUID |
 | `ExternalReceivedDateTime` | External system timestamp |
 | `GlobalConfiguration` | Pipeline-wide config access |
-| `Properties` | Stage-shared data dictionary |
+| `PipelineExecutionResult` | Result of this run (`OutputData`), set by `SetPipelineExecutionResult@1`; null when it set none |
+| `Properties` | Dictionary shared by all runs of the pipeline registration, only for limits and statistics |
 
 ### HttpRouteService (SDK)
 
@@ -2525,7 +2526,9 @@ Execute Node Pipeline:
 Return Result / Store in Time-Series / Send Notifications
 ```
 
-**Note**: The `Properties` dictionary in the context carries state across all nodes.
+**Note**: The `Properties` dictionary in the context is shared by all runs of the pipeline registration. It is only for
+what has to outlive a run, such as limits and statistics. Never put a value of one run there.
+The result of a run belongs in `PipelineExecutionResult`.
 
 ### Method-invocation marker and the generic-create guard
 

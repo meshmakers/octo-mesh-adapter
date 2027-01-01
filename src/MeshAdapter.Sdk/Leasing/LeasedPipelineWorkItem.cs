@@ -6,7 +6,6 @@ using Meshmakers.Octo.Sdk.Common.Adapters;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Debugger;
-using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Loads;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -156,7 +155,7 @@ internal sealed class LeasedPipelineWorkItem(
 
             return LeaseWorkOutcome.Succeeded(
                 $"Executed pipeline {lease.PipelineRtId} as execution '{lease.ExecutionId}'.",
-                ReadOutputData(etlContext));
+                etlContext.PipelineExecutionResult);
         }
         catch (Exception e)
         {
@@ -171,7 +170,7 @@ internal sealed class LeasedPipelineWorkItem(
             // The output set before the failure travels with it, as a dedicated adapter reports it.
             return LeaseWorkOutcome.Failed(e.Message, PipelineExecutionFailureKinds.Of(e)) with
             {
-                OutputData = ReadOutputData(etlContext)
+                OutputData = etlContext.PipelineExecutionResult
             };
         }
     }
@@ -237,17 +236,5 @@ internal sealed class LeasedPipelineWorkItem(
             // command path has.
             return new JsonObject();
         }
-    }
-
-    /// <summary>
-    ///     What <c>SetPipelineExecutionResult@1</c> wrote, or null. Only an explicitly set result is
-    ///     returned — the same rule the dedicated path applies before reporting an execution end.
-    /// </summary>
-    private static string? ReadOutputData(IMeshEtlContext etlContext)
-    {
-        return etlContext.Properties.TryGetValue(SetPipelineExecutionResultNode.ExecutionResultPropertyKey,
-            out var resultValue) && resultValue is string resultString
-            ? resultString
-            : null;
     }
 }

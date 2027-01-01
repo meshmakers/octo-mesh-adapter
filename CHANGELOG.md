@@ -4,6 +4,16 @@ Notable changes of the OctoMesh mesh adapter. Newest first; entries name their w
 
 ## [Unreleased]
 
+### Security (a run reports only its own result)
+
+- AB#10113: a run could report the result (`OutputData`) of another run. A run now only reports a result that it wrote
+  itself, also a leased run. A result that the run set before `Fail@1` is still reported. Results that are already stored
+  are not corrected. Needs the octo-communication-sdk version with `IEtlContext.PipelineExecutionResult`. No change of the
+  CK model or the controller contract.
+  **Adapters that use `Sdk.MeshAdapter` need both new packages** and have to be rebuilt. An own implementation of
+  `IMeshEtlContext` needs the new property.
+  **Limitation (AB#11914):** `SetPipelineExecutionResult@1` is not supported inside `BufferData@1`.
+
 ### Added (runs that do not overlap)
 
 - AB#11359: the setting `concurrency` (`group`, `whenBusy`, `maxWait`) of octo-communication-sdk works on the triggers of the
